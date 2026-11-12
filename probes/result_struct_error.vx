@@ -1,0 +1,116 @@
+// Probe: the error type that the reader plans to use.
+//
+// The reader returns `Result<T, ParseError>`. `ParseError` is a struct with an enum field
+// (the kind) and `Option` fields (the column and the page, when known). Vx#2901 says that
+// the flat code generator may not lower a `Result` whose error is a struct with an enum
+// field. This probe checks that, and checks `?` through three levels of calls.
+//
+// Run it with scripts/probe.sh. Expected output:
+//   ok 4294967301
+//   err kind 2 offset 12 column 3 page none
+//   err kind 1 offset 99 column none page none
+//   sum 600
+import core::option;
+import core::result;
+
+enum ErrorKind {
+  Io,
+  Truncated,
+  BadMagic,
+}
+
+impl Copy for ErrorKind {}
+
+struct ParseError {
+  kind : ErrorKind,
+  offset : u64,
+  column : Option<i32>,
+  page : Option<i32>,
+}
+
+fn kind_code(k : ErrorKind) -> i32 {
+  match k {
+    ErrorKind::Io() => {
+      return 0;
+    }
+    ErrorKind::Truncated() => {
+      return 1;
+    }
+    ErrorKind::BadMagic() => {
+      return 2;
+    }
+  }
+}
+
+// The innermost level: fails when `n` is above the limit.
+fn read_word(n : u64, limit : u64) -> Result<u64, ParseError> {
+  if n > limit {
+    return Result<u64, ParseError>::Err(ParseError {
+      kind: ErrorKind::Truncated, offset: n, column: Option<i32>::None(), page: Option<i32>::None()
+    });
+  }
+  return Result<u64, ParseError>::Ok(n * 100);
+}
+
+// The middle level: passes the error up with `?`.
+fn read_three(a : u64, b : u64, c : u64) -> Result<u64, ParseError> {
+  let x = read_word(a, 50)?;
+  let y = read_word(b, 50)?;
+  let z = read_word(c, 50)?;
+  return Result<u64, ParseError>::Ok(x + y + z);
+}
+
+// The outer level: passes the error up with `?` again.
+fn read_all(a : u64, b : u64, c : u64) -> Result<u64, ParseError> {
+  let s = read_three(a, b, c)?;
+  return Result<u64, ParseError>::Ok(s / 100);
+}
+
+fn check_magic(n : i32) -> Result<u64, ParseError> {
+  if n > 0 {
+    return Result<u64, ParseError>::Err(ParseError {
+      kind: ErrorKind::BadMagic, offset: 12, column: Option<i32>::Some(3), page: Option<i32>::None()
+    });
+  }
+  return Result<u64, ParseError>::Ok(4294967301u64);
+}
+
+fn show_option(name : *const i8, o : Option<i32>) -> void {
+  match o {
+    Option<i32>::Some(v) => {
+      print!(" {} {}", name, v);
+    }
+    Option<i32>::None() => {
+      print!(" {} none", name);
+    }
+  }
+}
+
+fn show(r : Result<u64, ParseError>) -> void {
+  match r {
+    Result<u64, ParseError>::Ok(v) => {
+      println!("ok {}", v);
+    }
+    Result<u64, ParseError>::Err(e) => {
+      print!("err kind {} offset {}", kind_code(e.kind), e.offset);
+      show_option("column", e.column);
+      show_option("page", e.page);
+      println!("");
+    }
+  }
+}
+
+fn main() -> i32 {
+  show(check_magic(0));
+  show(check_magic(1));
+  show(read_all(1, 99, 2));
+  match read_all(1, 2, 3) {
+    Result<u64, ParseError>::Ok(v) => {
+      println!("sum {}", v * 100);
+    }
+    Result<u64, ParseError>::Err(_e) => {
+      println!("unexpected error");
+    }
+  }
+  return 0;
+}

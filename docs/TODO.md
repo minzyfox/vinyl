@@ -69,16 +69,19 @@ model and the parquet-java compatibility layer.
 
 ## Phase 0 — Scaffold, fixtures and baselines
 
-- [ ] Pin the Vx revision in `vx-revision.txt`, and add a build script that uses it.
-- [ ] Check the Vx features the plan depends on, on the pinned revision. Record each
-      result in the friction log:
-  - [ ] Starting CPU threads, and sharing read-only data and a work queue between
-        them (atomics, `Mutex` and channels exist; check that threads can start).
-  - [ ] `Result<T, ParseError>` where `ParseError` is a struct with an `Option`
-        field (Vx#2901, open), on both code generators.
-  - [ ] `?` on that `Result` across several function levels.
-  - [ ] `Vec<u8>`, `Vec<i32>` and `Vec<i64>` with reserve and unchecked-length
-        writes, and how fast they are in a tight loop.
+- [x] Pin the Vx revision in `vx-revision.txt`, and add a build script that uses it.
+      (`scripts/build-vx.sh` builds it into `.vx/`; `scripts/vxc` runs it.)
+- [x] Check the Vx features the plan depends on, on the pinned revision. Record each
+      result in the friction log (`docs/FRICTION.md`, probes in `probes/`):
+  - [x] Starting CPU threads, and sharing read-only data and a work queue between
+        them. Works: `tasks` and `spawn` give OS threads, and 4 tasks scale 4x.
+  - [x] `Result<T, ParseError>` where `ParseError` is a struct with an `Option`
+        field (Vx#2901, open), on both code generators. Correct on both, but the
+        flat code generator declines the program (F1). Use `i32` with -1 for now.
+  - [x] `?` on that `Result` across several function levels. Works.
+  - [x] `Vec<u8>` and `Vec<i64>` in a tight loop. `Vec` methods are 4x to 7x slower
+        than raw pointer writes (F2). `Vec` has `i32` lengths and no `reserve` or
+        `set_len` (F3).
 - [ ] Write a fixture generator with a pinned pyarrow version and explicit writer
       settings. Cover: plain and dictionary encoding, no compression, Snappy and
       Zstd, data page V1 and V2, required and nullable columns, every primitive type,
