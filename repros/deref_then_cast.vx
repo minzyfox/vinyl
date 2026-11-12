@@ -1,0 +1,19 @@
+// Reproducer: `*r as T` applies the cast before the dereference.
+//
+// In Rust, `*r as i64` means `(*r) as i64`. Vx reads it as `*(r as i64)` and reports two
+// errors that do not point at the cause. `(*r) as i64` compiles.
+//
+//   scripts/vxc --run repros/deref_then_cast.vx
+//
+// Expected: prints "7".
+// Actual:   "Unsupported cast: cannot cast from `&u8` to `i64`" and
+//           "Cannot dereference non-pointer type".
+import std::vec;
+
+fn main() -> i32 {
+  let mut v = Vec<u8>::new();
+  v.push(7);
+  let x = *v.get_ref(0) as i64;
+  println!("{}", x);
+  return 0;
+}

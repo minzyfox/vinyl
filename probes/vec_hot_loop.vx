@@ -1,0 +1,69 @@
+// Probe: how fast `Vec` is in the loops that a decoder runs.
+//
+// A decoder fills a column of a known length. This probe fills 50 million values in three
+// ways and times each:
+//   1. `push` onto a `Vec<i64>` made with `with_capacity`.
+//   2. `set` on a `Vec<i64>` that already has its length.
+//   3. Writes through the raw pointer of a `Vec<i64>` (`as_mut_ptr`).
+// It then sums the column with `get` and with the raw pointer. All sums must agree.
+//
+// Build it with -O3 for numbers that mean anything. Run it with scripts/probe.sh.
+import std::vec;
+import std::time;
+
+const N : i32 = 50000000;
+
+fn ms(start : &Instant) -> u64 {
+  return start.elapsed().as_nanos() / 1000000;
+}
+
+fn main() -> i32 {
+  // 1. push
+  let t1 = Instant::now();
+  let mut a = Vec<i64>::with_capacity(N);
+  for i in 0..N {
+    a.push(i as i64);
+  }
+  println!("push       {} ms", ms(&t1));
+
+  // 2. set, on a vector that already has N values
+  let t2 = Instant::now();
+  for i in 0..N {
+    a.set(i, (i as i64) * 2);
+  }
+  println!("set        {} ms", ms(&t2));
+
+  // 3. raw pointer writes
+  let t3 = Instant::now();
+  let p : *mut i64 = a.as_mut_ptr();
+  for i in 0..N {
+    unsafe { p[i] = (i as i64) * 3; }
+  }
+  println!("raw write  {} ms", ms(&t3));
+
+  // Sum with get
+  let t4 = Instant::now();
+  let mut s1 : i64 = 0;
+  for i in 0..N {
+    s1 = s1 + a.get(i);
+  }
+  println!("get sum    {} ms", ms(&t4));
+
+  // Sum with the raw pointer
+  let t5 = Instant::now();
+  let q : *mut i64 = a.as_mut_ptr();
+  let mut s2 : i64 = 0;
+  for i in 0..N {
+    s2 = s2 + unsafe { q[i] };
+  }
+  println!("raw sum    {} ms", ms(&t5));
+
+  let n = N as i64;
+  let expected = 3 * (n * (n - 1) / 2);
+  if s1 == expected && s2 == expected {
+    println!("sums agree");
+  } else {
+    println!("sums differ: {} {} {}", s1, s2, expected);
+  }
+  return 0;
+}

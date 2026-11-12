@@ -1,0 +1,24 @@
+// Reproducer: a `Result` whose error is a struct with an `Option` field (Vx#2901).
+//
+// The flat code generator declines `main`, and the whole program falls back to the AST
+// code generator. The output is correct on both. The same struct with a plain field or an
+// enum field in place of the `Option` stays on the flat path.
+//
+//   VX_FLAT_DBG=1 scripts/vxc --run repros/result_error_with_option_field.vx
+//
+// Expected: "emitted module via the flat path", then "err 5 3".
+// Actual:   "declined main: an enum with no modelled instance layout", then "err 5 3".
+import core::option;
+import core::result;
+struct E { offset : u64, column : Option<i32> }
+fn f(n : i32) -> Result<u64, E> {
+  if n > 0 { return Result<u64, E>::Err(E { offset: 5, column: Option<i32>::Some(3) }); }
+  return Result<u64, E>::Ok(7);
+}
+fn main() -> i32 {
+  match f(1) {
+    Result<u64, E>::Ok(v) => { println!("ok {}", v); }
+    Result<u64, E>::Err(e) => { println!("err {} {}", e.offset, e.column.unwrap_or(-1)); }
+  }
+  return 0;
+}

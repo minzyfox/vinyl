@@ -1,0 +1,81 @@
+// Probe: decode pages on several CPU threads.
+//
+// This is the shape of the reader's parallel decode. A file is a read-only byte buffer that
+// all tasks borrow. Each "page" is a range of it. The tasks take page numbers from a shared
+// atomic counter, which is the work queue, and each task writes its own part of the output.
+//
+// The "decode" here reads little-endian i32 values and adds them. The probe checks that the
+// result is the same with 1 and with 4 tasks, and prints the time of each.
+//
+// Run it with scripts/probe.sh. Expected output: two "sum" lines with the same sum, then
+// "same sum".
+import std::vec;
+import std::time;
+import core::sync::atomic;
+
+const PAGES : i32 = 256;
+const PAGE_BYTES : i32 = 262144;
+
+// Reads the little-endian i32 at byte `at` of `bytes`.
+fn read_i32_le(bytes : &Vec<u8>, at : i32) -> i64 {
+  let b0 = (*bytes.get_ref(at)) as i64;
+  let b1 = (*bytes.get_ref(at + 1)) as i64;
+  let b2 = (*bytes.get_ref(at + 2)) as i64;
+  let b3 = (*bytes.get_ref(at + 3)) as i64;
+  return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+}
+
+// Adds the i32 values of one page.
+fn decode_page(bytes : &Vec<u8>, page : i32) -> i64 {
+  let start = page * PAGE_BYTES;
+  let mut sum : i64 = 0;
+  let mut i : i32 = 0;
+  while i < PAGE_BYTES {
+    sum = sum + read_i32_le(bytes, start + i);
+    i = i + 4;
+  }
+  return sum;
+}
+
+// Takes pages from the queue until it is empty, and adds the results into `total`.
+fn worker(bytes : &Vec<u8>, next : &AtomicI64, total : &AtomicI64) -> void {
+  let mut page = next.fetch_add(1, AtomicOrdering::Relaxed);
+  while page < PAGES as i64 {
+    let s = decode_page(bytes, page as i32);
+    total.fetch_add(s, AtomicOrdering::Relaxed);
+    page = next.fetch_add(1, AtomicOrdering::Relaxed);
+  }
+}
+
+fn run(bytes : &Vec<u8>, workers : i32) -> i64 {
+  let next = AtomicI64::new(0);
+  let total = AtomicI64::new(0);
+  let start = Instant::now();
+  tasks {
+    for _w in 0..workers {
+      spawn {
+        worker(bytes, &next, &total);
+      };
+    }
+  };
+  let ns = start.elapsed().as_nanos();
+  let sum = total.load(AtomicOrdering::SeqCst);
+  println!("sum {} with {} tasks in {} ms", sum, workers, ns / 1000000);
+  return sum;
+}
+
+fn main() -> i32 {
+  let size = PAGES * PAGE_BYTES;
+  let mut bytes = Vec<u8>::with_capacity(size);
+  for i in 0..size {
+    bytes.push((i % 251) as u8);
+  }
+  let one = run(&bytes, 1);
+  let four = run(&bytes, 4);
+  if one == four {
+    println!("same sum");
+  } else {
+    println!("different sums");
+  }
+  return 0;
+}
