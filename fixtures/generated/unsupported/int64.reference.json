@@ -1,0 +1,18 @@
+{
+  "binary_representation": "hex",
+  "columns": {
+    "unsupported": [
+      -9223372036854775808,
+      9223372036854775807
+    ]
+  },
+  "format": 1,
+  "rows": 2,
+  "schema": [
+    {
+      "arrow_type": "int64",
+      "name": "unsupported",
+      "nullable": false
+    }
+  ]
+}

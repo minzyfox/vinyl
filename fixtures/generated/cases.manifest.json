@@ -1,0 +1,438 @@
+{
+  "cases": [
+    {
+      "classification": "unsupported",
+      "expected": {
+        "category": "unsupported",
+        "reason": "Definition levels and nulls require milestone 2.",
+        "reason_code": "nullable_columns"
+      },
+      "file": "unsupported/nullable.parquet",
+      "reference": "unsupported/nullable.reference.json",
+      "reference_sha256": "f248d08032a36f2559b5a122d4e6259f75c1e0cb7dc250f4eca70db631b7511d",
+      "sha256": "b16298145ad11dfb94b28b49465b8f11e0d8fa87d867ded8ccb1a8e2301eded6",
+      "validation": {
+        "pyarrow_read": "accepted",
+        "values_match_source": true
+      },
+      "writer_settings": {
+        "column_encoding": "PLAIN",
+        "compression": "NONE",
+        "data_page_size": 128,
+        "data_page_version": "1.0",
+        "store_schema": false,
+        "use_byte_stream_split": false,
+        "use_dictionary": false,
+        "version": "1.0",
+        "write_batch_size": 16,
+        "write_page_checksum": false,
+        "write_page_index": false,
+        "write_statistics": true
+      }
+    },
+    {
+      "classification": "unsupported",
+      "expected": {
+        "category": "unsupported",
+        "reason": "Dictionary pages require milestone 2.",
+        "reason_code": "dictionary_encoding"
+      },
+      "file": "unsupported/dictionary.parquet",
+      "reference": "unsupported/dictionary.reference.json",
+      "reference_sha256": "7e02e94e3cfe298dc34c783328d545c96c229fe03faaedb5127484aa04ba31fb",
+      "sha256": "3ea0edc30fbd38cb7e74652f86ba70793b0d2d934e24b53bbda26395aa0312a2",
+      "validation": {
+        "pyarrow_read": "accepted",
+        "values_match_source": true
+      },
+      "writer_settings": {
+        "column_encoding": null,
+        "compression": "NONE",
+        "data_page_size": 128,
+        "data_page_version": "1.0",
+        "store_schema": false,
+        "use_byte_stream_split": false,
+        "use_dictionary": [
+          "id"
+        ],
+        "version": "1.0",
+        "write_batch_size": 16,
+        "write_page_checksum": false,
+        "write_page_index": false,
+        "write_statistics": true
+      }
+    },
+    {
+      "classification": "unsupported",
+      "expected": {
+        "category": "unsupported",
+        "reason": "Snappy requires milestone 3.",
+        "reason_code": "compression_snappy"
+      },
+      "file": "unsupported/snappy.parquet",
+      "reference": "unsupported/snappy.reference.json",
+      "reference_sha256": "7e02e94e3cfe298dc34c783328d545c96c229fe03faaedb5127484aa04ba31fb",
+      "sha256": "c7b570da63e918d3c0d169e4e3b01ae3b9e8c9114d8582e95bb3dd40cbda324c",
+      "validation": {
+        "pyarrow_read": "accepted",
+        "values_match_source": true
+      },
+      "writer_settings": {
+        "column_encoding": "PLAIN",
+        "compression": "SNAPPY",
+        "data_page_size": 128,
+        "data_page_version": "1.0",
+        "store_schema": false,
+        "use_byte_stream_split": false,
+        "use_dictionary": false,
+        "version": "1.0",
+        "write_batch_size": 16,
+        "write_page_checksum": false,
+        "write_page_index": false,
+        "write_statistics": true
+      }
+    },
+    {
+      "classification": "unsupported",
+      "expected": {
+        "category": "unsupported",
+        "reason": "Data page V2 requires milestone 2.",
+        "reason_code": "data_page_v2"
+      },
+      "file": "unsupported/page_v2.parquet",
+      "reference": "unsupported/page_v2.reference.json",
+      "reference_sha256": "7e02e94e3cfe298dc34c783328d545c96c229fe03faaedb5127484aa04ba31fb",
+      "sha256": "3019c0a703be3f25555ec5d0f1e1a0f71b9547f47be342771d33d6a67a3ccfd0",
+      "validation": {
+        "pyarrow_read": "accepted",
+        "values_match_source": true
+      },
+      "writer_settings": {
+        "column_encoding": "PLAIN",
+        "compression": "NONE",
+        "data_page_size": 128,
+        "data_page_version": "2.0",
+        "store_schema": false,
+        "use_byte_stream_split": false,
+        "use_dictionary": false,
+        "version": "1.0",
+        "write_batch_size": 16,
+        "write_page_checksum": false,
+        "write_page_index": false,
+        "write_statistics": true
+      }
+    },
+    {
+      "classification": "unsupported",
+      "expected": {
+        "category": "unsupported",
+        "reason": "int64 is outside required flat INT32/FLOAT scope.",
+        "reason_code": "type_int64"
+      },
+      "file": "unsupported/int64.parquet",
+      "reference": "unsupported/int64.reference.json",
+      "reference_sha256": "9678f157f87ef25d0cc24ddbd168c6c01c7f0525efb99bf8db71091b6116c5bc",
+      "sha256": "7703461b6e8d30b40c0fba547f34789ed2ae49e2bfcd1bdf681875327e68608c",
+      "validation": {
+        "pyarrow_read": "accepted",
+        "values_match_source": true
+      },
+      "writer_settings": {
+        "column_encoding": "PLAIN",
+        "compression": "NONE",
+        "data_page_size": 128,
+        "data_page_version": "1.0",
+        "store_schema": false,
+        "use_byte_stream_split": false,
+        "use_dictionary": false,
+        "version": "1.0",
+        "write_batch_size": 16,
+        "write_page_checksum": false,
+        "write_page_index": false,
+        "write_statistics": true
+      }
+    },
+    {
+      "classification": "unsupported",
+      "expected": {
+        "category": "unsupported",
+        "reason": "double is outside required flat INT32/FLOAT scope.",
+        "reason_code": "type_double"
+      },
+      "file": "unsupported/double.parquet",
+      "reference": "unsupported/double.reference.json",
+      "reference_sha256": "ac18765d9cf82853bfafd330fac5922d7138f6f7148e504c47e29dbc91b62b82",
+      "sha256": "61aed81a133f6a63edeb751e38ca6b22094287387c3b3123021c2d2b1e02673d",
+      "validation": {
+        "pyarrow_read": "accepted",
+        "values_match_source": true
+      },
+      "writer_settings": {
+        "column_encoding": "PLAIN",
+        "compression": "NONE",
+        "data_page_size": 128,
+        "data_page_version": "1.0",
+        "store_schema": false,
+        "use_byte_stream_split": false,
+        "use_dictionary": false,
+        "version": "1.0",
+        "write_batch_size": 16,
+        "write_page_checksum": false,
+        "write_page_index": false,
+        "write_statistics": true
+      }
+    },
+    {
+      "classification": "unsupported",
+      "expected": {
+        "category": "unsupported",
+        "reason": "boolean is outside required flat INT32/FLOAT scope.",
+        "reason_code": "type_boolean"
+      },
+      "file": "unsupported/boolean.parquet",
+      "reference": "unsupported/boolean.reference.json",
+      "reference_sha256": "2adbd14f4733f80aed6339a4f04c7dd5c2b39d5b4af6df7525935bfc820c3166",
+      "sha256": "3adc43c13858db5068e32ddf92c19f1fcbbacd1266c7a01d2e8bb15d947a7023",
+      "validation": {
+        "pyarrow_read": "accepted",
+        "values_match_source": true
+      },
+      "writer_settings": {
+        "column_encoding": "PLAIN",
+        "compression": "NONE",
+        "data_page_size": 128,
+        "data_page_version": "1.0",
+        "store_schema": false,
+        "use_byte_stream_split": false,
+        "use_dictionary": false,
+        "version": "1.0",
+        "write_batch_size": 16,
+        "write_page_checksum": false,
+        "write_page_index": false,
+        "write_statistics": true
+      }
+    },
+    {
+      "classification": "unsupported",
+      "expected": {
+        "category": "unsupported",
+        "reason": "byte_array is outside required flat INT32/FLOAT scope.",
+        "reason_code": "type_byte_array"
+      },
+      "file": "unsupported/byte_array.parquet",
+      "reference": "unsupported/byte_array.reference.json",
+      "reference_sha256": "ceffc73f8ab8b39e026f45973159e9f577f49859e3b247f3a9773deae1fd5ab4",
+      "sha256": "738f500711409d623ee255d0d5282f5ff4d51eb689af154d58beb96ac9330322",
+      "validation": {
+        "pyarrow_read": "accepted",
+        "values_match_source": true
+      },
+      "writer_settings": {
+        "column_encoding": "PLAIN",
+        "compression": "NONE",
+        "data_page_size": 128,
+        "data_page_version": "1.0",
+        "store_schema": false,
+        "use_byte_stream_split": false,
+        "use_dictionary": false,
+        "version": "1.0",
+        "write_batch_size": 16,
+        "write_page_checksum": false,
+        "write_page_index": false,
+        "write_statistics": true
+      }
+    },
+    {
+      "classification": "unsupported",
+      "expected": {
+        "category": "unsupported",
+        "reason": "nested_list is outside required flat INT32/FLOAT scope.",
+        "reason_code": "nested_schema"
+      },
+      "file": "unsupported/nested_list.parquet",
+      "reference": "unsupported/nested_list.reference.json",
+      "reference_sha256": "38fa1c81ef1cfd68866115c2318cad1695732e94f50b969e05ecb776167ac8ed",
+      "sha256": "dd001eddb9d1819d9be47e7d374b935de211374f7190e29282904b11b302c87a",
+      "validation": {
+        "pyarrow_read": "accepted",
+        "values_match_source": true
+      },
+      "writer_settings": {
+        "column_encoding": "PLAIN",
+        "compression": "NONE",
+        "data_page_size": 128,
+        "data_page_version": "1.0",
+        "store_schema": false,
+        "use_byte_stream_split": false,
+        "use_dictionary": false,
+        "version": "1.0",
+        "write_batch_size": 16,
+        "write_page_checksum": false,
+        "write_page_index": false,
+        "write_statistics": true
+      }
+    },
+    {
+      "classification": "malformed",
+      "expected": {
+        "category": "malformed",
+        "reason": "Zero-byte file has no Parquet framing.",
+        "reason_code": "file_too_short",
+        "stage": "footer"
+      },
+      "file": "malformed/zero_bytes.parquet",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "source": "single.parquet",
+      "source_sha256": "90d7d19181b1755cc21887608cdd48d0c501429dc54c63d18d3f526140980175",
+      "validation": {
+        "pyarrow_read": "rejected"
+      }
+    },
+    {
+      "classification": "malformed",
+      "expected": {
+        "category": "malformed",
+        "reason": "Truncated opening magic.",
+        "reason_code": "file_too_short",
+        "stage": "footer"
+      },
+      "file": "malformed/short_magic.parquet",
+      "sha256": "59510a4c53dd0cb343145b0cfef366520f5ff0feb1853c05652d4c7f0e4cb474",
+      "source": "single.parquet",
+      "source_sha256": "90d7d19181b1755cc21887608cdd48d0c501429dc54c63d18d3f526140980175",
+      "validation": {
+        "pyarrow_read": "rejected"
+      }
+    },
+    {
+      "classification": "malformed",
+      "expected": {
+        "category": "malformed",
+        "reason": "Opening magic is not PAR1.",
+        "reason_code": "invalid_magic",
+        "stage": "footer"
+      },
+      "file": "malformed/bad_prefix.parquet",
+      "sha256": "225d411fee523f6c9da27fd62e98a753bf6b72c70676872920f4c9ca760a086f",
+      "source": "single.parquet",
+      "source_sha256": "90d7d19181b1755cc21887608cdd48d0c501429dc54c63d18d3f526140980175",
+      "validation": {
+        "pyarrow_read": "accepted"
+      }
+    },
+    {
+      "classification": "malformed",
+      "expected": {
+        "category": "malformed",
+        "reason": "Closing magic is not PAR1.",
+        "reason_code": "invalid_magic",
+        "stage": "footer"
+      },
+      "file": "malformed/bad_suffix.parquet",
+      "sha256": "bffbfa342119e8e12d1cede453be1f50c64b2ef56470acc647169c53e852b7fa",
+      "source": "single.parquet",
+      "source_sha256": "90d7d19181b1755cc21887608cdd48d0c501429dc54c63d18d3f526140980175",
+      "validation": {
+        "pyarrow_read": "rejected"
+      }
+    },
+    {
+      "classification": "malformed",
+      "expected": {
+        "category": "malformed",
+        "reason": "Final trailer byte is missing.",
+        "reason_code": "truncated_trailer",
+        "stage": "footer"
+      },
+      "file": "malformed/truncated_trailer.parquet",
+      "sha256": "5324b2c06115b0c6fa15c7556ac0c7b2713051c228787bea3d3bc845f7d4d02a",
+      "source": "single.parquet",
+      "source_sha256": "90d7d19181b1755cc21887608cdd48d0c501429dc54c63d18d3f526140980175",
+      "validation": {
+        "pyarrow_read": "rejected"
+      }
+    },
+    {
+      "classification": "malformed",
+      "expected": {
+        "category": "malformed",
+        "reason": "Footer length exceeds the file size.",
+        "reason_code": "footer_out_of_bounds",
+        "stage": "footer"
+      },
+      "file": "malformed/oversized_footer.parquet",
+      "sha256": "6c160909d4734c71ecea6bc08032e23001a337a298945eb7b4478f066b55a3c8",
+      "source": "single.parquet",
+      "source_sha256": "90d7d19181b1755cc21887608cdd48d0c501429dc54c63d18d3f526140980175",
+      "validation": {
+        "pyarrow_read": "rejected"
+      }
+    },
+    {
+      "classification": "malformed",
+      "expected": {
+        "category": "malformed",
+        "reason": "Declared metadata is empty.",
+        "reason_code": "invalid_metadata",
+        "stage": "metadata"
+      },
+      "file": "malformed/zero_footer_length.parquet",
+      "sha256": "bfc9f625476ddf55cc0ea20429482a434da0bcee45a94dbdee9e89e8f82d77e4",
+      "source": "single.parquet",
+      "source_sha256": "90d7d19181b1755cc21887608cdd48d0c501429dc54c63d18d3f526140980175",
+      "validation": {
+        "pyarrow_read": "rejected"
+      }
+    },
+    {
+      "classification": "malformed",
+      "expected": {
+        "category": "malformed",
+        "reason": "First metadata byte removed; declared footer length retained.",
+        "reason_code": "invalid_metadata",
+        "stage": "metadata"
+      },
+      "file": "malformed/truncated_metadata.parquet",
+      "sha256": "4ee94c41797073e075f3b0a028797ee767186de8c4511858fb7be545a85de202",
+      "source": "single.parquet",
+      "source_sha256": "90d7d19181b1755cc21887608cdd48d0c501429dc54c63d18d3f526140980175",
+      "validation": {
+        "pyarrow_read": "rejected"
+      }
+    },
+    {
+      "classification": "malformed",
+      "expected": {
+        "category": "malformed",
+        "reason": "Only the first page-header byte retained; footer preserved.",
+        "reason_code": "truncated_page_header",
+        "stage": "page"
+      },
+      "file": "malformed/truncated_page_header.parquet",
+      "sha256": "a44870589a5437075dbe571f4fb6537bca37c97cfe94dc3764110ce6adf44c2e",
+      "source": "single.parquet",
+      "source_sha256": "90d7d19181b1755cc21887608cdd48d0c501429dc54c63d18d3f526140980175",
+      "validation": {
+        "pyarrow_read": "rejected"
+      }
+    },
+    {
+      "classification": "malformed",
+      "expected": {
+        "category": "malformed",
+        "reason": "Only two of four first-page payload bytes retained; later column removed.",
+        "reason_code": "truncated_column_chunk",
+        "stage": "page"
+      },
+      "file": "malformed/truncated_payload.parquet",
+      "sha256": "e24d9a613b5473879318d110ee777eea28e02b744a4078d1037bd413b9d6d300",
+      "source": "single.parquet",
+      "source_sha256": "90d7d19181b1755cc21887608cdd48d0c501429dc54c63d18d3f526140980175",
+      "validation": {
+        "pyarrow_read": "rejected"
+      }
+    }
+  ],
+  "format": 1,
+  "scope": "milestone_1"
+}

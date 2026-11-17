@@ -1,0 +1,3 @@
+// F8 / Vx#534: &[u8] is not a supported fat-reference type at the pinned revision.
+fn first(bytes : &[u8]) -> u8 { return bytes[0]; }
+fn main() -> i32 { return 0; }

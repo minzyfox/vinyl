@@ -1,0 +1,45 @@
+// IEEE binary32 predicates over encoded bits. Integer operations preserve subnormal
+// comparisons on Metal. NaNs are unordered; +0 and -0 compare equal.
+// Returns -1, 0, 1 for ordered values, or 2 when either operand is NaN.
+fn f32_bits_cmp(a : u32, b : u32) on Topology::Any -> i32
+ensures writes_only()
+{
+  let am = a & 2147483647u32;
+  let bm = b & 2147483647u32;
+  if am > 2139095040u32 || bm > 2139095040u32 { return 2; }
+  if a == b || (am == 0u32 && bm == 0u32) { return 0; }
+  let an = (a & 2147483648u32) != 0u32;
+  let bn = (b & 2147483648u32) != 0u32;
+  if an != bn {
+    if an { return -1; }
+    return 1;
+  }
+  if an {
+    if a > b { return -1; }
+    return 1;
+  }
+  if a < b { return -1; }
+  return 1;
+}
+
+fn f32_bits_eq(a : u32, b : u32) on Topology::Any -> bool
+ensures writes_only()
+{ return f32_bits_cmp(a, b) == 0; }
+fn f32_bits_ne(a : u32, b : u32) on Topology::Any -> bool
+ensures writes_only()
+{ return f32_bits_cmp(a, b) != 0; }
+fn f32_bits_lt(a : u32, b : u32) on Topology::Any -> bool
+ensures writes_only()
+{ return f32_bits_cmp(a, b) == -1; }
+fn f32_bits_le(a : u32, b : u32) on Topology::Any -> bool
+ensures writes_only()
+{ return f32_bits_cmp(a, b) <= 0; }
+fn f32_bits_gt(a : u32, b : u32) on Topology::Any -> bool
+ensures writes_only()
+{ return f32_bits_cmp(a, b) == 1; }
+fn f32_bits_ge(a : u32, b : u32) on Topology::Any -> bool
+ensures writes_only()
+{
+  let c = f32_bits_cmp(a, b);
+  return c == 0 || c == 1;
+}

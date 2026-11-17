@@ -1,0 +1,25 @@
+// F6: a native Metal f32 comparison flushes a positive subnormal to zero.
+// Run with --host default --machine .vx/fleet/m4-uma.vx.
+// Expected IEEE comparison: 1. Observed on Metal: 0 (also with VX_METAL=0).
+import core::num;
+fn compare(x : &Tensor<f32, [1], Memory::HBM>, y : &mut Tensor<i32, [1], Memory::HBM>) -> void {
+  spawn on(Topology::Device) {
+    for g in 0..1 across blocks {
+      for l in 0..1 across lanes(32) {
+        y[0] = 0;
+        if x[0] > 0.0 { y[0] = 1; }
+      }
+    }
+  }
+  return;
+}
+fn main() -> i32 {
+  let mut host = Tensor<f32, [1]>::new();
+  host[0] = f32::from_bits(1);
+  let x = transfer(host, Memory::HBM);
+  let mut y = transfer(Tensor<i32, [1]>::fill(0), Memory::HBM);
+  compare(&x, &mut y);
+  let result = transfer(y, Memory::CPU_DRAM);
+  println!("positive subnormal > 0: {}", result[0]);
+  return 0;
+}

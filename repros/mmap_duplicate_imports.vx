@@ -1,0 +1,10 @@
+// F10: std::fs and std::mmap both declare mmap/munmap.
+// Default codegen runs; --legacy-codegen fails with a duplicate mmap symbol.
+import core::ptr;
+import std::fs;
+import std::mmap;
+fn main() -> i32 {
+  let p = unsafe { mmap(null_mut<i8>(), 0, 1, 2, -1, 0) };
+  assert(!is_null_mut(p), "mmap failure must be MAP_FAILED, not null");
+  return 0;
+}

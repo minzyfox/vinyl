@@ -1,0 +1,18 @@
+{
+  "binary_representation": "hex",
+  "columns": {
+    "unsupported": [
+      "",
+      "68656c6c6f"
+    ]
+  },
+  "format": 1,
+  "rows": 2,
+  "schema": [
+    {
+      "arrow_type": "binary",
+      "name": "unsupported",
+      "nullable": false
+    }
+  ]
+}

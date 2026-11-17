@@ -1,0 +1,163 @@
+{
+  "float_gt_20_project_id": {
+    "columns": {
+      "id": []
+    },
+    "float_representation": "IEEE binary32 hex bits",
+    "format": 1,
+    "projection": [
+      "id"
+    ],
+    "row_groups": [
+      1
+    ],
+    "row_ids": [],
+    "schema": [
+      {
+        "max_repetition_level": 0,
+        "name": "id",
+        "physical_type": "INT32",
+        "required": true
+      },
+      {
+        "max_repetition_level": 0,
+        "name": "value",
+        "physical_type": "FLOAT",
+        "required": true
+      }
+    ],
+    "source_rows": 1
+  },
+  "float_gt_zero": {
+    "columns": {
+      "id": [],
+      "value": []
+    },
+    "float_representation": "IEEE binary32 hex bits",
+    "format": 1,
+    "projection": [
+      "id",
+      "value"
+    ],
+    "row_groups": [
+      1
+    ],
+    "row_ids": [],
+    "schema": [
+      {
+        "max_repetition_level": 0,
+        "name": "id",
+        "physical_type": "INT32",
+        "required": true
+      },
+      {
+        "max_repetition_level": 0,
+        "name": "value",
+        "physical_type": "FLOAT",
+        "required": true
+      }
+    ],
+    "source_rows": 1
+  },
+  "full": {
+    "columns": {
+      "id": [
+        0
+      ],
+      "value": [
+        "00000000"
+      ]
+    },
+    "float_representation": "IEEE binary32 hex bits",
+    "format": 1,
+    "projection": [
+      "id",
+      "value"
+    ],
+    "row_groups": [
+      1
+    ],
+    "row_ids": [
+      0
+    ],
+    "schema": [
+      {
+        "max_repetition_level": 0,
+        "name": "id",
+        "physical_type": "INT32",
+        "required": true
+      },
+      {
+        "max_repetition_level": 0,
+        "name": "value",
+        "physical_type": "FLOAT",
+        "required": true
+      }
+    ],
+    "source_rows": 1
+  },
+  "no_matches": {
+    "columns": {
+      "id": [],
+      "value": []
+    },
+    "float_representation": "IEEE binary32 hex bits",
+    "format": 1,
+    "projection": [
+      "id",
+      "value"
+    ],
+    "row_groups": [
+      1
+    ],
+    "row_ids": [],
+    "schema": [
+      {
+        "max_repetition_level": 0,
+        "name": "id",
+        "physical_type": "INT32",
+        "required": true
+      },
+      {
+        "max_repetition_level": 0,
+        "name": "value",
+        "physical_type": "FLOAT",
+        "required": true
+      }
+    ],
+    "source_rows": 1
+  },
+  "project_id": {
+    "columns": {
+      "id": [
+        0
+      ]
+    },
+    "float_representation": "IEEE binary32 hex bits",
+    "format": 1,
+    "projection": [
+      "id"
+    ],
+    "row_groups": [
+      1
+    ],
+    "row_ids": [
+      0
+    ],
+    "schema": [
+      {
+        "max_repetition_level": 0,
+        "name": "id",
+        "physical_type": "INT32",
+        "required": true
+      },
+      {
+        "max_repetition_level": 0,
+        "name": "value",
+        "physical_type": "FLOAT",
+        "required": true
+      }
+    ],
+    "source_rows": 1
+  }
+}

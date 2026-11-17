@@ -1,0 +1,21 @@
+{
+  "binary_representation": "hex",
+  "columns": {
+    "unsupported": [
+      [
+        1,
+        2
+      ],
+      []
+    ]
+  },
+  "format": 1,
+  "rows": 2,
+  "schema": [
+    {
+      "arrow_type": "list<item: int32>",
+      "name": "unsupported",
+      "nullable": false
+    }
+  ]
+}

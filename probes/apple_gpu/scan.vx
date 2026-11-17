@@ -1,0 +1,129 @@
+// Milestone 1 feasibility: little-endian plain INT32/FLOAT, stable selection,
+// and a second GPU kernel consuming the compacted batch before host access.
+import core::num;
+import vinyl::float_compare;
+
+fn decode(src : &Tensor<u8, [513, 8], Memory::HBM>, ints : &mut Tensor<i32, [513], Memory::HBM>, floats : &mut Tensor<f32, [513], Memory::HBM>, mask : &mut Tensor<i32, [513], Memory::HBM>, n : i32, mode : i32) -> void {
+  spawn on(Topology::Device) {
+    for g in 0..3 across blocks {
+      for l in 0..256 across lanes(256) {
+        let i = g * 256 + l;
+        if i < n {
+          let ib = (src[i][0] as u32) | ((src[i][1] as u32) << 8) | ((src[i][2] as u32) << 16) | ((src[i][3] as u32) << 24);
+          let fb = (src[i][4] as u32) | ((src[i][5] as u32) << 8) | ((src[i][6] as u32) << 16) | ((src[i][7] as u32) << 24);
+          let v = f32::from_bits(fb);
+          ints[i] = ib as i32;
+          floats[i] = v;
+          mask[i] = 0;
+          if mode == 1 || (mode == 0 && f32_bits_gt(fb, 1101004800u32)) { mask[i] = 1; }
+          // Both filter constants use the shared IEEE comparison helper.
+          if mode == 3 && f32_bits_gt(fb, 0u32) { mask[i] = 1; }
+        }
+      }
+    }
+  }
+  return;
+}
+
+// Serial stable compaction is a feasibility check; parallel prefix sums come later.
+fn compact(ints : &Tensor<i32, [513], Memory::HBM>, floats : &Tensor<f32, [513], Memory::HBM>, mask : &Tensor<i32, [513], Memory::HBM>, ids : &mut Tensor<i32, [513], Memory::HBM>, out : &mut Tensor<i32, [513], Memory::HBM>, values : &mut Tensor<f32, [513], Memory::HBM>, count : &mut Tensor<i32, [1], Memory::HBM>, rows : i32) -> void {
+  spawn on(Topology::Device) {
+    for g in 0..1 across blocks {
+      for l in 0..1 across lanes(32) {
+        let mut n : i32 = 0;
+        for i in 0..rows {
+          if mask[i] == 1 {
+            ids[n] = i;
+            out[n] = ints[i];
+            values[n] = floats[i];
+            n = n + 1;
+          }
+        }
+        count[0] = n;
+      }
+    }
+  }
+  return;
+}
+
+fn consume(out : &Tensor<i32, [513], Memory::HBM>, values : &Tensor<f32, [513], Memory::HBM>, count : &Tensor<i32, [1], Memory::HBM>, result : &mut Tensor<i32, [513], Memory::HBM>) -> void {
+  spawn on(Topology::Device) {
+    for g in 0..3 across blocks {
+      for l in 0..256 across lanes(256) {
+        let i = g * 256 + l;
+        if i < count[0] {
+          // Consume both projected columns, including every float payload bit.
+          let bits = values[i].to_bits();
+          result[i] = (out[i] / 2) ^ (bits as i32);
+        }
+      }
+    }
+  }
+  return;
+}
+
+fn run_case(n : i32, mode : i32) -> void {
+  let mut iv = Tensor<i32, [8]>::new();
+  iv[0] = 0; iv[1] = -1; iv[2] = 2147483647; iv[3] = -2147483647 - 1;
+  iv[4] = 7; iv[5] = 42; iv[6] = -17; iv[7] = 256;
+  let mut fv = Tensor<u32, [8]>::new();
+  // +0, -0, +infinity, -infinity, NaN, subnormal, 20, 21.
+  fv[0] = 0; fv[1] = 2147483648; fv[2] = 2139095040; fv[3] = 4286578688;
+  fv[4] = 2143289345; fv[5] = 1; fv[6] = 1101004800; fv[7] = 1101529088;
+  let mut bytes = Tensor<u8, [513, 8]>::new();
+  for i in 0..513 {
+    let ib = iv[i % 8] as u32;
+    let fb = fv[i % 8];
+    for b in 0..4 {
+      bytes[i][b] = ((ib >> ((b * 8) as u32)) & 255) as u8;
+      bytes[i][b + 4] = ((fb >> ((b * 8) as u32)) & 255) as u8;
+    }
+  }
+  let src = transfer(bytes, Memory::HBM);
+  let mut ints = transfer(Tensor<i32, [513]>::fill(0), Memory::HBM);
+  let mut floats = transfer(Tensor<f32, [513]>::fill(0.0), Memory::HBM);
+  let mut mask = transfer(Tensor<i32, [513]>::fill(0), Memory::HBM);
+  let mut ids = transfer(Tensor<i32, [513]>::fill(-1), Memory::HBM);
+  let mut out = transfer(Tensor<i32, [513]>::fill(0), Memory::HBM);
+  let mut values = transfer(Tensor<f32, [513]>::fill(0.0), Memory::HBM);
+  let mut count = transfer(Tensor<i32, [1]>::fill(0), Memory::HBM);
+  let mut result = transfer(Tensor<i32, [513]>::fill(0), Memory::HBM);
+  decode(&src, &mut ints, &mut floats, &mut mask, n, mode);
+  compact(&ints, &floats, &mask, &mut ids, &mut out, &mut values, &mut count, n);
+  consume(&out, &values, &count, &mut result);
+  let hi = transfer(ints, Memory::CPU_DRAM);
+  let hf = transfer(floats, Memory::CPU_DRAM);
+  let hm = transfer(mask, Memory::CPU_DRAM);
+  let hid = transfer(ids, Memory::CPU_DRAM);
+  let ho = transfer(out, Memory::CPU_DRAM);
+  let hv = transfer(values, Memory::CPU_DRAM);
+  let hc = transfer(count, Memory::CPU_DRAM);
+  let hr = transfer(result, Memory::CPU_DRAM);
+  let mut expected : i32 = 0;
+  for i in 0..n {
+    assert(hi[i] == iv[i % 8], "INT32 bits mismatch");
+    assert(hf[i].to_bits() == fv[i % 8], "FLOAT bits mismatch");
+    let selected = mode == 1 || (mode == 0 && (i % 8 == 2 || i % 8 == 7)) || (mode == 3 && (i % 8 == 2 || i % 8 == 5 || i % 8 == 6 || i % 8 == 7));
+    if selected {
+      assert(hm[i] == 1, "selected mask mismatch");
+      assert(hid[expected] == i, "row order mismatch");
+      assert(ho[expected] == iv[i % 8], "column alignment mismatch");
+      assert(hv[expected].to_bits() == fv[i % 8], "selected FLOAT mismatch");
+      assert(hr[expected] == ((ho[expected] / 2) ^ (fv[i % 8] as i32)), "device consumer mismatch");
+      expected = expected + 1;
+    } else { assert(hm[i] == 0, "rejected mask mismatch"); }
+  }
+  assert(hc[0] == expected, "row count mismatch");
+  println!("GPU scan probe: {} decoded, {} selected, bits/order/consumer verified", n, expected);
+  return;
+}
+
+fn main() -> i32 {
+  run_case(0, 0);
+  run_case(1, 1);
+  run_case(256, 1);
+  run_case(513, 0);
+  run_case(513, 2);
+  run_case(513, 3);
+  return 0;
+}

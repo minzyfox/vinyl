@@ -1,0 +1,58 @@
+// Check the pinned file APIs without modifying repository fixtures.
+import core::ptr;
+import std::fs;
+extern {
+  fn vx_file_try_read(handle : *mut i8, buffer : *mut u8, len : u64, count : *mut u64, native_code : *mut i32, has_native_code : *mut bool) -> i32;
+}
+fn map_failed(p : *mut i8) -> bool {
+  let sentinel = unsafe { -1i64 as *const i8 };
+  return eq(p as *const i8, sentinel);
+}
+fn main() -> i32 {
+  unsafe {
+    let path = "fixtures/generated/single.parquet";
+    let mut byte : u8 = 0;
+    let mut file = File::open(path, OpenMode::Read());
+    assert(file.read(&mut byte, 1) == 1 && byte == 80, "File read failed");
+    let size = file.seek(0, 2);
+    assert(size > 4, "File seek failed");
+    assert(file.read(&mut byte, 1) == 0, "legacy EOF not zero");
+    let mut missing = File::open("fixtures/generated/vinyl-probe-missing-file", OpenMode::Read());
+    assert(missing.read(&mut byte, 1) == 0, "legacy missing read not zero");
+    assert(missing.seek(0, 0) == -1, "missing seek not -1");
+    let null_handle = vx_file_open("fixtures/generated/vinyl-probe-missing-file", 0);
+    assert(is_null_mut(null_handle), "missing raw open not null");
+
+    let handle = vx_file_open(path, 0);
+    assert(!is_null_mut(handle), "raw open failed");
+    let mut count : u64 = 99;
+    let mut code : i32 = 99;
+    let mut has_code = true;
+    let read_status = vx_file_try_read(handle, &mut byte, 1, &mut count, &mut code, &mut has_code);
+    assert(read_status == 0 && count == 1 && byte == 80 && !has_code, "fallible read failed");
+    assert(vx_file_seek(handle, 0, 2) == size, "raw seek failed");
+    let eof_status = vx_file_try_read(handle, &mut byte, 1, &mut count, &mut code, &mut has_code);
+    assert(eof_status == 0 && count == 0 && !has_code, "fallible EOF failed");
+    vx_file_drop(handle);
+
+    let write_only = vx_file_open("/dev/null", 1);
+    assert(!is_null_mut(write_only), "write-only open failed");
+    assert(vx_file_read(write_only, &mut byte, 1) == 0, "legacy error not zero");
+    let error_status = vx_file_try_read(write_only, &mut byte, 1, &mut count, &mut code, &mut has_code);
+    assert(error_status > 0 && count == 0 && has_code && code != 0, "read error lost native code");
+    vx_file_drop(write_only);
+
+    let failed = mmap(null_mut<i8>(), 0, 1, 2, -1, 0);
+    assert(map_failed(failed), "MAP_FAILED comparison failed");
+    assert(!is_null_mut(failed), "MAP_FAILED incorrectly treated as null");
+    let stream = fopen(path, "rb");
+    assert(!is_null_mut(stream), "fopen failed");
+    let mapped = mmap(null_mut<i8>(), 4, 1, 2, fileno(stream), 0);
+    assert(!map_failed(mapped), "mmap failed");
+    assert(*mapped == 80, "mapped byte mismatch");
+    assert(munmap(mapped, 4) == 0, "munmap failed");
+    assert(fclose(stream) == 0, "fclose failed");
+    println!("file input: read/EOF/error, null open, mmap success/failure verified");
+  }
+  return 0;
+}

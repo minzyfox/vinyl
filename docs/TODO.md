@@ -1,73 +1,43 @@
-# Vinyl — a Parquet reader in Vx
+# Vinyl — implementation plan
 
 ## Purpose
 
-Build a production-grade, fast and memory-efficient Parquet reader in Vx. Grow the
-Vx language, compiler, runtime and standard library alongside it.
+Build the fastest practical Parquet reader across full scans, selective reads,
+small files, and CPU and GPU workloads. Vx is evolving fast. Build the language,
+compiler, runtime, and standard library alongside Vinyl as the workload exposes
+missing features and performance problems.
 
-The two goals feed each other. The reader is the workload that shows what Vx is
-missing. When Vx cannot express something well, fix it in Vx (or file the issue and
-work around it in a way that is easy to remove later). Do not hide the gap in C.
+[ARCHITECTURE.md](ARCHITECTURE.md) defines the goals, component boundaries, user
+APIs, and CPU/Apple GPU contract. This document tracks implementation work.
+Hardwood, Polars, and cuDF provide complementary references, as described there.
 
-"Production grade" means:
-
-- It reads the files that real writers produce: dictionary encoding, Snappy and Zstd
-  compression, nullable columns, strings, and data page V1 and V2.
-- It never crashes on malformed or hostile input. Every bad file returns an error.
-- It passes the `apache/parquet-testing` corpus for every feature it claims to
-  support, and rejects the rest with a clear "not supported" error.
-- It is competitive on speed. The target is to be within 1.5x of arrow-rs and
-  pyarrow (arrow-cpp) on single-threaded decode, and to scale with threads.
+Production readiness also requires real-writer compatibility, bounded memory,
+clear errors for malformed or unsupported input, and corpus coverage for every
+claimed feature. Benchmark results must name the hardware and supported scope.
 
 ## Working principles
 
-- Keep the parser logic in Vx. Use foreign calls for system calls (`open`, `read`,
-  `lseek`, `mmap`, `munmap`) and, for a bounded time, for Zstd. Every other foreign
-  call needs a friction-log entry that says why.
-- Fix gaps in Vx when the fix is small and clear. Otherwise file an issue, link it in
-  the friction log, and use the smallest workaround.
-- Search vx-lang/Vx before you file an issue. If one exists, add the parser's
-  reproducer and use case as a comment.
-- Pin the Vx revision in `vx-revision.txt`. Each friction-log entry names the
-  revision that it was reproduced on.
-- Build with `VX_FLAT_DBG=1` from time to time. Log each
-  `declined ... using the AST path` line that comes from parser code. The AST code
-  generator is an acceptable fallback, but a decline in a hot loop is a performance
-  bug.
-- Measure from Phase 3 onwards. Every phase after Phase 3 records its throughput
-  against the baseline readers. A change that makes the reader slower needs a reason.
-- Keep every phase independently testable with small, checked-in fixtures.
-- Keep the docs small: one reproducer per friction-log row.
-- Each phase ends with a "Done when" line. A phase is complete only when that line
-  is true.
+- Keep parsing and compute logic in Vx. Use foreign calls for system operations
+  and, temporarily, Zstd. Record other foreign calls in the friction log.
+- Fix small, clear Vx gaps. Otherwise link an issue and use a removable workaround.
+  Search existing Vx issues before filing another one.
+- Pin the compiler in `vx-revision.txt`. Record reproductions against that revision.
+  Recheck affected probes whenever the pin changes.
+- Check CPU code with `VX_FLAT_DBG=1`. Record parser fallbacks to the AST code
+  generator, especially in hot loops. Verify GPU execution on actual Apple hardware.
+- Measure from the first end-to-end scan. Record throughput, latency, and memory
+  for each later milestone. Explain regressions.
+- Keep small, reproducible fixtures and reference outputs. Add malformed inputs
+  and mutation coverage as each feature lands.
+- Track support separately for CPU and GPU. Forced GPU execution must report
+  unsupported features rather than silently decode on CPU.
+- Every limited starting scope must name its future expansion and a tracked
+  follow-up below. Completing the initial scope does not complete that follow-up.
+- A milestone is complete only when its “Done when” conditions hold.
 
-## Architecture (first draft)
+## Preparation — scaffold, fixtures and feasibility
 
-These ideas come from Hardwood (`~/dev/hardwood`, see `ARCHITECTURE.md` and
-`_designs/`). They are a starting point, not a commitment.
-
-- **A hand-written Thrift compact protocol parser.** It reads only the fields the
-  reader needs, skips unknown fields, and checks every length against the bytes
-  that remain.
-- **Columnar output first.** The main API returns typed column buffers plus a
-  validity bitmap, in an Arrow-compatible layout: one values buffer per fixed-width
-  column, and offsets plus data for `BYTE_ARRAY`. A row API, if needed, sits on top.
-- **Separate flat and nested paths.** A schema with no repeated fields takes a fast
-  path with no repetition levels. Nested schemas come later.
-- **The page is the unit of work.** Metadata parsing produces a list of pages. The
-  decode step turns one page into a slice of an output column. This makes
-  parallel decode, and later GPU decode, a scheduling question.
-- **Defensive limits.** Check every offset and length against the file before use.
-  Limit a page's declared uncompressed size by the codec's maximum expansion ratio,
-  and limit total allocation per read. Hardwood does both (see its
-  `EXCEPTION_MODEL.md` and recent commits on page sizes).
-- **One error type.** A `Result` whose error holds a kind, a byte offset, and the
-  column and page when known. Use `?` for propagation.
-
-Not taken from Hardwood for now: the row reader, the writer, S3, the JVM threading
-model and the parquet-java compatibility layer.
-
-## Phase 0 — Scaffold, fixtures and baselines
+The completed probes below describe the pinned revision, not current Vx generally.
 
 - [x] Pin the Vx revision in `vx-revision.txt`, and add a build script that uses it.
       (`scripts/build-vx.sh` builds it into `.vx/`; `scripts/vxc` runs it.)
@@ -76,206 +46,258 @@ model and the parquet-java compatibility layer.
   - [x] Starting CPU threads, and sharing read-only data and a work queue between
         them. Works: `tasks` and `spawn` give OS threads, and 4 tasks scale 4x.
   - [x] `Result<T, ParseError>` where `ParseError` is a struct with an `Option`
-        field (Vx#2901, open), on both code generators. Correct on both, but the
-        flat code generator declines the program (F1). Use `i32` with -1 for now.
+        field, on both code generators. Fixed on the pinned revision by Vx#3143:
+        the probe stays on the flat path (F1). Use `Option<i32>` directly.
   - [x] `?` on that `Result` across several function levels. Works.
-  - [x] `Vec<u8>` and `Vec<i64>` in a tight loop. `Vec` methods are 4x to 7x slower
-        than raw pointer writes (F2). `Vec` has `i32` lengths and no `reserve` or
-        `set_len` (F3).
-- [ ] Write a fixture generator with a pinned pyarrow version and explicit writer
-      settings. Cover: plain and dictionary encoding, no compression, Snappy and
-      Zstd, data page V1 and V2, required and nullable columns, every primitive type,
-      and `BYTE_ARRAY`.
-- [ ] Generate malformed and truncated counterparts of the small fixtures.
-- [ ] Add `apache/parquet-testing` as a pinned checkout or submodule. Write a manifest
-      that marks each file as expected to pass, or expected to return
-      "not supported" with a named reason.
-- [ ] Write a reference dumper (pyarrow) that prints each fixture's schema and values
-      in a stable text format. The Vx reader prints the same format, and tests compare
-      the two.
-- [ ] Set up the benchmark harness: a few large files (for example a TPC-H
-      `lineitem` and an NYC taxi month), and scripts that time pyarrow and arrow-rs on
-      the same files and columns. Record the baseline numbers once.
-- [ ] Create the friction log with these columns: symptom, minimal reproducer,
-      expected Vx behavior, actual behavior, Vx revision, linked Vx issue, and
-      suggested change.
-- [ ] Add the first friction-log entries:
-  - `std::fs::File::open` returns a `File`, not a `Result`. `read` returns 0 for end
-    of file, read errors and null buffers alike.
-  - The doc comment on `File::open` says a failed open cannot be detected because of
-    Vx#714. Vx#714 is closed, and `core::ptr::is_null` exists. Fix the comment, and
-    consider making `open` return a `Result`.
-  - There is no slice type for a byte buffer. Comment on Vx#534 (`&[T]`) with the
-    byte-reader use case.
-  - `std::mmap::mmap` returns `MAP_FAILED` (-1). The qwen app checks for it with its
-    own helper (`map_failed` in `apps/qwen/src/weights.vx`). Propose a shared helper
-    in `std::mmap`.
+  - [x] `Vec<u8>` and `Vec<i64>` in a tight loop. The current recheck measures
+        `set` at 5.4x and `get` at 8.5x the raw-pointer time (F2). `Vec` has `i32`
+        lengths and no `reserve` or `set_len` (F3).
+- [x] Create the friction log with revision, reproducer, expected and actual
+      behavior, issue link, and suggested change (`FRICTION.md`, F1–F5).
+- [x] Probe the first milestone's Apple GPU operations on the pinned compiler:
+      byte access, integer and float decoding, comparison, row selection, and
+      device batch consumption. `scripts/probe-apple-gpu.sh` checks actual Metal
+      dispatch on the M4 Pro, both code generators, and CPU fallback. See F6 for
+      the subnormal comparison gap and the shared bit-based comparison workaround.
+- [x] Generalize and test bit-based FLOAT comparisons for arbitrary filter constants.
+      `src/float_compare.vx` implements all six IEEE predicates. The GPU runner checks
+      2,320 pairs against an independent Python oracle on CPU and Metal, with both
+      code generators and flat `-O3`. Scan probes use the helper for `> 20` and `> 0`.
+      Native Metal comparisons still flush subnormal inputs (F6); use the helper
+      on encoded bits when implementing actual reader filters.
+- [x] Create a fixture generator with pinned pyarrow and explicit writer settings.
+      Start with required `INT32` and `FLOAT`, plain encoding, uncompressed V1,
+      multiple pages, and multiple row groups. Include empty files and edge values.
+      `scripts/generate-parquet-fixtures.py` pins pyarrow 26.0.1. Four generated
+      fixtures, exact-bit references, hashes and verified page layouts are in
+      `fixtures/generated/`; reproduction commands are in `fixtures/README.md`.
+      Expand the generator, reference dumper, and corpus manifest with milestones 2–6.
+- [x] Generate malformed, truncated, and valid-but-unsupported fixtures.
+      `fixtures/generated/cases.manifest.json` records 10 malformed cases and
+      9 valid cases outside milestone 1, with expected categories/reasons, hashes,
+      provenance and pyarrow validation. These are future-reader expectations;
+      run them against Vinyl once file input and metadata parsing exist.
+- [x] Write a stable reference dumper for schemas and projected/filtered values.
+      `scripts/dump-parquet-reference.py` records required physical schemas, row IDs,
+      projections and exact FLOAT bits. Initial numeric `>` filters use independent
+      Python value comparisons; expand it with later reader features.
+- [x] Pin `apache/parquet-testing` and create a support manifest. Classify files
+      as supported, unsupported with a named reason, or malformed with an error.
+      `fixtures/parquet-testing/revision.txt` pins `0e00127a431f`;
+      `manifest.json` inventories 257 Parquet files (1 expected supported,
+      221 unsupported, 35 malformed) and 234 auxiliary files. Classifications
+      are milestone-1 expectations, not Vinyl execution results. Reproduce with
+      `scripts/fetch-parquet-testing.sh` and `scripts/inventory-parquet-testing.py`.
+- [x] Investigate and log file-input gaps: `File::open` and read-error reporting,
+      the stale Vx#714 comment, byte slices (Vx#534), and a shared `MAP_FAILED` helper.
+      F7–F10 record remaining API gaps and workarounds. `scripts/probe-file-input.sh`
+      verifies raw read statuses, null checks, and mmap success/failure on both
+      generators and with `-O3`; it reproduces the slice and duplicate-extern gaps.
+      Vx#714 is closed; the comments are stale. Use the existing fallible read
+      bridge and explicit mapping-failure checks when implementing local input.
 
-Done when: the generator rebuilds every fixture, each fixture has a reference
-output, the baseline numbers are recorded, and the friction log has its first
-entries with issue links.
+Done when: the initial fixtures and references are reproducible, file-input gaps
+are recorded, and the pinned Vx compiler can express the required CPU and Metal work.
 
-## Phase 1 — File and byte substrate
+## Milestone 1 — one useful scan on CPU and Apple GPU
 
-- [ ] Open and memory-map a file through `open`, `lseek` and `mmap`, and return a
-      `Result`. `apps/qwen/src/weights.vx` shows the pattern; replace its `assert`
-      calls with errors.
-- [ ] Give the mapping an owning type that unmaps on drop. Log what Vx cannot check
-      about views that outlive it.
-- [ ] Keep a plain `read` path too, for files that cannot be mapped (pipes, and later
-      remote storage). Hide both behind one input interface.
-- [ ] Define a bounded byte reader: pointer, length and position, with checked
-      little-endian reads, ULEB128 and zigzag varints, and checked sub-ranges. Use
-      contracts on each read. Replace it with a slice when Vx#534 lands.
-- [ ] Define the error type and the error kinds.
-- [ ] Parse and validate the magic bytes and the footer length. Reject the encrypted
-      footer magic (`PARE`) with "not supported".
-- [ ] Test every out-of-bounds and truncated-read boundary.
-- [ ] Add a mutation test: truncate bytes, flip bits and edit length fields in the
-      valid fixtures. Check that the reader returns an error and never crashes.
+Scope: local files, flat required `INT32` and `FLOAT`, plain encoding,
+uncompressed data page V1, multiple pages and row groups, projection, and one
+numeric comparison filter. Both engines decode values and evaluate the filter.
+Nullable data, dictionaries, compression, strings, and nested data follow later.
+The [expansion map](#expansion-map) tracks each initial restriction and its follow-up.
 
-Done when: every valid fixture passes the magic and footer checks, every malformed
-fixture returns the expected error kind, and the mutation test finds no crash.
+### Input and metadata
 
-## Phase 2 — Metadata and page discovery
+- [ ] Implement owning local-file input with checked range access, mapping where
+      suitable, and a read fallback. Return errors and release resources reliably.
+- [ ] Define a bounded byte reader and one parse-error type with kind, byte offset,
+      and column/page context when known. Use explicit checks for untrusted data.
+- [ ] Validate magic and footer length. Reject encrypted footers clearly.
+- [ ] Implement the required Thrift compact protocol parsing and unknown-field
+      skipping. Bound lengths, offsets, allocation sizes, and nesting depth.
+- [ ] Parse schema, row groups, column chunks, and V1 page descriptions on the CPU.
+      Reject unsupported types, encodings, and codecs with named reasons.
+- [ ] Compare metadata with reference output. Exercise truncated reads and mutated
+      metadata before allowing either engine to access page data.
 
-- [ ] Implement the Thrift compact protocol reader: field headers, varints, binary,
-      lists, structs, and skipping of unknown fields. Limit nesting depth and list
-      lengths.
-- [ ] Parse `FileMetaData`: schema, row groups, column chunks and key-value
-      metadata.
-- [ ] Build the schema tree, with physical and logical types, and repetition. Compute
-      the maximum definition and repetition level for each leaf column.
-- [ ] Parse page headers (data page V1 and V2, and dictionary page) for one column
-      chunk.
-- [ ] Validate every offset and length against the file before use.
-- [ ] Produce a page-work list: for each column chunk, its dictionary page and data
-      pages with their offsets, sizes, value counts and codec.
-- [ ] Add a small command-line tool that prints the schema, row groups and pages.
-      Compare its output with pyarrow's metadata for every fixture.
-- [ ] Run the mutation test on the metadata bytes.
-- [ ] Note how natural recursive and optional structures and `Vec` are in Vx.
+### Scan API and planning
 
-Done when: the reader produces the page-work list for every valid fixture and every
-`parquet-testing` file in the manifest, and every malformed-metadata fixture
-returns an error before any out-of-range read.
+- [ ] Implement `parquet.scan`, `select`, and `filter` without eager value decoding.
+- [ ] Implement `schema()` without decoding column values.
+- [ ] Build one shared scan plan. Resolve projected columns and filter-only columns,
+      check engine capabilities, and retain explicit row selection.
+- [ ] Implement `explain(engine = cpu | apple_gpu)` with the proposed work and
+      unsupported-capability diagnostics.
 
-## Phase 3 — CPU decode for flat columns
+### CPU and Metal execution
 
-Order: get one path right and fast, then widen.
+- [ ] Decode the supported pages into typed columns on CPU and Apple GPU.
+      CPU metadata parsing is shared. GPU value decoding must actually use Metal.
+- [ ] Evaluate the comparison on the selected engine. Apply one consistent row
+      selection across columns, including when page boundaries differ.
+- [ ] Preserve row order across pages, row groups, and scheduled work.
+- [ ] Define owning, Arrow-compatible column batches with explicit execution
+      location and backing-buffer lifetime.
+- [ ] Implement `batches(engine, memory_budget)` with bounded work in flight,
+      backpressure, and documented behavior when the budget cannot admit work.
+      Distinguish reader working memory from batches retained by the caller.
+- [ ] Implement `to_host()` and `collect(engine = cpu | apple_gpu)`. Collection
+      returns a host table and necessarily retains the full result.
+- [ ] Run a Vx GPU consumer on decoded GPU batches without an obligatory host copy.
+- [ ] Handle completion, cancellation, and errors without leaking resources or
+      releasing buffers while outstanding GPU work still uses them.
 
-- [ ] Plain decode of `INT32`, then `INT64`, `FLOAT`, `DOUBLE` and `BOOLEAN`, into
-      a typed column buffer.
-- [ ] The RLE/bit-packed hybrid decoder. Make it fast: unpack whole groups of 8
-      values, with a separate routine for each bit width.
-- [ ] Definition levels for nullable flat columns, and the validity bitmap.
-- [ ] Dictionary pages and `RLE_DICTIONARY` indices, with a bounds check on every
-      index.
-- [ ] Data page V2 (levels stored outside the compressed section).
-- [ ] Concatenate pages and row groups into one output column. Allow batch-by-batch
-      reads with a fixed row count.
-- [ ] Projection: read only the columns that the caller asks for.
-- [ ] Measure single-threaded throughput against the baselines. Profile allocations
-      and copies. Check that bounds checks do not stay in the inner loops.
+### Acceptance and measurements
 
-Done when: every flat uncompressed fixture matches its reference output, and the
-throughput numbers are recorded against the baselines.
+- [ ] Compare both engines with reference results for every supported fixture and
+      API. Include empty results, filter-only columns, and floating-point edge cases.
+- [ ] Verify unsupported-feature errors and forced GPU behavior. Run mutation
+      tests against metadata and page data on both execution paths.
+- [ ] Verify memory behavior with a slow consumer and multiple batches.
+- [ ] Publish end-to-end CPU and Apple GPU timings, time to first batch, throughput,
+      and peak memory. Report reading, decoding, filtering, and host access separately.
+- [ ] Separate first-use compilation from steady-state execution. Record hardware,
+      compiler revision, dataset, cache conditions, and baseline-reader versions.
+- [ ] Set up repeatable small-file and large-scan benchmarks for the initial scope.
+      Record pyarrow, arrow-rs, and Polars CPU baselines with pinned versions.
+      Add cuDF GPU comparisons when compatible hardware is available.
 
-## Phase 4 — Compression
+Done when: all proposed milestone APIs work on CPU and Apple GPU for the stated
+scope, both engines match references, malformed inputs return errors, and a GPU
+consumer uses decoded batches. Memory behavior and performance are measured.
+This establishes the foundation rather than a fastest-reader claim.
 
-- [ ] Snappy, written in Vx. It is small and a good test of byte-level code. Compare
-      speed with the C library.
-- [ ] Zstd through FFI to `libzstd`, behind a small codec interface. Record why it is
-      foreign in the friction log. A Vx implementation is a later, optional goal.
-- [ ] GZIP and LZ4_RAW: decide whether to support them now or return
-      "not supported".
-- [ ] Limit the declared uncompressed size by the codec's maximum expansion ratio.
-- [ ] Reuse decompression buffers across pages.
+## Milestone 2 — broader flat-column support
 
-Done when: every compressed flat fixture matches its reference output, and the
-compressed `parquet-testing` files in the manifest pass.
+- [ ] Extend fixtures, references, and the corpus manifest for each added feature.
+- [ ] Add `INT64`, `DOUBLE`, and `BOOLEAN`. Check engine capabilities explicitly,
+      including Apple GPU limitations, without reducing numeric precision.
+- [ ] Add RLE/bit-packed decoding, nullable definition levels, and validity bitmaps.
+- [ ] Add dictionary pages and checked `RLE_DICTIONARY` indices.
+- [ ] Add data page V2, including its separate level and compressed-value sections.
+- [ ] Extend CPU and Metal execution where supported. Document each engine's limits.
+- [ ] Measure performance and generated-code quality for each common decode path.
 
-## Phase 5 — Strings and logical types
+Done when: every newly claimed flat uncompressed feature matches reference values
+and nullability on supported engines. Unsupported combinations return clear errors,
+and the CPU/GPU support matrix and benchmark report are updated.
 
-- [ ] `BYTE_ARRAY` plain and dictionary decode into offsets plus a data buffer.
-- [ ] `FIXED_LEN_BYTE_ARRAY`.
-- [ ] `DELTA_BINARY_PACKED`, `DELTA_LENGTH_BYTE_ARRAY`, `DELTA_BYTE_ARRAY` and
-      `BYTE_STREAM_SPLIT`.
-- [ ] Logical types needed for correct output: strings, dates, timestamps (with unit
-      and UTC flag), decimals. Deprecated `INT96` timestamps.
-- [ ] Optional: check that strings are valid UTF-8.
+## Milestone 3 — compression
 
-Done when: every flat fixture and every flat `parquet-testing` file in the manifest
-passes.
+- [ ] Implement Snappy in Vx and compare it with a reference codec.
+- [ ] Add temporary Zstd FFI behind a codec interface and document the Vx gap.
+- [ ] Decide whether to support GZIP and LZ4_RAW or reject them explicitly.
+- [ ] Bound decompression allocations and validate decoded lengths. Reuse buffers.
+- [ ] State where decompression executes for each engine. Measure CPU staging and
+      GPU data access rather than describing CPU decompression as GPU work.
+- [ ] Extend compressed fixtures, corruption tests, corpus coverage, and benchmarks.
 
-## Phase 6 — Parallel decode
+Done when: supported compressed files match references, hostile size declarations
+return errors, and codec placement, memory use, and timings are documented.
 
-- [ ] Decode the pages of different columns and row groups on a pool of CPU threads.
-- [ ] Decode the pages of one column in parallel when the output positions are known
-      ahead of time.
-- [ ] Limit the memory in flight. Apply back-pressure when the consumer is slower
-      than the decode.
-- [ ] Measure scaling from 1 to N threads against the baselines.
-- [ ] Record what Vx's threading, atomics and channels make easy or hard.
+## Milestone 4 — strings, encodings and logical types
 
-Done when: multi-threaded reads match single-threaded results on every fixture, and
-the scaling curve is recorded.
+- [ ] Add plain and dictionary `BYTE_ARRAY` and `FIXED_LEN_BYTE_ARRAY`.
+- [ ] Compare string views with offsets-plus-data before choosing internal storage.
+      Keep ownership explicit and provide Arrow-compatible output.
+- [ ] Add `DELTA_BINARY_PACKED`, `DELTA_LENGTH_BYTE_ARRAY`, `DELTA_BYTE_ARRAY`,
+      and `BYTE_STREAM_SPLIT`.
+- [ ] Add strings, dates, timestamps with units and UTC flags, decimals, and INT96.
+      Define UTF-8 validation behavior.
+- [ ] Extend fixtures, malformed-input coverage, engine support, and benchmarks.
 
-## Phase 7 — Nested schemas
+Done when: supported flat encodings and logical types match references, including
+string ownership and logical semantics. Corpus results and measurements are current.
 
-- [ ] Repetition levels, and the conversion from levels to list offsets and struct
-      validity (Dremel assembly).
-- [ ] `LIST` and `MAP` logical types, including the legacy two-level list layouts.
-- [ ] Hardwood's `_designs/NESTED_DECODE.md` is the reference for this.
+## Milestone 5 — selective execution and scaling
 
-Done when: every nested fixture and every nested `parquet-testing` file in the
-manifest passes.
+Basic projection and comparison filtering already ship in milestone 1.
 
-## Phase 8 — Selective reads
+- [ ] Add row-group statistics pruning, column/offset indexes, and page pruning.
+- [ ] Evaluate dictionary predicates once per entry and decode selected rows where
+      beneficial. Compare prefiltering with full decoding across selectivities.
+- [ ] Tune CPU scheduling across columns, row groups, and pages. Measure 1-to-N
+      thread scaling and preserve bounded memory and output order.
+- [ ] Tune GPU page batching and overlap input with execution. Measure scheduling,
+      allocation, synchronization, and data-movement costs.
+- [ ] Add automatic execution selection only after measurements justify decisions.
+      Explain engine choices and fallback reasons. Keep forced modes available.
+- [ ] Consider Bloom filters. Add other GPU backends only with hardware validation.
 
-- [ ] Row-group pruning by column statistics.
-- [ ] The column index and offset index (page index), and page pruning.
-- [ ] Simple predicates on the decoded data. Evaluate predicates on dictionary
-      entries once, not on every row.
-- [ ] Bloom filters (optional).
+Done when: pruning and scheduling preserve results, memory stays within the
+published contract, and selection strategies show measured benefits on named
+workloads. Report regressions and CPU/GPU crossover points.
 
-## Phase 9 — GPU decode
+## Milestone 6 — nested schemas
 
-This phase is an accelerator for a reader that already works. It is not the main
-path.
+- [ ] Add repetition levels and assemble list offsets and struct validity.
+- [ ] Add LIST and MAP, including legacy list layouts. Use Hardwood's nested
+      decoding design as one reference.
+- [ ] Preserve the flat fast path and explicit CPU/GPU capability checks.
+- [ ] Extend nested fixtures, mutation tests, corpus coverage, and benchmarks.
 
-- [ ] Name the GPU target. The development machine has an Apple GPU and no NVIDIA
-      card. Check what the Metal backend rejects today (f64, atomics, vector
-      operations) on the pinned revision. NVIDIA code can only be compiled, not
-      run, without access to an NVIDIA machine.
-- [ ] Keep file I/O, metadata and page scheduling on the CPU.
-- [ ] Decode plain fixed-width pages and bit-unpack dictionary indices on the GPU.
-      Keep the decoded column in GPU memory.
-- [ ] Measure transfer, allocation, kernel and total time separately. Compare with
-      the CPU path.
-- [ ] Add a GPU-side consumer (filter or aggregate) so the result is not copied back
-      only to be measured.
-- [ ] Record whether irregular kernels, dynamic launch sizes and device-side byte
-      access are expressible in Vx.
+Done when: every claimed nested layout matches reference values and validity,
+unsupported layouts fail clearly, and performance results are recorded.
 
-Done when: the GPU decode matches the CPU result on the named target, and each
-stage time is recorded.
+## Expansion map
+
+Initial scopes are stepping stones. This map records where broader support is
+tracked. Future backlog items have no committed milestone yet.
+
+| Initial scope | Future expansion | Tracked work |
+|---|---|---|
+| Required `INT32` and `FLOAT` | More primitive types, nullable columns, then strings and logical types | Milestones 2 and 4 |
+| Plain, uncompressed data page V1 | Dictionaries, V2, compression, and further encodings | Milestones 2–4 |
+| Flat schemas | Nested structs, lists, and maps | Milestone 6 |
+| One local file per scan | Multi-file datasets, then remote range-readable sources | Future backlog |
+| One numeric comparison | Combined predicates, null checks, membership, and string predicates | Future backlog |
+| Decode then filter | Statistics pruning, row ranges/masks, dictionary predicates, and selective decoding | Milestone 5 |
+| CPU and Apple GPU with forced engine selection | Automatic selection and additional GPU backends | Milestone 5 and future backlog |
+| Minimal metadata fields | Metadata required by new types, encodings, pruning, and nested schemas | Milestones 2–6 |
+| Bounded batches and basic scheduling | Tuned CPU parallelism, GPU batching, and overlapped input | Milestone 5 |
+| One GPU consumer example | Reusable batch integration with Vx compute and Arrow consumers | Future backlog |
+| Fixtures, probes, and benchmarks for the initial scope | Coverage for each new feature, hardware target, and workload | Every later milestone and completion artifacts |
+| Temporary compiler workarounds and Zstd FFI | Remove workarounds as Vx improves; evaluate native Vx Zstd | Future backlog |
+
+## Future backlog — beyond the scheduled milestones
+
+Keep these items open when the initial implementation ships. Refine their scope
+and acceptance conditions before assigning them to a milestone.
+
+- [ ] Extend single-file scans to multi-file datasets. Define schema reconciliation,
+      partition discovery, file pruning, and deterministic output ordering.
+- [ ] Extend local input to remote range reads, starting with S3. Keep this outside
+      the scheduled milestones. Evaluate non-seekable input separately, including
+      whether buffering or spooling can satisfy footer access and memory limits.
+- [ ] Extend comparison filtering to AND/OR/NOT, null checks, membership, and string
+      predicates as the corresponding datatypes land. Define matching CPU/GPU semantics.
+- [ ] Extend row selection to explicit ranges and masks for selective decoding.
+      Carry this work into milestone 5 rather than fixing the API to one comparison.
+- [ ] Extend the GPU backend set beyond Metal, starting with a CUDA feasibility
+      assessment. Require execution tests and benchmarks on the target hardware.
+- [ ] Extend the GPU consumer example into documented batch integration with Vx
+      compute and Arrow consumers. State ownership, synchronization, and conversion costs.
+      Vector search is a possible consumer, not a new Vinyl subsystem.
+- [ ] Recheck F1–F5 and later friction entries when Vx changes. Remove temporary
+      error representations, pointer workarounds, and allocation limits when fixes permit.
+- [ ] Evaluate replacing Zstd FFI with Vx after compression support is established.
+      Record the correctness and performance requirements before committing to a replacement.
 
 ## Out of scope for now
 
-- Writing Parquet files.
-- Encrypted files.
-- Remote storage (S3).
+- Writing Parquet files and encrypted files.
+- Remote storage (S3) and non-seekable input are outside the scheduled milestones,
+  but remain tracked in the future backlog.
 - LZO and Brotli.
+- A full dataframe query engine or vector-search implementation.
 
 ## Completion artifacts
 
-- [ ] A supported-features matrix and a list of non-goals.
-- [ ] The `parquet-testing` manifest, with a pass or "not supported" result for each
-      file.
-- [ ] A benchmark report against pyarrow and arrow-rs. It separates I/O, metadata,
-      decompression, decode and total time, for one thread and for N threads.
-- [ ] A list of Vx issues, each linked to a minimal reproducer or regression test.
-      Build it from the friction log.
-- [ ] A short retrospective: which Vx features made the reader clearer or faster, and
-      which gaps mattered most.
+- [ ] A supported-features matrix for each engine and a list of non-goals.
+- [ ] A pinned corpus manifest with pass, unsupported, or malformed-input results.
+- [ ] A reproducible benchmark report covering full and selective scans, small-file
+      latency, strings, nested data, compression, and GPU consumption as supported.
+      Include stage timings, peak memory, CPU thread scaling, and compilation costs.
+- [ ] Linked Vx issues with minimal reproducers or regression tests.
+- [ ] A short retrospective on the Vx features and gaps that mattered most.

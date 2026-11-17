@@ -1,0 +1,156 @@
+"""Fixture-only inspection and canonical references, not the Vinyl reader."""
+import json
+import struct
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+PYARROW_VERSION = '26.0.1'
+if pa.__version__ != PYARROW_VERSION:
+    raise RuntimeError(f'expected pyarrow {PYARROW_VERSION}, got {pa.__version__}')
+
+
+class PageHeader:
+    """Read only the compact-protocol field types used by our V1 page headers.
+
+    Fail on unsupported shapes. Input is bounded to one column chunk; this is a
+    fixture assertion utility, not a general or untrusted-input Thrift parser.
+    """
+    def __init__(self, data):
+        self.data = data
+        self.pos = 0
+
+    def take(self, n):
+        if n < 0 or n > len(self.data) - self.pos:
+            raise ValueError('truncated page header/body')
+        result = self.data[self.pos:self.pos + n]
+        self.pos += n
+        return result
+
+    def varint(self):
+        value = 0
+        for shift in range(0, 70, 7):
+            byte = self.take(1)[0]
+            value |= (byte & 127) << shift
+            if byte < 128:
+                return value
+        raise ValueError('overlong compact integer')
+
+    def integer(self):
+        value = self.varint()
+        return (value >> 1) ^ -(value & 1)
+
+    def fields(self, depth=0):
+        if depth > 8:
+            raise ValueError('page header nesting limit')
+        result = {}
+        previous = 0
+        while True:
+            byte = self.take(1)[0]
+            if byte == 0:
+                return result
+            kind = byte & 15
+            field = previous + (byte >> 4) if byte >> 4 else self.integer()
+            if field <= 0 or field in result:
+                raise ValueError('invalid page header field')
+            if kind in (1, 2):
+                value = kind == 1
+            elif kind == 3:
+                value = self.take(1)[0]
+            elif kind in (4, 5, 6):
+                value = self.integer()
+            elif kind == 7:
+                value = self.take(8)
+            elif kind == 8:
+                value = self.take(self.varint())
+            elif kind == 12:
+                value = self.fields(depth + 1)
+            else:
+                raise ValueError(f'unsupported fixture header type {kind}')
+            result[field] = value
+            previous = field
+
+
+def inspect_pages(path):
+    data = path.read_bytes()
+    if data[:4] != b'PAR1' or data[-4:] != b'PAR1':
+        raise ValueError('invalid fixture magic')
+    footer_start = len(data) - 8 - int.from_bytes(data[-8:-4], 'little')
+    metadata = pq.ParquetFile(path).metadata
+    groups = []
+    for r in range(metadata.num_row_groups):
+        group = metadata.row_group(r)
+        columns = []
+        for c in range(group.num_columns):
+            column = group.column(c)
+            if column.compression != 'UNCOMPRESSED' or column.has_dictionary_page:
+                raise ValueError('fixture must be uncompressed without dictionaries')
+            if group.num_rows == 0 and column.total_compressed_size == 0:
+                columns.append({'name': column.path_in_schema, 'pages': [], 'payload': b''})
+                continue
+            start = column.data_page_offset
+            end = start + column.total_compressed_size
+            if not 4 <= start <= end <= footer_start:
+                raise ValueError('invalid fixture chunk bounds')
+            reader = PageHeader(data[start:end])
+            pages = []
+            payload = bytearray()
+            while reader.pos < len(reader.data):
+                offset = start + reader.pos
+                header = reader.fields()
+                # PageType.DATA_PAGE=0; Encoding.PLAIN=0; level Encoding.RLE=3.
+                page = header.get(5, {})
+                if (header.get(1) != 0 or header.get(2) != header.get(3)
+                        or page.get(2) != 0 or page.get(3) != 3 or page.get(4) != 3):
+                    raise ValueError('fixture is not plain uncompressed data page V1')
+                count = page[1]
+                if count < 0 or header[3] != count * 4:
+                    raise ValueError('required 32-bit page payload length mismatch')
+                payload.extend(reader.take(header[3]))
+                pages.append({'offset': offset, 'rows': count})
+            if sum(p['rows'] for p in pages) != group.num_rows:
+                raise ValueError('page row counts disagree with metadata')
+            columns.append({'name': column.path_in_schema, 'pages': pages,
+                            'payload': bytes(payload)})
+        groups.append(columns)
+    return groups
+
+
+def column_values(column):
+    column = column.combine_chunks()
+    if column.null_count:
+        raise ValueError('initial fixture references require non-null columns')
+    if pa.types.is_float32(column.type):
+        raw = column.buffers()[1]
+        return [f'{x[0]:08x}' for x in struct.iter_unpack('<I', raw)] if raw else []
+    if pa.types.is_int32(column.type):
+        return column.to_pylist()
+    raise ValueError(f'unsupported reference type {column.type}')
+
+
+def dump_reference(path, columns=None, float_gt_bits=None, int_gt=None):
+    file = pq.ParquetFile(path)
+    table = file.read(use_threads=False)
+    values = {name: column_values(table[name]) for name in table.column_names}
+    selected = list(range(table.num_rows))
+    if float_gt_bits is not None:
+        threshold = struct.unpack('<f', struct.pack('<I', float_gt_bits))[0]
+        selected = [i for i in selected if struct.unpack('!f', bytes.fromhex(values['value'][i]))[0] > threshold]
+    if int_gt is not None:
+        selected = [i for i in selected if values['id'][i] > int_gt]
+    projection = table.column_names if columns is None else columns
+    schema = []
+    for i, field in enumerate(table.schema):
+        physical = file.schema.column(i)
+        schema.append({'name': field.name, 'physical_type': physical.physical_type,
+                       'required': physical.max_definition_level == 0,
+                       'max_repetition_level': physical.max_repetition_level})
+    return {'format': 1, 'float_representation': 'IEEE binary32 hex bits',
+            'schema': schema, 'source_rows': table.num_rows,
+            'row_groups': [file.metadata.row_group(i).num_rows for i in range(file.metadata.num_row_groups)],
+            'projection': projection, 'row_ids': selected,
+            'columns': {name: [values[name][i] for i in selected] for name in projection}}
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + '\n')

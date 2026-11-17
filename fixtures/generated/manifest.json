@@ -1,0 +1,448 @@
+{
+  "case_manifest": "cases.manifest.json",
+  "fixtures": [
+    {
+      "classification": "initial_scope",
+      "file": "empty.parquet",
+      "reference": "empty.reference.json",
+      "reference_sha256": "cb469979a167a5b96d6953a5fef3f63bcf8ee6f8bcd1bd9749467ce9b9f708a5",
+      "row_groups": [
+        [
+          {
+            "name": "id",
+            "pages": []
+          },
+          {
+            "name": "value",
+            "pages": []
+          }
+        ]
+      ],
+      "rows": 0,
+      "sha256": "37f3329050508f20adbf52568047f7984585b1e15a7c8295c319267ad3cdac41"
+    },
+    {
+      "classification": "initial_scope",
+      "file": "single.parquet",
+      "reference": "single.reference.json",
+      "reference_sha256": "ec9ddb3ecba8a48c2566eae2e34c2378ef11cfbf13413bf007e32c3766e3de78",
+      "row_groups": [
+        [
+          {
+            "name": "id",
+            "pages": [
+              {
+                "offset": 4,
+                "rows": 1
+              }
+            ]
+          },
+          {
+            "name": "value",
+            "pages": [
+              {
+                "offset": 55,
+                "rows": 1
+              }
+            ]
+          }
+        ]
+      ],
+      "rows": 1,
+      "sha256": "90d7d19181b1755cc21887608cdd48d0c501429dc54c63d18d3f526140980175"
+    },
+    {
+      "classification": "initial_scope",
+      "file": "edges.parquet",
+      "reference": "edges.reference.json",
+      "reference_sha256": "58f527c1dc2d595cc36c44bb2003c11bda2d30a770d115a94d077a70d8203d98",
+      "row_groups": [
+        [
+          {
+            "name": "id",
+            "pages": [
+              {
+                "offset": 4,
+                "rows": 32
+              },
+              {
+                "offset": 181,
+                "rows": 4
+              }
+            ]
+          },
+          {
+            "name": "value",
+            "pages": [
+              {
+                "offset": 244,
+                "rows": 32
+              },
+              {
+                "offset": 421,
+                "rows": 4
+              }
+            ]
+          }
+        ]
+      ],
+      "rows": 36,
+      "sha256": "20b3823a3609626fa2a86c7633bfc1e7faff9894e85c44ce94e470639c73a35d"
+    },
+    {
+      "classification": "initial_scope",
+      "file": "multi_page_groups.parquet",
+      "reference": "multi_page_groups.reference.json",
+      "reference_sha256": "0c1f0b38a6ce420e492e9b57d5d6deb3f0696cc95d0884eef72b64c25580905e",
+      "row_groups": [
+        [
+          {
+            "name": "id",
+            "pages": [
+              {
+                "offset": 4,
+                "rows": 32
+              },
+              {
+                "offset": 181,
+                "rows": 32
+              },
+              {
+                "offset": 358,
+                "rows": 32
+              },
+              {
+                "offset": 535,
+                "rows": 32
+              },
+              {
+                "offset": 712,
+                "rows": 32
+              },
+              {
+                "offset": 889,
+                "rows": 32
+              },
+              {
+                "offset": 1066,
+                "rows": 32
+              },
+              {
+                "offset": 1243,
+                "rows": 32
+              },
+              {
+                "offset": 1420,
+                "rows": 1
+              }
+            ]
+          },
+          {
+            "name": "value",
+            "pages": [
+              {
+                "offset": 1471,
+                "rows": 32
+              },
+              {
+                "offset": 1648,
+                "rows": 32
+              },
+              {
+                "offset": 1825,
+                "rows": 32
+              },
+              {
+                "offset": 2002,
+                "rows": 32
+              },
+              {
+                "offset": 2179,
+                "rows": 32
+              },
+              {
+                "offset": 2356,
+                "rows": 32
+              },
+              {
+                "offset": 2533,
+                "rows": 32
+              },
+              {
+                "offset": 2710,
+                "rows": 32
+              },
+              {
+                "offset": 2887,
+                "rows": 1
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "name": "id",
+            "pages": [
+              {
+                "offset": 2938,
+                "rows": 32
+              },
+              {
+                "offset": 3115,
+                "rows": 32
+              },
+              {
+                "offset": 3292,
+                "rows": 32
+              },
+              {
+                "offset": 3469,
+                "rows": 32
+              },
+              {
+                "offset": 3646,
+                "rows": 32
+              },
+              {
+                "offset": 3823,
+                "rows": 32
+              },
+              {
+                "offset": 4000,
+                "rows": 32
+              },
+              {
+                "offset": 4177,
+                "rows": 32
+              },
+              {
+                "offset": 4354,
+                "rows": 1
+              }
+            ]
+          },
+          {
+            "name": "value",
+            "pages": [
+              {
+                "offset": 4405,
+                "rows": 32
+              },
+              {
+                "offset": 4582,
+                "rows": 32
+              },
+              {
+                "offset": 4759,
+                "rows": 32
+              },
+              {
+                "offset": 4936,
+                "rows": 32
+              },
+              {
+                "offset": 5113,
+                "rows": 32
+              },
+              {
+                "offset": 5290,
+                "rows": 32
+              },
+              {
+                "offset": 5467,
+                "rows": 32
+              },
+              {
+                "offset": 5644,
+                "rows": 32
+              },
+              {
+                "offset": 5821,
+                "rows": 1
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "name": "id",
+            "pages": [
+              {
+                "offset": 5872,
+                "rows": 32
+              },
+              {
+                "offset": 6049,
+                "rows": 32
+              },
+              {
+                "offset": 6226,
+                "rows": 32
+              },
+              {
+                "offset": 6403,
+                "rows": 32
+              },
+              {
+                "offset": 6580,
+                "rows": 32
+              },
+              {
+                "offset": 6757,
+                "rows": 32
+              },
+              {
+                "offset": 6934,
+                "rows": 32
+              },
+              {
+                "offset": 7111,
+                "rows": 32
+              },
+              {
+                "offset": 7288,
+                "rows": 1
+              }
+            ]
+          },
+          {
+            "name": "value",
+            "pages": [
+              {
+                "offset": 7339,
+                "rows": 32
+              },
+              {
+                "offset": 7516,
+                "rows": 32
+              },
+              {
+                "offset": 7693,
+                "rows": 32
+              },
+              {
+                "offset": 7870,
+                "rows": 32
+              },
+              {
+                "offset": 8047,
+                "rows": 32
+              },
+              {
+                "offset": 8224,
+                "rows": 32
+              },
+              {
+                "offset": 8401,
+                "rows": 32
+              },
+              {
+                "offset": 8578,
+                "rows": 32
+              },
+              {
+                "offset": 8755,
+                "rows": 1
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "name": "id",
+            "pages": [
+              {
+                "offset": 8806,
+                "rows": 32
+              },
+              {
+                "offset": 8983,
+                "rows": 32
+              },
+              {
+                "offset": 9160,
+                "rows": 32
+              },
+              {
+                "offset": 9337,
+                "rows": 32
+              },
+              {
+                "offset": 9514,
+                "rows": 32
+              },
+              {
+                "offset": 9691,
+                "rows": 32
+              },
+              {
+                "offset": 9868,
+                "rows": 32
+              },
+              {
+                "offset": 10045,
+                "rows": 30
+              }
+            ]
+          },
+          {
+            "name": "value",
+            "pages": [
+              {
+                "offset": 10214,
+                "rows": 32
+              },
+              {
+                "offset": 10391,
+                "rows": 32
+              },
+              {
+                "offset": 10568,
+                "rows": 32
+              },
+              {
+                "offset": 10745,
+                "rows": 32
+              },
+              {
+                "offset": 10922,
+                "rows": 32
+              },
+              {
+                "offset": 11099,
+                "rows": 32
+              },
+              {
+                "offset": 11276,
+                "rows": 32
+              },
+              {
+                "offset": 11453,
+                "rows": 30
+              }
+            ]
+          }
+        ]
+      ],
+      "rows": 1025,
+      "sha256": "c56c95da7c4563a6da7586fb86cc72e3f157a60485be3d013952b7d9f223806a"
+    }
+  ],
+  "format": 1,
+  "pyarrow": "26.0.1",
+  "row_group_size": 257,
+  "writer_settings": {
+    "column_encoding": "PLAIN",
+    "compression": "NONE",
+    "data_page_size": 128,
+    "data_page_version": "1.0",
+    "store_schema": false,
+    "use_byte_stream_split": false,
+    "use_dictionary": false,
+    "version": "1.0",
+    "write_batch_size": 16,
+    "write_page_checksum": false,
+    "write_page_index": false,
+    "write_statistics": true
+  }
+}

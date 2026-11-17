@@ -1,0 +1,54 @@
+// F5: each loop sums 0..1024 and must print 523776.
+// Inspect each function's optimized IR to check whether its assertion is removed
+// and its loads are vectorized; correct output alone does not check optimization.
+import std::vec;
+
+fn for_i32(p : *mut i64, n : i32) -> i64 {
+  let mut sum : i64 = 0;
+  for i in 0..n {
+    assert(i < n, "range check");
+    sum = sum + unsafe { p[i] };
+  }
+  return sum;
+}
+
+fn while_i32(p : *mut i64, n : i32) -> i64 {
+  let mut sum : i64 = 0;
+  let mut i : i32 = 0;
+  while i < n {
+    assert(i < n, "range check");
+    sum = sum + unsafe { p[i] };
+    i = i + 1;
+  }
+  return sum;
+}
+
+fn for_i64(p : *mut i64, n : i64) -> i64 {
+  let mut sum : i64 = 0;
+  for i in 0..n {
+    assert(i < n, "range check");
+    sum = sum + unsafe { p[i] };
+  }
+  return sum;
+}
+
+fn while_i64(p : *mut i64, n : i64) -> i64 {
+  let mut sum : i64 = 0;
+  let mut i : i64 = 0;
+  while i < n {
+    assert(i < n, "range check");
+    sum = sum + unsafe { p[i] };
+    i = i + 1;
+  }
+  return sum;
+}
+
+fn main() -> i32 {
+  let mut values = Vec<i64>::with_capacity(1024);
+  for i in 0..1024 { values.push(i as i64); }
+  let p = values.as_mut_ptr();
+  let n = values.len();
+  println!("{} {} {} {}", for_i32(p, n), while_i32(p, n),
+    for_i64(p, n as i64), while_i64(p, n as i64));
+  return 0;
+}

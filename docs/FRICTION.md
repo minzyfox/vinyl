@@ -1,8 +1,9 @@
 # Friction log
 
 Each entry is one thing in Vx that made the reader harder to write, slower, or less safe.
-Each entry names the Vx revision it was reproduced on, a minimal reproducer, and a Vx
-issue. "Issue: to file" means that a search of vx-lang/Vx found no issue yet.
+Each entry records the original reproduction and the status at the pinned revision.
+Open items come first; resolved entries are archived under [FIXED](#fixed).
+Historical measurements retain their original revision; they are not current benchmarks.
 
 Run a probe or a reproducer with the pinned compiler:
 
@@ -12,42 +13,41 @@ scripts/probe.sh                         # every probe in probes/, on both code 
 VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 ```
 
-## Feature checks (Phase 0)
+## Open items
 
-Checked on Vx `df51035d`, on an Apple Silicon Mac, with the JIT (`--run`).
+Rechecked at Vx `7fb49be57b0e` (2026-11-16)
 
-| Feature the plan needs | Result | Probe |
-|---|---|---|
-| Start CPU threads, and share read-only data and a work queue between them | Works. A `tasks` block gives each `spawn` its own OS thread. Tasks borrow a `&Vec<u8>` and two `AtomicI64`s. The sum is the same with 1 and 4 tasks. 4 tasks are 4x faster (26 ms to 6 ms at `-O3`). | `probes/tasks_page_queue.vx` |
-| `Result<T, ParseError>` where `ParseError` has an `Option` field (Vx#2901) | Correct output, but the flat code generator declines the whole program. See F1. | `probes/result_struct_error.vx` |
-| `?` through three levels of calls with that `Result` | Works on both code generators. | `probes/result_struct_error.vx` |
-| `Vec<u8>`, `Vec<i64>` in a tight loop | Works. `push` is as fast as in Rust. `get` and `set` are 4x to 6x slower than a raw pointer at `-O3` (F2). `Vec` lacks methods a decoder needs (F3). | `probes/vec_hot_loop.vx` |
+| Entry | Status at the pinned revision |
+|---|---|
+| F2: `Vec::get` / `set` overhead | Still present: `set` 5.4x and `get` 8.5x the raw-pointer time in this recheck. |
+| F3: `Vec` sizes and buffer methods | Still present: lengths, capacities and indices are `i32`; the four requested methods are absent. |
+| F5: `i32` range-loop optimization | Still present: the `i32` `for` retains its assertion and does not vectorize. |
+| F6: Metal subnormal FLOAT comparisons | Native comparisons flush subnormal inputs; all six bit-based IEEE predicates are implemented and verified. |
+| F7: File open/read errors | Public `File` hides open failure and collapses EOF/read errors; raw fallible reads are available. |
+| F8: Bounded byte slices | `&[u8]` does not parse; `Vec::as_slice` carries no length. |
+| F9: Shared `MAP_FAILED` helper | Absent; pointer comparison works with a pointer-width sentinel. Vx#714 comments are stale. |
+| F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator. |
 
-## Entries
+### F2. Still present: `Vec::get` and `Vec::set` are much slower than a raw pointer at `-O3`
 
-### F1. A `Result` whose error struct has an `Option` field leaves the flat code generator
-
-- **Revision:** `df51035d`
-- **Reproducer:** `repros/result_error_with_option_field.vx`
-- **Expected:** the program stays on the flat code generator.
-- **Actual:** `declined main: an enum with no modelled instance layout`. The whole program
-  then uses the AST code generator. The reader's error type has this shape, and almost
-  every function returns it, so the whole reader would leave the flat path. With an enum
-  field and plain integer fields, the program stays on the flat path.
-- **Workaround:** store the column and the page as `i32` with -1 for "not known", in place of
-  `Option<i32>`. Change it back when the issue is fixed.
-- **Issue:** [Vx#2901](https://github.com/vx-lang/Vx/issues/2901) (open). Reproducer and use case added
-  as a [comment](https://github.com/vx-lang/Vx/issues/2901#issuecomment-6812056461).
-- **Suggested change:** model the layout of a struct with an `Option` field when it is the
-  payload of a `Result`.
-
-### F2. `Vec::get` and `Vec::set` are much slower than a raw pointer at `-O3`
-
-- **Revision:** `df51035d`
+- **Original revision:** `df51035d`
 - **Reproducer:** `probes/vec_hot_loop.vx` (50 million `i64` values)
+- **Rechecked at `7fb49be57b0e`:** medians of five sequential `-O3 --run` runs,
+  in milliseconds. All runs report `sums agree`.
+
+  | Operation | `Vec` method | Raw pointer | Ratio |
+  |---|---|---|---|
+  | Fill | `set` 38 | 7 | 5.4x |
+  | Sum | `get` 34 | 4 | 8.5x |
+
+  Median `push` time was 74 ms. This probe fills a fresh allocation with `push`
+  before the other loops; it does not rerun the separate Rust/fresh-buffer comparison
+  below. Current `vec_check_index` still prints the index and length and then panics.
+  The detailed inline costs below are from the original investigation and were not
+  remeasured.
 - **Expected:** `get` and `set` in a counted loop cost about the same as a raw pointer, as
   in Rust or C++.
-- **Actual** (`-O3`, milliseconds):
+- **Original measurements** (`df51035d`, `-O3`, milliseconds):
 
   | Operation | `Vec` method | Raw pointer | Ratio |
   |---|---|---|---|
@@ -68,7 +68,7 @@ Checked on Vx `df51035d`, on an Apple Silicon Mac, with the JIT (`--run`).
   than a raw write in both languages, because it stores the length and checks the capacity
   on every element, and a loop of `push` calls is not vectorized.
 
-- **Cause:** LLVM does not inline `get` and `set`: "too costly to inline (cost=590,
+- **Original cause investigation:** LLVM does not inline `get` and `set`: "too costly to inline (cost=590,
   threshold=525)". Their fast path is two compares and a load. The cost is the failure path
   of `vec_check_index`: `eprintln!` with two numbers plus `panic`, which Vx expands in place
   into 15 calls (`print_str`, `print_i64`, `vx_print_to_stderr`) and `abort`. With those 15
@@ -97,9 +97,10 @@ Checked on Vx `df51035d`, on an Apple Silicon Mac, with the JIT (`--run`).
   out-of-line runtime function that is `noreturn`, `cold` and `noinline`, as Rust's
   `panic_bounds_check` does. Then a bounds check costs one compare and one branch.
 
-### F3. `Vec` uses `i32` for lengths and indices, and has no `reserve` or `set_len`
+### F3. Still present: `Vec` uses `i32` for lengths and indices, and has no `reserve` or `set_len`
 
-- **Revision:** `df51035d`
+- **Original revision:** `df51035d`
+- **Rechecked at `7fb49be57b0e`:** source inspection confirms the same API limits.
 - **Reproducer:** `stdlib/std/vec.vx` in Vx: `with_capacity(capacity : i32)`,
   `len() -> i32`, `get(index : i32)`.
 - **Expected:** lengths of 2^31 and more. A Parquet column of a large file can have more
@@ -112,24 +113,24 @@ Checked on Vx `df51035d`, on an Apple Silicon Mac, with the JIT (`--run`).
 - **Issue:** [Vx#3271](https://github.com/vx-lang/Vx/issues/3271)
 - **Suggested change:** `i64` lengths and indices, and the four methods above.
 
-### F4. `*r as T` casts before it dereferences
+### F5. Still present: `for i in 0..n` over `i32` keeps checks that a `while` loop removes, and does not vectorize
 
-- **Revision:** `df51035d`
-- **Reproducer:** `repros/deref_then_cast.vx`
-- **Expected:** `*v.get_ref(0) as i64` means `(*v.get_ref(0)) as i64`, as in Rust.
-- **Actual:** two errors, `Unsupported cast: cannot cast from &u8 to i64` and
-  `Cannot dereference non-pointer type`. Neither says that the problem is the order of the
-  operators. A byte reader writes this expression often.
-- **Workaround:** write `(*r) as T`.
-- **Issue:** [Vx#3270](https://github.com/vx-lang/Vx/issues/3270)
-- **Suggested change:** give the unary `*` a higher precedence than `as`, as Rust does. If
-  the current order is on purpose, make the error say "write `(*r) as T`".
+- **Original revision:** `df51035d`
+- **Rechecked at `7fb49be57b0e`:** the table below still holds with LLVM 22,
+  targeting `arm64-apple-macosx` / `apple-m1`. All four functions return `523776`
+  with both code generators and with `-O3`; correctness alone does not expose this gap.
+- **Reproducer:** `probes/range_check_elimination.vx`, with `assert(i < n, ..)`
+  inside each loop. To inspect optimization (LLVM tools must be on `PATH`):
 
-### F5. `for i in 0..n` over `i32` keeps checks that a `while` loop removes, and does not vectorize
+  ```sh
+  scripts/vxc -O3 --emit-llvm probes/range_check_elimination.vx > /tmp/range.mlir
+  mlir-translate --mlir-to-llvmir /tmp/range.mlir > /tmp/range.ll
+  opt '-passes=default<O3>' -mtriple=arm64-apple-macosx -mcpu=apple-m1 \
+    -S /tmp/range.ll -o /tmp/range-opt.ll
+  ```
 
-- **Revision:** `df51035d`
-- **Reproducer:** a function with `assert(i < n, ..)`, called from a loop over `0..n`
-  (`-O3`, then `opt -passes=default<O3>` on the translated IR):
+  Inspect `for_i32`, `while_i32`, `for_i64` and `while_i64` in the output.
+  Only `for_i32` retains a call to `abort`; the other three contain vector loads.
 
   | Loop | Check removed | Vectorized |
   |---|---|---|
@@ -148,3 +149,206 @@ Checked on Vx `df51035d`, on an Apple Silicon Mac, with the JIT (`--run`).
 - **Issue:** [Vx#3269](https://github.com/vx-lang/Vx/issues/3269)
 - **Suggested change:** lower a `for` over an `i32` range with an `i32` counter (or add the
   range facts that LLVM needs), and with one loop, not two.
+
+### F6. Native Metal FLOAT comparisons flush subnormal inputs
+
+- **Revision / hardware:** `7fb49be57b0e`, Apple M4 Pro, actual Metal dispatch.
+- **Reproducer:** `repros/apple_gpu_subnormal_compare.vx`:
+
+  ```sh
+  VX_DISPATCH_VERBOSE=1 scripts/vxc --host default \
+    --machine .vx/fleet/m4-uma.vx --run repros/apple_gpu_subnormal_compare.vx
+  ```
+
+- **Expected:** the smallest positive IEEE f32 (`from_bits(1)`) is greater than zero;
+  print `positive subnormal > 0: 1`.
+- **Actual:** prints `positive subnormal > 0: 0`. Plain decoding preserves the bits,
+  but native comparison does not preserve this predicate's result. The backend's
+  CPU copy also enables flush-to-zero; agreement with it alone cannot validate
+  Parquet semantics. This is documented in Vx's
+  [GPU backend contract](https://github.com/vx-lang/Vx/blob/7fb49be57b0ed8a7bb1f2302fabea8d0d8cd708c/docs/gpu_backends.md).
+- **Workaround implemented:** `src/float_compare.vx` provides `f32_bits_eq`,
+  `f32_bits_ne`, `f32_bits_lt`, `f32_bits_le`, `f32_bits_gt` and `f32_bits_ge`.
+  Both operands are encoded `u32` words, so an arbitrary binary32 filter constant
+  never passes through a floating-point operation. NaNs are unordered (`!=` is
+  true and the other five predicates are false); signed zeros compare equal.
+  Integer sign/magnitude ordering handles normal and subnormal values and infinities.
+  Functions are pure and callable on `Topology::Any` (CPU and device).
+- **Usage:** compile with `--package vinyl=src`, import `vinyl::float_compare`, and
+  call, for example, `f32_bits_gt(value_bits, constant_bits)`. Preserve encoded bits
+  before arithmetic; these helpers cannot recover values already flushed to zero.
+- **Validation:** `scripts/probe-apple-gpu.sh` generates independent expectations
+  with Python's native value comparisons (`struct` binary32 values widen exactly
+  to binary64). It checks 2,320 operand/constant pairs and all six predicates on
+  the ordinary CPU path and inside a placed kernel. The fixture includes every
+  pair of 28 edge patterns, plus seeded random, equal and adjacent pairs. It covers
+  both signs, subnormal/normal boundaries, signed zeros, infinities and multiple
+  NaN payloads (including signaling encodings). All pass with flat `-O0`, AST `-O0`
+  and flat `-O3`, each on actual Metal and its CPU fallback. Deliberately breaking
+  NaN handling, signed-zero equality or negative ordering fails the oracle check.
+- **Status:** mitigated in Vinyl; the native backend limitation remains open.
+  The scan probe now uses the shared helper for both `> 20` and `> 0`. Integrate
+  these predicates into the actual reader when implementing filters. This does
+  not emulate general floating-point arithmetic or define nullable-column behavior.
+- **Tracking:** local F6. Web search did not identify a matching upstream issue;
+  the GitHub API issue search was unavailable. No upstream issue was filed.
+
+### F7. `File` does not expose fallible open/read operations
+
+- **Revision:** `7fb49be57b0e`, macOS arm64.
+- **Probe:** `probes/file_input/io.vx`; run `scripts/probe-file-input.sh`.
+- **Actual:** `File::open` returns an opaque `File` even for a missing path.
+  Its private handle cannot be checked through the public API. `File::read`
+  returns zero both at EOF and on error. `seek` returns -1 on failure without a
+  native error code. Missing-file read and EOF both reproduce zero results.
+- **Available bridge:** `vx_file_open` returns null on failure, testable with
+  `core::ptr::is_null_mut`. `vx_file_try_read` already returns a separate status,
+  byte count and optional native code. The probe verifies success, EOF, and a
+  read through a write-only `/dev/null` handle: only the last has a positive
+  error status and native code. Old `vx_file_read` hides that same error as zero.
+- **Workaround:** declare the fallible read bridge in a small owning input layer;
+  distinguish successful zero-byte reads from failures. Its output count is
+  meaningful only on success. Retry/short-read policy belongs in that layer.
+  Raw open still loses the reason for failure; use a host open API that captures
+  its error immediately when implementing error-aware input.
+- **Remaining work:** public fallible open/read/seek operations and an I/O error
+  type, plus safe bounded buffers. Vx's pinned
+  [file I/O plan](https://github.com/vx-lang/Vx/blob/7fb49be57b0ed8a7bb1f2302fabea8d0d8cd708c/docs/implementation_plans/file_io_usability.md)
+  and [bridge status contract](https://github.com/vx-lang/Vx/blob/7fb49be57b0ed8a7bb1f2302fabea8d0d8cd708c/docs/implementation_plans/io_error_contract.md)
+  describe the work. Their claim that result layouts block the public API was
+  not independently revalidated here; the public API is still absent.
+
+### F8. Byte slices do not carry a checked length
+
+- **Revision:** `7fb49be57b0e`.
+- **Reproducer:** `repros/byte_slice_parameter.vx`. `&[u8]` fails parsing with
+  `Expected type identifier`, on both code generators and with `-O3`.
+- **Source check:** no `core::slice` module or library `Slice` implementation is
+  shipped. `Vec::as_slice()` returns `&T`, pointing at the first element without
+  a length; it is not a bounded borrowed view.
+- **Workaround:** an explicitly borrowed pointer-plus-length byte view with
+  checked indexing and subranges, retaining its backing owner. Check ranges with
+  subtraction after validating the offset, rather than overflowing offset+length.
+  This ownership/lifetime contract still needs implementation and verification.
+- **Issue:** [Vx#534](https://github.com/vx-lang/Vx/issues/534), open at the recheck.
+
+### F9. No shared `MAP_FAILED` helper; pointer-check comments are stale
+
+- **Revision / host:** `7fb49be57b0e`, 64-bit macOS.
+- **Probe:** `probes/file_input/io.vx` maps the first four bytes of a real fixture,
+  checks its `P` byte, unmaps it and closes the stream. A zero-length mapping with
+  an invalid descriptor returns a non-null `MAP_FAILED` value.
+- **Actual:** `std::mmap` only declares `mmap`/`munmap`; `std::fs` repeats them.
+  Neither provides a shared failure check. Both still cite Vx#714 as preventing
+  failure detection, but `core::ptr::eq`, `is_null` and `is_null_mut` work.
+  [Vx#714](https://github.com/vx-lang/Vx/issues/714) is closed at the recheck.
+- **Workaround verified:** compare with `core::ptr::eq(p as *const i8,
+  unsafe { -1i64 as *const i8 })` on this 64-bit host. Null is a different value.
+  An untyped `-1` in the probe did not produce the same pointer; use an explicit
+  pointer-width sentinel. Do not dereference or unmap a failed result.
+- **Suggested change:** provide one host mapping-failure helper and update the
+  stale comments. Keep platform flags, sizes and descriptor ownership in the
+  input backend. No matching `MAP_FAILED` issue appeared in the upstream search;
+  no issue was filed.
+
+### F10. Importing both file and mapping modules duplicates extern symbols
+
+- **Revision:** `7fb49be57b0e`.
+- **Reproducer:** `repros/mmap_duplicate_imports.vx` imports `std::fs` and
+  `std::mmap`, then calls `mmap`.
+- **Actual:** `--legacy-codegen --run` fails with `redefinition of symbol named
+  'mmap'` and MLIR verification failure. The default generator stays flat and runs.
+- **Workaround:** import only `std::fs` for this probe; it already declares both
+  mapping operations. Ordinary file and mmap checks then pass on both generators.
+- **Suggested change:** share the declarations or deduplicate identical externs.
+  Tracked locally as F10; no upstream issue was filed.
+
+## Verification notes
+
+Built the pinned compiler locally with `scripts/build-vx.sh` and reran all probes
+with the flat and AST generators and with flat `-O3`. The result/error probe prints
+the same values on all three runs and now explicitly reports the flat path. The
+task probe gives equal sums with one and four tasks (17 ms and 4 ms in the `-O3`
+run). The vector probe reports matching sums on every run. Timings are local
+observations on Apple Silicon, not portable performance guarantees.
+
+## Apple GPU feasibility check (2026-11-16)
+
+Checked Vx `7fb49be57b0e` on this Mac's **Apple M4 Pro, 20 GPU cores** using
+`.vx/fleet/m4-uma.vx` for Apple GPU placement (its performance model describes
+an M4, so no performance conclusions are drawn from that model).
+
+Run `scripts/probe-apple-gpu.sh` with access to the Metal device. It fails if
+Metal dispatch/completion evidence is absent, a result differs, or the default
+compiler falls back from the flat path. The ordinary `scripts/probe.sh` remains
+for CPU probes; the GPU source lives in `probes/apple_gpu/scan.vx`.
+
+| Operation | Observed result |
+|---|---|
+| Byte access and plain little-endian INT32 decoding | Exact signed values, including MIN/MAX, across a 256-thread boundary and a partial final block. |
+| Plain FLOAT decoding | Exact bits for signed zero, infinities, NaN payload, smallest positive subnormal, 20 and 21. |
+| Comparison | Shared bit-based `> 20` and `> 0` predicates preserve IEEE results, including subnormals. Native subnormal `> 0` still fails (F6). |
+| Row selection | Stable compaction preserves row IDs and both projected columns. Empty, one-row, full, partial and no-match batches pass. |
+| Device batch consumption | A second GPU kernel reads compacted INT32 and FLOAT columns and the device row count before any explicit host transfer. Host checks its transformed results. |
+
+All six cases pass with flat `-O0`, AST `-O0`, and flat `-O3`, each on actual Metal
+and with `VX_METAL=0` (36 case runs). Each hardware run reports 18 Metal launches
+and completion waits. A separate comparison probe checks all six predicates on
+2,320 pairs per run (13,920 predicate results), using one additional Metal launch.
+Changing only the consumer's integer division from 2 to 3
+makes validation fail with `device consumer mismatch`.
+
+This establishes operation feasibility. The fixture contains synthetic plain
+value bytes, not a Parquet file. Compaction is deliberately serial on one lane;
+parallel prefix sums, page boundaries, batch ownership, cancellation and memory
+budgets still need implementation. GPU buffers are passed directly between
+kernels on unified memory. The runtime can wait when an input's last use frees
+it; this does not establish a fully asynchronous pipeline. Transfers to host are
+only requested after all three kernels have been submitted. Device tensor sizes
+remain limited to fewer than 2^31 elements by the current Metal backend.
+
+## Original feature checks (Phase 0)
+
+Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
+(`--run`). These describe the initial baseline; current status is recorded in the open and fixed entries.
+
+| Feature the plan needs | Result | Probe |
+|---|---|---|
+| Start CPU threads, and share read-only data and a work queue between them | Works. A `tasks` block gives each `spawn` its own OS thread. Tasks borrow a `&Vec<u8>` and two `AtomicI64`s. The sum is the same with 1 and 4 tasks. 4 tasks are 4x faster (26 ms to 6 ms at `-O3`). | `probes/tasks_page_queue.vx` |
+| `Result<T, ParseError>` where `ParseError` has an `Option` field (Vx#2901) | Correct output, but the flat code generator declines the whole program. See F1. | `probes/result_struct_error.vx` |
+| `?` through three levels of calls with that `Result` | Works on both code generators. | `probes/result_struct_error.vx` |
+| `Vec<u8>`, `Vec<i64>` in a tight loop | Works. `push` is as fast as in Rust. `get` and `set` are 4x to 6x slower than a raw pointer at `-O3` (F2). `Vec` lacks methods a decoder needs (F3). | `probes/vec_hot_loop.vx` |
+
+## FIXED
+
+### F1. Fixed: a `Result` whose error struct has an `Option` field left the flat code generator
+
+- **Original revision:** `df51035d`
+- **Verified fixed at `7fb49be57b0e`:** the reproducer reports `emitted module via
+  the flat path` and prints `err 5 3`. The larger result/error probe also stays flat.
+- **Reproducer:** `repros/result_error_with_option_field.vx`
+- **Expected:** the program stays on the flat code generator.
+- **Original behavior:** `declined main: an enum with no modelled instance layout`. The whole program
+  then uses the AST code generator. The reader's error type has this shape, and almost
+  every function returns it, so the whole reader would leave the flat path. With an enum
+  field and plain integer fields, the program stays on the flat path.
+- **Former workaround (no longer needed):** store the column and the page as `i32` with -1 for "not known", in place of
+  `Option<i32>`. The error type can now use `Option<i32>` directly.
+- **Issue:** [Vx#2901](https://github.com/vx-lang/Vx/issues/2901). Reproducer and use case added
+  as a [comment](https://github.com/vx-lang/Vx/issues/2901#issuecomment-6812056461).
+- **Fix:** [#3143](https://github.com/vx-lang/Vx/pull/3143) (`6cfc2ec2`) uses the
+  completed worker layout when the registry layout of a struct payload is incomplete.
+
+### F4. Fixed: `*r as T` cast before dereferencing
+
+- **Original revision:** `df51035d`
+- **Verified fixed at `7fb49be57b0e`:** the unchanged reproducer compiles and prints `7`.
+- **Reproducer:** `repros/deref_then_cast.vx`
+- **Expected:** `*v.get_ref(0) as i64` means `(*v.get_ref(0)) as i64`, as in Rust.
+- **Original behavior:** two errors, `Unsupported cast: cannot cast from &u8 to i64` and
+  `Cannot dereference non-pointer type`. Neither says that the problem is the order of the
+  operators. A byte reader writes this expression often.
+- **Former workaround (now optional):** write `(*r) as T`.
+- **Issue:** [Vx#3270](https://github.com/vx-lang/Vx/issues/3270)
+- **Fix:** [#3294](https://github.com/vx-lang/Vx/pull/3294) (`0b2d4c2b`) makes unary
+  operators bind tighter than `as`, matching Rust.

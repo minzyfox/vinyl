@@ -1,2 +1,8 @@
 # The pinned Vx build (scripts/build-vx.sh)
 /.vx/
+
+# Python fixture tooling
+__pycache__/
+
+# Pinned external Parquet corpus
+/.parquet-testing/
