@@ -15,34 +15,37 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 
 ## Open items
 
-Rechecked at Vx `7fb49be57b0e` (2026-11-16)
+Rechecked at Vx `a488cc3d976e` (2026-11-23)
 
 | Entry | Status at the pinned revision |
 |---|---|
-| F2: `Vec::get` / `set` overhead | Still present: `set` 5.4x and `get` 8.5x the raw-pointer time in this recheck. |
-| F3: `Vec` sizes and buffer methods | Still present: lengths, capacities and indices are `i32`; the four requested methods are absent. |
+| F2: `Vec::get` / `set` overhead | Still present: `set` 3.9x and `get` 7.5x the raw-pointer time in this recheck (5.4x and 8.5x at `7fb49be57b0e`). |
+| F3: `Vec` sizes and buffer methods | Partly addressed: `Vec::zeroed` and `Vec::extend_from_raw` size and fill a buffer in one step. Lengths are still `i32`; `reserve`, `set_len` and `resize` are absent. |
 | F5: `i32` range-loop optimization | Still present: the `i32` `for` retains its assertion and does not vectorize. |
-| F6: Metal subnormal FLOAT comparisons | Native comparisons flush subnormal inputs; all six bit-based IEEE predicates are implemented and verified. |
-| F7: File open/read errors | Public `File` hides open failure and collapses EOF/read errors; raw fallible reads are available. |
+| F6: Metal subnormal FLOAT comparisons | Native comparisons flush subnormal inputs on Metal; all six bit-based IEEE predicates are implemented and verified. |
+| F7: File open/read errors | Public `File` hides open failure and collapses EOF/read errors; raw fallible reads are available. Vx#1341. |
 | F8: Bounded byte slices | `&[u8]` does not parse; `Vec::as_slice` carries no length. |
-| F9: Shared `MAP_FAILED` helper | Absent; pointer comparison works with a pointer-width sentinel. Vx#714 comments are stale. |
-| F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator. |
+| F9: Shared `MAP_FAILED` helper | Absent; pointer comparison works with a pointer-width sentinel. Vx#714 comments are stale. Vx#3547. |
+| F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator. Vx#3547. |
 
 ### F2. Still present: `Vec::get` and `Vec::set` are much slower than a raw pointer at `-O3`
 
 - **Original revision:** `df51035d`
 - **Reproducer:** `probes/vec_hot_loop.vx` (50 million `i64` values)
-- **Rechecked at `7fb49be57b0e`:** medians of five sequential `-O3 --run` runs,
+- **Rechecked at `a488cc3d976e`:** medians of five sequential `-O3 --run` runs,
   in milliseconds. All runs report `sums agree`.
 
   | Operation | `Vec` method | Raw pointer | Ratio |
   |---|---|---|---|
-  | Fill | `set` 38 | 7 | 5.4x |
-  | Sum | `get` 34 | 4 | 8.5x |
+  | Fill | `set` 51 | 13 | 3.9x |
+  | Sum | `get` 45 | 6 | 7.5x |
 
-  Median `push` time was 74 ms. This probe fills a fresh allocation with `push`
+  Median `push` time was 91 ms. This probe fills a fresh allocation with `push`
   before the other loops; it does not rerun the separate Rust/fresh-buffer comparison
   below. Current `vec_check_index` still prints the index and length and then panics.
+  At `7fb49be57b0e` the same probe measured `set` 38 / 7 (5.4x), `get` 34 / 4 (8.5x)
+  and `push` 74 ms. Raw-pointer loops were slower in this recheck, so the smaller
+  ratios do not by themselves mean `get` and `set` got faster.
   The detailed inline costs below are from the original investigation and were not
   remeasured.
 - **Expected:** `get` and `set` in a counted loop cost about the same as a raw pointer, as
@@ -97,10 +100,18 @@ Rechecked at Vx `7fb49be57b0e` (2026-11-16)
   out-of-line runtime function that is `noreturn`, `cold` and `noinline`, as Rust's
   `panic_bounds_check` does. Then a bounds check costs one compare and one branch.
 
-### F3. Still present: `Vec` uses `i32` for lengths and indices, and has no `reserve` or `set_len`
+### F3. Partly addressed: `Vec` uses `i32` for lengths and indices, and has no `reserve` or `set_len`
 
 - **Original revision:** `df51035d`
-- **Rechecked at `7fb49be57b0e`:** source inspection confirms the same API limits.
+- **Rechecked at `a488cc3d976e`:** source inspection. Two new methods cover sizing
+  and filling an output once:
+  - `unsafe fn zeroed(len : i32) -> Vec<T>` makes `len` zeroed elements with one
+    allocation and one fill.
+  - `unsafe fn extend_from_raw(&mut self, src : *const T, count : i32)` appends
+    `count` values with one copy and grows at most once.
+
+  Lengths, capacities and indices are still `i32`. `reserve`, `set_len`, `resize`
+  and a bounded `extend_from_slice` (which needs F8) are still absent.
 - **Reproducer:** `stdlib/std/vec.vx` in Vx: `with_capacity(capacity : i32)`,
   `len() -> i32`, `get(index : i32)`.
 - **Expected:** lengths of 2^31 and more. A Parquet column of a large file can have more
@@ -109,14 +120,15 @@ Rechecked at Vx `7fb49be57b0e` (2026-11-16)
   `resize`, `set_len` or `extend_from_slice`, which a decoder uses to size an output once and
   fill it with a copy.
 - **Workaround:** allocate large buffers with `malloc` through FFI, in an owning type with
-  `Drop`. Check every size against 2^31 until then.
-- **Issue:** [Vx#3271](https://github.com/vx-lang/Vx/issues/3271)
+  `Drop`. Check every size against 2^31 until then. Below 2^31, use `Vec::zeroed` for
+  a decode output and `extend_from_raw` for bulk copies, instead of `push` in a loop.
+- **Issue:** [Vx#3271](https://github.com/vx-lang/Vx/issues/3271), open.
 - **Suggested change:** `i64` lengths and indices, and the four methods above.
 
 ### F5. Still present: `for i in 0..n` over `i32` keeps checks that a `while` loop removes, and does not vectorize
 
 - **Original revision:** `df51035d`
-- **Rechecked at `7fb49be57b0e`:** the table below still holds with LLVM 22,
+- **Rechecked at `a488cc3d976e`:** the table below still holds with LLVM 22,
   targeting `arm64-apple-macosx` / `apple-m1`. All four functions return `523776`
   with both code generators and with `-O3`; correctness alone does not expose this gap.
 - **Reproducer:** `probes/range_check_elimination.vx`, with `assert(i < n, ..)`
@@ -152,7 +164,7 @@ Rechecked at Vx `7fb49be57b0e` (2026-11-16)
 
 ### F6. Native Metal FLOAT comparisons flush subnormal inputs
 
-- **Revision / hardware:** `7fb49be57b0e`, Apple M4 Pro, actual Metal dispatch.
+- **Revision / hardware:** `a488cc3d976e`, Apple M4 Pro, actual Metal dispatch.
 - **Reproducer:** `repros/apple_gpu_subnormal_compare.vx`:
 
   ```sh
@@ -190,12 +202,14 @@ Rechecked at Vx `7fb49be57b0e` (2026-11-16)
   The scan probe now uses the shared helper for both `> 20` and `> 0`. Integrate
   these predicates into the actual reader when implementing filters. This does
   not emulate general floating-point arithmetic or define nullable-column behavior.
-- **Tracking:** local F6. Web search did not identify a matching upstream issue;
-  the GitHub API issue search was unavailable. No upstream issue was filed.
+- **Issue:** related to [Vx#2650](https://github.com/vx-lang/Vx/issues/2650), closed by
+  [#2751](https://github.com/vx-lang/Vx/pull/2751). That fix makes the CPU copy of a
+  kernel flush subnormals too, so both devices give the same bits. The GPU flush is
+  accepted and documented. No open issue asks for IEEE subnormal comparisons on Metal.
 
 ### F7. `File` does not expose fallible open/read operations
 
-- **Revision:** `7fb49be57b0e`, macOS arm64.
+- **Revision:** `a488cc3d976e`, macOS arm64.
 - **Probe:** `probes/file_input/io.vx`; run `scripts/probe-file-input.sh`.
 - **Actual:** `File::open` returns an opaque `File` even for a missing path.
   Its private handle cannot be checked through the public API. `File::read`
@@ -217,10 +231,15 @@ Rechecked at Vx `7fb49be57b0e` (2026-11-16)
   and [bridge status contract](https://github.com/vx-lang/Vx/blob/7fb49be57b0ed8a7bb1f2302fabea8d0d8cd708c/docs/implementation_plans/io_error_contract.md)
   describe the work. Their claim that result layouts block the public API was
   not independently revalidated here; the public API is still absent.
+- **Issue:** [Vx#1341](https://github.com/vx-lang/Vx/issues/1341), open. It asks for
+  structured errors from open, read and write. Its blocker, Vx#570, is closed. It does
+  not mention `seek`. Bounded buffers belong with F8. The fix in progress is
+  [PR #3613](https://github.com/vx-lang/Vx/pull/3613), open and not merged at the recheck;
+  `std::fs` is unchanged on the pinned revision.
 
 ### F8. Byte slices do not carry a checked length
 
-- **Revision:** `7fb49be57b0e`.
+- **Revision:** `a488cc3d976e`.
 - **Reproducer:** `repros/byte_slice_parameter.vx`. `&[u8]` fails parsing with
   `Expected type identifier`, on both code generators and with `-O3`.
 - **Source check:** no `core::slice` module or library `Slice` implementation is
@@ -231,10 +250,11 @@ Rechecked at Vx `7fb49be57b0e` (2026-11-16)
   subtraction after validating the offset, rather than overflowing offset+length.
   This ownership/lifetime contract still needs implementation and verification.
 - **Issue:** [Vx#534](https://github.com/vx-lang/Vx/issues/534), open at the recheck.
+  [PR #1709](https://github.com/vx-lang/Vx/pull/1709) (fat slice references) is still a draft.
 
 ### F9. No shared `MAP_FAILED` helper; pointer-check comments are stale
 
-- **Revision / host:** `7fb49be57b0e`, 64-bit macOS.
+- **Revision / host:** `a488cc3d976e`, 64-bit macOS.
 - **Probe:** `probes/file_input/io.vx` maps the first four bytes of a real fixture,
   checks its `P` byte, unmaps it and closes the stream. A zero-length mapping with
   an invalid descriptor returns a non-null `MAP_FAILED` value.
@@ -248,12 +268,12 @@ Rechecked at Vx `7fb49be57b0e` (2026-11-16)
   pointer-width sentinel. Do not dereference or unmap a failed result.
 - **Suggested change:** provide one host mapping-failure helper and update the
   stale comments. Keep platform flags, sizes and descriptor ownership in the
-  input backend. No matching `MAP_FAILED` issue appeared in the upstream search;
-  no issue was filed.
+  input backend.
+- **Issue:** [Vx#3547](https://github.com/vx-lang/Vx/issues/3547), open. It covers F9 and F10.
 
 ### F10. Importing both file and mapping modules duplicates extern symbols
 
-- **Revision:** `7fb49be57b0e`.
+- **Revision:** `a488cc3d976e`.
 - **Reproducer:** `repros/mmap_duplicate_imports.vx` imports `std::fs` and
   `std::mmap`, then calls `mmap`.
 - **Actual:** `--legacy-codegen --run` fails with `redefinition of symbol named
@@ -261,22 +281,29 @@ Rechecked at Vx `7fb49be57b0e` (2026-11-16)
 - **Workaround:** import only `std::fs` for this probe; it already declares both
   mapping operations. Ordinary file and mmap checks then pass on both generators.
 - **Suggested change:** share the declarations or deduplicate identical externs.
-  Tracked locally as F10; no upstream issue was filed.
+- **Issue:** [Vx#3547](https://github.com/vx-lang/Vx/issues/3547), open. It covers F9 and F10.
 
 ## Verification notes
 
-Built the pinned compiler locally with `scripts/build-vx.sh` and reran all probes
-with the flat and AST generators and with flat `-O3`. The result/error probe prints
-the same values on all three runs and now explicitly reports the flat path. The
-task probe gives equal sums with one and four tasks (17 ms and 4 ms in the `-O3`
-run). The vector probe reports matching sums on every run. Timings are local
-observations on Apple Silicon, not portable performance guarantees.
+Built the pinned compiler (`a488cc3d976e`, 2026-11-23, LLVM 22 from Homebrew `llvm@22`)
+with `scripts/build-vx.sh` and reran all probes with the flat and AST generators and
+with flat `-O3`, plus `scripts/probe-file-input.sh`, `scripts/probe-apple-gpu.sh` and
+every reproducer. The result/error probe prints the same values on all three runs and
+reports the flat path. The task probe gives equal sums with one and four tasks (27 ms
+and 7 ms in the `-O3` run). The vector probe reports matching sums on every run.
+Timings are local observations on Apple Silicon, not portable performance guarantees.
 
-## Apple GPU feasibility check (2026-11-16)
+GPU code now needs a declared machine: without `--host default --machine
+.vx/fleet/m4-uma.vx`, `Memory::HBM` and `across blocks` are rejected (E6025, E6032).
+The F6 command and `scripts/probe-apple-gpu.sh` already pass these flags.
+
+## Apple GPU feasibility check (2026-11-16, rechecked 2026-11-23)
 
 Checked Vx `7fb49be57b0e` on this Mac's **Apple M4 Pro, 20 GPU cores** using
 `.vx/fleet/m4-uma.vx` for Apple GPU placement (its performance model describes
-an M4, so no performance conclusions are drawn from that model).
+an M4, so no performance conclusions are drawn from that model). Rechecked at
+`a488cc3d976e`: the scan cases and the 2,320 comparison pairs pass in every
+configuration below.
 
 Run `scripts/probe-apple-gpu.sh` with access to the Metal device. It fails if
 Metal dispatch/completion evidence is absent, a result differs, or the default
@@ -324,7 +351,7 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 ### F1. Fixed: a `Result` whose error struct has an `Option` field left the flat code generator
 
 - **Original revision:** `df51035d`
-- **Verified fixed at `7fb49be57b0e`:** the reproducer reports `emitted module via
+- **Verified fixed at `7fb49be57b0e`, still fixed at `a488cc3d976e`:** the reproducer reports `emitted module via
   the flat path` and prints `err 5 3`. The larger result/error probe also stays flat.
 - **Reproducer:** `repros/result_error_with_option_field.vx`
 - **Expected:** the program stays on the flat code generator.
@@ -342,7 +369,7 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 ### F4. Fixed: `*r as T` cast before dereferencing
 
 - **Original revision:** `df51035d`
-- **Verified fixed at `7fb49be57b0e`:** the unchanged reproducer compiles and prints `7`.
+- **Verified fixed at `7fb49be57b0e`, still fixed at `a488cc3d976e`:** the unchanged reproducer compiles and prints `7`.
 - **Reproducer:** `repros/deref_then_cast.vx`
 - **Expected:** `*v.get_ref(0) as i64` means `(*v.get_ref(0)) as i64`, as in Rust.
 - **Original behavior:** two errors, `Unsupported cast: cannot cast from &u8 to i64` and

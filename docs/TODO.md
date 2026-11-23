@@ -50,8 +50,9 @@ The completed probes below describe the pinned revision, not current Vx generall
         the probe stays on the flat path (F1). Use `Option<i32>` directly.
   - [x] `?` on that `Result` across several function levels. Works.
   - [x] `Vec<u8>` and `Vec<i64>` in a tight loop. The current recheck measures
-        `set` at 5.4x and `get` at 8.5x the raw-pointer time (F2). `Vec` has `i32`
-        lengths and no `reserve` or `set_len` (F3).
+        `set` at 3.9x and `get` at 7.5x the raw-pointer time (F2). `Vec` has `i32`
+        lengths and no `reserve` or `set_len`; `zeroed` and `extend_from_raw` cover
+        one-step sizing and bulk copies (F3).
 - [x] Create the friction log with revision, reproducer, expected and actual
       behavior, issue link, and suggested change (`FRICTION.md`, F1–F5).
 - [x] Probe the first milestone's Apple GPU operations on the pinned compiler:
