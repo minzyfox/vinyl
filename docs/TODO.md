@@ -111,12 +111,19 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
 
 ### Input and metadata
 
-- [ ] Implement owning local-file input with checked range access, mapping where
-      suitable, and a read fallback. Return errors and release resources reliably.
-      Build it in `src/`, not in the ignored `.vx/` clone. An earlier draft edited
-      `.vx/stdlib/std/fs.vx`, which git does not track. It was never compiled and
-      pushed one byte at a time. That draft is stashed in `.vx`. `config.local`
-      already selects LLVM 22, so the LLVM 23 install does not block the build.
+- [x] Implement owning local-file input with checked range access and a read path.
+      Return errors and release resources reliably. `src/input.vx` defines
+      `LocalFile`, opened with `open_local(&Files, &String)` or `open_in_folder`. It
+      owns the `File`, so the file closes on every path. `read_range(offset, len)`
+      returns a `Vec<u8>` of exactly `len` bytes for a `ByteReader`. Ranges outside the
+      file are `Truncated` without overflow, and open, seek and read failures are `Io`.
+      One range is shorter than 2^31 bytes (F3). `tests/vx/local_file.vx` passes on
+      both code generators and at `-O3`. The short-read path (a read that fills only
+      part of the range, finished through a scratch buffer) has no test: regular files
+      do not produce short reads, and pipes, which do, cannot seek.
+- [ ] Map large files where suitable, behind the same `read_range` interface. Mapping
+      needs the raw `MAP_FAILED` check (F9) and only `std::fs`'s `mmap` (F10). Measure
+      it against `read_range` on a large scan before adopting it.
 - [x] Define a bounded byte reader and one parse-error type with kind, byte offset,
       and column/page context when known. Use explicit checks for untrusted data.
       `src/error.vx` defines `ParseError` with a kind, file offset, optional column

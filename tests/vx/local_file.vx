@@ -1,0 +1,157 @@
+// Checks owning local-file input: sizes, range reads against a whole-file read, empty and
+// out-of-file ranges, missing files and names outside a folder.
+// Run with scripts/test-vx.sh from the repository root. It prints "local_file: ok" when every
+// check passes. Failing checks use `panic`, because a false `assert` in a branch fails the
+// compile (F11).
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::bytes;
+import vinyl::input;
+
+fn text(s : *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn open_or_panic(files : &Files, path : *const i8) -> LocalFile {
+  match open_local(files, &text(path)) {
+    Result<LocalFile, ParseError>::Ok(f) => {
+      return f;
+    }
+    Result<LocalFile, ParseError>::Err(_e) => {
+      panic("a fixture did not open");
+    }
+  }
+}
+
+fn read_or_panic(f : &mut LocalFile, offset : u64, len : u64) -> Vec<u8> {
+  match f.read_range(offset, len) {
+    Result<Vec<u8>, ParseError>::Ok(v) => {
+      return v;
+    }
+    Result<Vec<u8>, ParseError>::Err(_e) => {
+      panic("a range inside the file did not read");
+    }
+  }
+}
+
+// True when `r` is an error of kind `code` at file offset `offset`.
+fn read_fails(r : Result<Vec<u8>, ParseError>, code : i32, offset : u64) -> bool {
+  match r {
+    Result<Vec<u8>, ParseError>::Ok(_v) => {
+      return false;
+    }
+    Result<Vec<u8>, ParseError>::Err(e) => {
+      return error_kind_code(e.kind) == code && e.offset == offset;
+    }
+  }
+}
+
+fn open_fails(r : Result<LocalFile, ParseError>) -> bool {
+  match r {
+    Result<LocalFile, ParseError>::Ok(_f) => {
+      return false;
+    }
+    Result<LocalFile, ParseError>::Err(e) => {
+      return error_kind_code(e.kind) == 1;
+    }
+  }
+}
+
+// True when `part` holds bytes `offset ..` of `whole`.
+fn same_bytes(part : &Vec<u8>, whole : &Vec<u8>, offset : i32) -> bool {
+  let mut i : i32 = 0;
+  while i < part.len() {
+    if part.get(i) != whole.get(offset + i) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn main(root : Root) -> i32 {
+  // single.parquet: 345 bytes, starting and ending with PAR1.
+  let mut single = open_or_panic(&root.files, "fixtures/generated/single.parquet");
+  check(single.size() == 345, "single.parquet size");
+  let whole = read_or_panic(&mut single, 0, 345);
+  check(whole.len() == 345, "whole-file length");
+  check(whole.get(0) == 80 && whole.get(1) == 65 && whole.get(2) == 82 && whole.get(3) == 49,
+  "leading PAR1");
+  check(whole.get(341) == 80 && whole.get(344) == 49, "trailing PAR1");
+
+  // The 8-byte trailer, read on its own after the whole file, matches.
+  let trailer = read_or_panic(&mut single, 337, 8);
+  check(trailer.len() == 8 && same_bytes(&trailer, &whole, 337), "trailer range");
+  // A ByteReader over the trailer reports file offsets.
+  let mut r = byte_reader(trailer.as_mut_ptr() as *const u8, 8, 337);
+  match r.read_u32_le() {
+    Result<u32, ParseError>::Ok(footer_len) => {
+      check(footer_len == 231, "footer length");
+    }
+    Result<u32, ParseError>::Err(_e) => {
+      panic("trailer read failed");
+    }
+  }
+  check(r.file_offset() == 341, "trailer reader file offset");
+  // Reads in any order give the same bytes.
+  let middle = read_or_panic(&mut single, 100, 50);
+  check(same_bytes(&middle, &whole, 100), "middle range");
+
+  // Empty ranges, at the start and at the end.
+  check(read_or_panic(&mut single, 0, 0).len() == 0, "empty range at 0");
+  check(read_or_panic(&mut single, 345, 0).len() == 0, "empty range at the end");
+
+  // Ranges that leave the file are Truncated (2) at their offset; no overflow on huge values.
+  check(read_fails(single.read_range(340, 6), 2, 340), "range past the end");
+  check(read_fails(single.read_range(346, 0), 2, 346), "offset past the end");
+  check(read_fails(single.read_range(8, 18446744073709551615u64), 2, 8), "len near 2^64");
+  check(read_fails(single.read_range(18446744073709551615u64, 1), 2, 18446744073709551615u64),
+  "offset near 2^64");
+
+  // A larger file, read whole and in two parts.
+  let mut multi = open_or_panic(&root.files, "fixtures/generated/multi_page_groups.parquet");
+  check(multi.size() == 12341, "multi_page_groups.parquet size");
+  let multi_whole = read_or_panic(&mut multi, 0, 12341);
+  let tail = read_or_panic(&mut multi, 6000, 6341);
+  check(same_bytes(&tail, &multi_whole, 6000), "second half of a larger file");
+
+  // An empty file: size 0, an empty range reads, any other range is Truncated.
+  let mut empty = open_or_panic(&root.files, "fixtures/generated/malformed/zero_bytes.parquet");
+  check(empty.size() == 0, "zero-byte size");
+  check(read_or_panic(&mut empty, 0, 0).len() == 0, "zero-byte empty range");
+  check(read_fails(empty.read_range(0, 1), 2, 0), "zero-byte read");
+
+  // Open errors are Io (1).
+  check(open_fails(open_local(&root.files, &text("fixtures/generated/vinyl-missing.parquet"))),
+  "missing file");
+  match Folder::open(&root.files, &text("fixtures/generated")) {
+    Result<Folder, FileError>::Ok(folder) => {
+      match open_in_folder(&folder, &text("single.parquet")) {
+        Result<LocalFile, ParseError>::Ok(f) => {
+          check(f.size() == 345, "size through a folder");
+        }
+        Result<LocalFile, ParseError>::Err(_e) => {
+          panic("a file in a folder did not open");
+        }
+      }
+      check(open_fails(open_in_folder(&folder, &text("../generated/single.parquet"))),
+      "a name outside the folder");
+    }
+    Result<Folder, FileError>::Err(_e) => {
+      panic("the fixture folder did not open");
+    }
+  }
+
+  println!("local_file: ok");
+  return 0;
+}
