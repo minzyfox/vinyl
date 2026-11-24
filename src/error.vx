@@ -1,0 +1,67 @@
+// The one error type that the reader returns for input it cannot read.
+//
+// `offset` is a byte offset in the file. `column` and `page` are set when the error happens
+// inside a known column chunk or page. `reason` is a fixed message, such as
+// "dictionary encoding is not supported".
+import core::option;
+import core::result;
+
+enum ErrorKind {
+  // The operating system failed to open or read the file.
+  Io,
+  // The input ended before a value that it declares.
+  Truncated,
+  // The file does not start or end with the Parquet magic bytes.
+  BadMagic,
+  // A length, offset or count is negative, too large, or outside its region.
+  BadLength,
+  // The bytes do not form a valid structure, for example an unknown Thrift type.
+  Malformed,
+  // The file is valid Parquet, but the reader does not support this feature yet.
+  Unsupported,
+  // The file uses an encrypted footer.
+  Encrypted,
+}
+
+impl Copy for ErrorKind {}
+
+struct ParseError {
+  kind : ErrorKind,
+  offset : u64,
+  column : Option<i32>,
+  page : Option<i32>,
+  reason : *const i8,
+}
+
+fn parse_error(kind : ErrorKind, offset : u64, reason : *const i8) -> ParseError {
+  return ParseError {
+    kind: kind, offset: offset, column: Option<i32>::None(), page: Option<i32>::None(), reason: reason
+  };
+}
+
+// A stable number for each kind. Tests and the reference comparison use it.
+fn error_kind_code(kind : ErrorKind) -> i32 {
+  match kind {
+    ErrorKind::Io() => {
+      return 1;
+    }
+    ErrorKind::Truncated() => {
+      return 2;
+    }
+    ErrorKind::BadMagic() => {
+      return 3;
+    }
+    ErrorKind::BadLength() => {
+      return 4;
+    }
+    ErrorKind::Malformed() => {
+      return 5;
+    }
+    ErrorKind::Unsupported() => {
+      return 6;
+    }
+    ErrorKind::Encrypted() => {
+      return 7;
+    }
+  }
+}

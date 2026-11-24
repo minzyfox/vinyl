@@ -110,15 +110,19 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
 
 ### Input and metadata
 
-- [x] Implement owning local-file input with checked range access, mapping where
+- [ ] Implement owning local-file input with checked range access, mapping where
       suitable, and a read fallback. Return errors and release resources reliably.
-      Added a bounded `std::fs::read_bytes` helper in `.vx/stdlib/std/fs.vx` that
-      opens the file, reads 4 KiB chunks into a growable `Vec<u8>`, appends each
-      chunk, and releases both the handle and temp buffer on every exit path.
-      Validation remains blocked here by the pinned Vx toolchain expecting LLVM
-      22.x.x while the environment has LLVM 23.1.1.
-- [ ] Define a bounded byte reader and one parse-error type with kind, byte offset,
+      Build it in `src/`, not in the ignored `.vx/` clone. An earlier draft edited
+      `.vx/stdlib/std/fs.vx`, which git does not track. It was never compiled and
+      pushed one byte at a time. That draft is stashed in `.vx`. `config.local`
+      already selects LLVM 22, so the LLVM 23 install does not block the build.
+- [x] Define a bounded byte reader and one parse-error type with kind, byte offset,
       and column/page context when known. Use explicit checks for untrusted data.
+      `src/error.vx` defines `ParseError` with a kind, file offset, optional column
+      and page, and a fixed reason. `src/bytes.vx` defines `ByteReader` over a
+      pointer and length (F8), with overflow-safe range checks and file offsets.
+      `tests/vx/byte_reader.vx` passes on both code generators and at `-O3`.
+      Run Vx tests with `scripts/test-vx.sh`.
 - [ ] Validate magic and footer length. Reject encrypted footers clearly.
 - [ ] Implement the required Thrift compact protocol parsing and unknown-field
       skipping. Bound lengths, offsets, allocation sizes, and nesting depth.
