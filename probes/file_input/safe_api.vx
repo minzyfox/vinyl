@@ -1,0 +1,81 @@
+// Check the safe std::fs API (F7): File::open with the file right, read into a Vec<u8>,
+// FileError, and Folder. It does not modify repository fixtures. Failing checks use `panic`,
+// because a false `assert` in a branch fails the compile (F11).
+import std::fs;
+import std::string;
+import std::vec;
+
+// A number for each FileError, so the checks can compare it. Os also prints its code.
+fn kind(e : FileError) -> i32 {
+  match e {
+    FileError::BadPath() => { return 1; },
+    FileError::NotFound() => { return 2; },
+    FileError::PermissionDenied() => { return 3; },
+    FileError::NotInFolder() => { return 4; },
+    FileError::Os(code) => {
+      if code == 0 {
+        panic("Os error without a native code");
+      }
+      return 5;
+    },
+  }
+}
+
+// A path from a literal. std::string has no safe constructor from a literal.
+fn text(s : *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+fn main(root : Root) -> i32 {
+  let path = text("fixtures/generated/single.parquet");
+  let mut file = File::open(&root.files, &path, OpenMode::Read()).unwrap();
+  let mut buf = unsafe { Vec<u8>::zeroed(4) };
+  let n = file.read(&mut buf).unwrap();
+  if n != 4 || buf.get(0) != 80 {
+    panic("safe read failed");
+  }
+  if file.seek(0, 2) <= 4 {
+    panic("seek failed");
+  }
+  if file.read(&mut buf).unwrap() != 0 {
+    panic("EOF is not Ok(0)");
+  }
+
+  match File::open(&root.files, &text("fixtures/generated/vinyl-probe-missing-file"),
+  OpenMode::Read()) {
+    Result::Ok(_f) => { panic("a missing file opened"); },
+    Result::Err(e) => {
+      if kind(e) != 2 {
+        panic("a missing file is not NotFound");
+      }
+    },
+  }
+
+  // A read through a write-only handle fails. EBADF has no FileError variant of its own.
+  let mut write_only = File::open(&root.files, &text("/dev/null"), OpenMode::Write()).unwrap();
+  match write_only.read(&mut buf) {
+    Result::Ok(_c) => { panic("a write-only read succeeded"); },
+    Result::Err(e) => {
+      if kind(e) != 5 {
+        panic("a write-only read is not Os");
+      }
+    },
+  }
+
+  let folder = Folder::open(&root.files, &text("fixtures/generated")).unwrap();
+  let mut inside = folder.open_file(&text("single.parquet")).unwrap();
+  if inside.read(&mut buf).unwrap() != 4 || buf.get(0) != 80 {
+    panic("folder read failed");
+  }
+  match folder.open_file(&text("../generated/single.parquet")) {
+    Result::Ok(_f) => { panic("a name outside the folder opened"); },
+    Result::Err(e) => {
+      if kind(e) != 4 {
+        panic("a name outside the folder is not NotInFolder");
+      }
+    },
+  }
+
+  println!("safe file API: open/read/EOF, NotFound, Os, Folder and NotInFolder verified");
+  return 0;
+}

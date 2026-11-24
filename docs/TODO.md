@@ -94,8 +94,9 @@ The completed probes below describe the pinned revision, not current Vx generall
       F7–F10 record remaining API gaps and workarounds. `scripts/probe-file-input.sh`
       verifies raw read statuses, null checks, and mmap success/failure on both
       generators and with `-O3`; it reproduces the slice and duplicate-extern gaps.
-      Vx#714 is closed; the comments are stale. Use the existing fallible read
-      bridge and explicit mapping-failure checks when implementing local input.
+      Vx#714 is closed; the comments are stale. Since Vx `76d68d306ed4`, use the
+      safe `File::open` and `File::read` (F7, checked by `probes/file_input/safe_api.vx`)
+      and explicit mapping-failure checks when implementing local input.
 
 Done when: the initial fixtures and references are reproducible, file-input gaps
 are recorded, and the pinned Vx compiler can express the required CPU and Metal work.

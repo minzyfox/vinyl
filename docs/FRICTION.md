@@ -15,38 +15,40 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 
 ## Open items
 
-Rechecked at Vx `a488cc3d976e` (2026-11-23)
+Rechecked at Vx `76d68d306ed4` (2026-11-24)
 
 | Entry | Status at the pinned revision |
 |---|---|
-| F2: `Vec::get` / `set` overhead | Still present: `set` 3.9x and `get` 7.5x the raw-pointer time in this recheck (5.4x and 8.5x at `7fb49be57b0e`). |
+| F2: `Vec::get` / `set` overhead | Still present: `set` 4.4x and `get` 6.4x the raw-pointer time in this recheck (3.9x and 7.5x at `a488cc3d976e`). |
 | F3: `Vec` sizes and buffer methods | Partly addressed: `Vec::zeroed` and `Vec::extend_from_raw` size and fill a buffer in one step. Lengths are still `i32`; `reserve`, `set_len` and `resize` are absent. |
 | F5: `i32` range-loop optimization | Still present: the `i32` `for` retains its assertion and does not vectorize. |
 | F6: Metal subnormal FLOAT comparisons | Native comparisons flush subnormal inputs on Metal; all six bit-based IEEE predicates are implemented and verified. |
-| F7: File open/read errors | Public `File` hides open failure and collapses EOF/read errors; raw fallible reads are available. Vx#1341. |
+| F7: File open/read errors | Mostly addressed: `File::open`, `read` and `write` return `Result<_, FileError>`. `seek` still gives -1 with no error code; most failure categories become `Os(code)`. Vx#1341. |
 | F8: Bounded byte slices | `&[u8]` does not parse; `Vec::as_slice` carries no length. |
 | F9: Shared `MAP_FAILED` helper | Absent; pointer comparison works with a pointer-width sentinel. Vx#714 comments are stale. Vx#3547. |
-| F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator. Vx#3547. |
-| F11: `assert(false)` in a run-time branch | Fails the compile with E8002 even when the branch may never run. Use `panic`. |
+| F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator, and so does a program that declares a bridge call `std::fs` now declares. Vx#3547. |
+| F11: `assert(false)` in a run-time branch | By design: a false `assert` is E8002 wherever it is. Use `panic`. The language docs do not state the rule. Vx#526. |
 
 ### F2. Still present: `Vec::get` and `Vec::set` are much slower than a raw pointer at `-O3`
 
 - **Original revision:** `df51035d`
 - **Reproducer:** `probes/vec_hot_loop.vx` (50 million `i64` values)
-- **Rechecked at `a488cc3d976e`:** medians of five sequential `-O3 --run` runs,
+- **Rechecked at `76d68d306ed4`:** medians of five sequential `-O3 --run` runs,
   in milliseconds. All runs report `sums agree`.
 
   | Operation | `Vec` method | Raw pointer | Ratio |
   |---|---|---|---|
-  | Fill | `set` 51 | 13 | 3.9x |
-  | Sum | `get` 45 | 6 | 7.5x |
+  | Fill | `set` 57 | 13 | 4.4x |
+  | Sum | `get` 45 | 7 | 6.4x |
 
   Median `push` time was 91 ms. This probe fills a fresh allocation with `push`
   before the other loops; it does not rerun the separate Rust/fresh-buffer comparison
-  below. Current `vec_check_index` still prints the index and length and then panics.
-  At `7fb49be57b0e` the same probe measured `set` 38 / 7 (5.4x), `get` 34 / 4 (8.5x)
-  and `push` 74 ms. Raw-pointer loops were slower in this recheck, so the smaller
-  ratios do not by themselves mean `get` and `set` got faster.
+  below. `std/vec.vx` is unchanged since `a488cc3d976e`, and `vec_check_index` still
+  prints the index and length and then panics. Earlier runs of the same probe:
+  `a488cc3d976e` measured `set` 51 / 13 (3.9x), `get` 45 / 6 (7.5x) and `push` 91 ms;
+  `7fb49be57b0e` measured `set` 38 / 7 (5.4x), `get` 34 / 4 (8.5x) and `push` 74 ms.
+  The ratios move with the raw-pointer time from run to run, so the change does not by
+  itself mean `get` and `set` got faster or slower.
   The detailed inline costs below are from the original investigation and were not
   remeasured.
 - **Expected:** `get` and `set` in a counted loop cost about the same as a raw pointer, as
@@ -104,7 +106,8 @@ Rechecked at Vx `a488cc3d976e` (2026-11-23)
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices, and has no `reserve` or `set_len`
 
 - **Original revision:** `df51035d`
-- **Rechecked at `a488cc3d976e`:** source inspection. Two new methods cover sizing
+- **Rechecked at `76d68d306ed4`:** source inspection; `std/vec.vx` is unchanged since
+  `a488cc3d976e`. Two methods added before that cover sizing
   and filling an output once:
   - `unsafe fn zeroed(len : i32) -> Vec<T>` makes `len` zeroed elements with one
     allocation and one fill.
@@ -112,7 +115,8 @@ Rechecked at Vx `a488cc3d976e` (2026-11-23)
     `count` values with one copy and grows at most once.
 
   Lengths, capacities and indices are still `i32`. `reserve`, `set_len`, `resize`
-  and a bounded `extend_from_slice` (which needs F8) are still absent.
+  and a bounded `extend_from_slice` (which needs F8) are still absent. The safe
+  `File::read` (F7) reads into a `Vec<u8>`, so one call reads less than 2^31 bytes.
 - **Reproducer:** `stdlib/std/vec.vx` in Vx: `with_capacity(capacity : i32)`,
   `len() -> i32`, `get(index : i32)`.
 - **Expected:** lengths of 2^31 and more. A Parquet column of a large file can have more
@@ -129,7 +133,7 @@ Rechecked at Vx `a488cc3d976e` (2026-11-23)
 ### F5. Still present: `for i in 0..n` over `i32` keeps checks that a `while` loop removes, and does not vectorize
 
 - **Original revision:** `df51035d`
-- **Rechecked at `a488cc3d976e`:** the table below still holds with LLVM 22,
+- **Rechecked at `76d68d306ed4`:** the table below still holds with LLVM 22,
   targeting `arm64-apple-macosx` / `apple-m1`. All four functions return `523776`
   with both code generators and with `-O3`; correctness alone does not expose this gap.
 - **Reproducer:** `probes/range_check_elimination.vx`, with `assert(i < n, ..)`
@@ -165,7 +169,7 @@ Rechecked at Vx `a488cc3d976e` (2026-11-23)
 
 ### F6. Native Metal FLOAT comparisons flush subnormal inputs
 
-- **Revision / hardware:** `a488cc3d976e`, Apple M4 Pro, actual Metal dispatch.
+- **Revision / hardware:** `76d68d306ed4`, Apple M4 Pro, actual Metal dispatch.
 - **Reproducer:** `repros/apple_gpu_subnormal_compare.vx`:
 
   ```sh
@@ -208,39 +212,54 @@ Rechecked at Vx `a488cc3d976e` (2026-11-23)
   kernel flush subnormals too, so both devices give the same bits. The GPU flush is
   accepted and documented. No open issue asks for IEEE subnormal comparisons on Metal.
 
-### F7. `File` does not expose fallible open/read operations
+### F7. Mostly addressed: `File` now has fallible open, read and write; `seek` does not
 
-- **Revision:** `a488cc3d976e`, macOS arm64.
-- **Probe:** `probes/file_input/io.vx`; run `scripts/probe-file-input.sh`.
-- **Actual:** `File::open` returns an opaque `File` even for a missing path.
-  Its private handle cannot be checked through the public API. `File::read`
-  returns zero both at EOF and on error. `seek` returns -1 on failure without a
-  native error code. Missing-file read and EOF both reproduce zero results.
-- **Available bridge:** `vx_file_open` returns null on failure, testable with
-  `core::ptr::is_null_mut`. `vx_file_try_read` already returns a separate status,
-  byte count and optional native code. The probe verifies success, EOF, and a
-  read through a write-only `/dev/null` handle: only the last has a positive
-  error status and native code. Old `vx_file_read` hides that same error as zero.
-- **Workaround:** declare the fallible read bridge in a small owning input layer;
-  distinguish successful zero-byte reads from failures. Its output count is
-  meaningful only on success. Retry/short-read policy belongs in that layer.
-  Raw open still loses the reason for failure; use a host open API that captures
-  its error immediately when implementing error-aware input.
-- **Remaining work:** public fallible open/read/seek operations and an I/O error
-  type, plus safe bounded buffers. Vx's pinned
-  [file I/O plan](https://github.com/vx-lang/Vx/blob/7fb49be57b0ed8a7bb1f2302fabea8d0d8cd708c/docs/implementation_plans/file_io_usability.md)
-  and [bridge status contract](https://github.com/vx-lang/Vx/blob/7fb49be57b0ed8a7bb1f2302fabea8d0d8cd708c/docs/implementation_plans/io_error_contract.md)
-  describe the work. Their claim that result layouts block the public API was
-  not independently revalidated here; the public API is still absent.
+- **Original revision:** `a488cc3d976e`, macOS arm64. There `File::open` returned an
+  opaque `File` even for a missing path, `File::read` returned zero both at EOF and on
+  error, and `seek` returned -1 on failure without a native error code.
+- **Fixed in part by:** [Vx PR #3845](https://github.com/vx-lang/Vx/pull/3845), merged
+  2026-11-24. At `76d68d306ed4`, `std::fs` has:
+  - `File::open(_files : &Files, path : &String, mode : OpenMode) -> Result<File, FileError>`.
+    The `Files` right comes from `fn main(root : Root)` (`std::root`); a library gets it
+    only as a parameter.
+  - `File::read(&mut self, buffer : &mut Vec<u8>) -> Result<u64, FileError>` and
+    `File::write(&mut self, buffer : &Vec<u8>) -> Result<u64, FileError>`. The `Vec`
+    length bounds the transfer, so neither needs `unsafe`. `Ok(0)` is EOF.
+  - `enum FileError { BadPath, NotFound, PermissionDenied, NotInFolder, Os(i32) }`.
+  - `Folder::open(&Files, &String)`, then `open_file` and `open_folder`, which only open
+    names inside the folder. An absolute name, a `..` part or a symbolic link gives
+    `NotInFolder`.
+  - The old raw methods, renamed: `open_c_str`, `read_raw` and `write_raw`.
+- **Probes:** `probes/file_input/safe_api.vx` checks the safe API, and
+  `probes/file_input/io.vx` the raw one. `scripts/probe-file-input.sh` runs both on the
+  flat and AST generators and at `-O3`; all pass. A read gives 4 bytes starting with
+  `P`, a read at the end gives `Ok(0)`, a missing path gives `NotFound`, a read through a
+  write-only `/dev/null` handle gives `Os(9)` (EBADF), and a `../` name in a `Folder`
+  gives `NotInFolder`.
+- **Still missing:**
+  - `seek` is unchanged: -1 on failure, with no error code. [Vx PR
+    #3613](https://github.com/vx-lang/Vx/pull/3613) (`OpenOptions`, `seek_to`) is open.
+  - `FileError` drops most of the bridge's categories. Only bridge statuses 1
+    (`NotFound`), 2 (`PermissionDenied`) and 13 (`NotInFolder`) have their own variant.
+    Every other status, including -1 (invalid argument with no OS error) and the
+    categories 3 to 12, becomes `Os(native_code)`. `has_native_code` is ignored, so
+    `Os(0)` does not say which failure it was. See `file_error` in
+    [`stdlib/std/fs.vx`](https://github.com/vx-lang/Vx/blob/76d68d306ed4555c5634340087fdb0a51cb5c71c/stdlib/std/fs.vx).
+  - `read` always writes from the start of the `Vec`, so a loop that fills a buffer
+    in parts needs a second buffer and a copy. There is no `read_exact`. One call reads
+    less than 2^31 bytes (F3).
+  - `String` has no safe constructor from a literal. A path needs
+    `unsafe { String::from_c_str("..") }`.
+- **Workaround:** use the safe API for opening and reading. Treat `Os(code)` as an
+  unclassified failure and keep the code for the message. Read into a scratch `Vec` and
+  copy into the output until reads at an offset are available. Keep the raw `seek` and
+  check for -1.
 - **Issue:** [Vx#1341](https://github.com/vx-lang/Vx/issues/1341), open. It asks for
-  structured errors from open, read and write. Its blocker, Vx#570, is closed. It does
-  not mention `seek`. Bounded buffers belong with F8. The fix in progress is
-  [PR #3613](https://github.com/vx-lang/Vx/pull/3613), open and not merged at the recheck;
-  `std::fs` is unchanged on the pinned revision.
+  structured errors from open, read and write. It does not mention `seek`.
 
 ### F8. Byte slices do not carry a checked length
 
-- **Revision:** `a488cc3d976e`.
+- **Revision:** `a488cc3d976e`; rechecked unchanged at `76d68d306ed4`.
 - **Reproducer:** `repros/byte_slice_parameter.vx`. `&[u8]` fails parsing with
   `Expected type identifier`, on both code generators and with `-O3`.
 - **Source check:** no `core::slice` module or library `Slice` implementation is
@@ -251,17 +270,19 @@ Rechecked at Vx `a488cc3d976e` (2026-11-23)
   subtraction after validating the offset, rather than overflowing offset+length.
   This ownership/lifetime contract still needs implementation and verification.
 - **Issue:** [Vx#534](https://github.com/vx-lang/Vx/issues/534), open at the recheck.
+  The safe `File::read` (F7) takes a `&mut Vec<u8>` for its bounded buffer instead.
   [PR #1709](https://github.com/vx-lang/Vx/pull/1709) (fat slice references) is still a draft.
 
 ### F9. No shared `MAP_FAILED` helper; pointer-check comments are stale
 
-- **Revision / host:** `a488cc3d976e`, 64-bit macOS.
+- **Revision / host:** `a488cc3d976e`, 64-bit macOS; rechecked unchanged at
+  `76d68d306ed4`.
 - **Probe:** `probes/file_input/io.vx` maps the first four bytes of a real fixture,
   checks its `P` byte, unmaps it and closes the stream. A zero-length mapping with
   an invalid descriptor returns a non-null `MAP_FAILED` value.
 - **Actual:** `std::mmap` only declares `mmap`/`munmap`; `std::fs` repeats them.
-  Neither provides a shared failure check. Both still cite Vx#714 as preventing
-  failure detection, but `core::ptr::eq`, `is_null` and `is_null_mut` work.
+  Neither provides a shared failure check. `std::mmap` and the `open_c_str` comment in
+  `std::fs` still cite Vx#714 as preventing failure detection, but `core::ptr::eq`, `is_null` and `is_null_mut` work.
   [Vx#714](https://github.com/vx-lang/Vx/issues/714) is closed at the recheck.
 - **Workaround verified:** compare with `core::ptr::eq(p as *const i8,
   unsafe { -1i64 as *const i8 })` on this 64-bit host. Null is a different value.
@@ -272,51 +293,81 @@ Rechecked at Vx `a488cc3d976e` (2026-11-23)
   input backend.
 - **Issue:** [Vx#3547](https://github.com/vx-lang/Vx/issues/3547), open. It covers F9 and F10.
 
-### F10. Importing both file and mapping modules duplicates extern symbols
+### F10. A second declaration of an extern that `std` declares breaks the AST generator
 
-- **Revision:** `a488cc3d976e`.
-- **Reproducer:** `repros/mmap_duplicate_imports.vx` imports `std::fs` and
-  `std::mmap`, then calls `mmap`.
+- **Revision:** `a488cc3d976e`; rechecked at `76d68d306ed4`, with a second case.
+- **Reproducers:**
+  - `repros/mmap_duplicate_imports.vx` imports `std::fs` and `std::mmap`, then calls
+    `mmap`.
+  - `repros/fs_duplicate_bridge_extern.vx` imports `std::fs` and declares
+    `vx_file_try_read` itself. At `a488cc3d976e` `std::fs` did not declare it, and
+    `probes/file_input/io.vx` declared it this way. At `76d68d306ed4` `std::fs` declares
+    it for the safe `File::read` (F7).
 - **Actual:** `--legacy-codegen --run` fails with `redefinition of symbol named
-  'mmap'` and MLIR verification failure. The default generator stays flat and runs.
-- **Workaround:** import only `std::fs` for this probe; it already declares both
-  mapping operations. Ordinary file and mmap checks then pass on both generators.
-- **Suggested change:** share the declarations or deduplicate identical externs.
+  'mmap'` (or `'vx_file_try_read'`) and MLIR verification failure. The default
+  generator stays flat and runs both.
+- **Workaround:** import only `std::fs`; it already declares both mapping operations
+  and every file bridge call. Do not declare an extern that a `std` module you import
+  already declares. Ordinary file and mmap checks then pass on both generators.
+- **Suggested change:** share the declarations or deduplicate identical externs. Each
+  new bridge call in `std` otherwise breaks programs that declared it before.
 - **Issue:** [Vx#3547](https://github.com/vx-lang/Vx/issues/3547), open. It covers F9 and F10.
 
-### F11. `assert(false, ..)` fails the compile on a branch that may never run
+### F11. By design: `assert(false, ..)` fails the compile, also on a branch that may never run
 
-- **Revision:** `a488cc3d976e`.
+- **Revision:** `a488cc3d976e`; rechecked unchanged at `76d68d306ed4`.
 - **Reproducer:** `repros/assert_false_in_branch.vx` puts `assert(false, ..)` under
   `if getpid() < 0`. Run it with `scripts/vxc --run`.
-- **Expected:** the program compiles and prints `ok`. `docs/lang/semantics.md` makes a
-  false `assert` an error only "on a path that always runs".
-- **Actual:** E8002 "Comptime assert failed" on both code generators. Test helpers that
-  fail in a `match` arm hit this.
-- **Workaround:** use `panic("..")` in branches that must fail at run time.
-- **Suggested change:** report E8002 only when the `assert` is on a path that always runs.
-- **Issue:** none filed yet. Search existing Vx issues first.
+- **Actual:** E8002 "Comptime assert failed". The checker reports it before either code
+  generator runs. It also reports it in a `match` arm, in a branch that the checker knows
+  never runs, and in a function that nothing calls.
+- **Cause:** the checker evaluates each `assert` condition on its own. If the condition
+  folds to `false`, it reports E8002 and does not look at the branch that holds the
+  `assert`. See
+  [`src/hir/stmt.rs`](https://github.com/vx-lang/Vx/blob/a488cc3d976ec3eaa76ea4074b84c762d7b24af6/src/hir/stmt.rs#L2975-L2995).
+- **Why this is not a bug:** [Vx#526](https://github.com/vx-lang/Vx/issues/526) reports
+  this behavior and calls it right for `assert`. The decision there (2026-10-06) makes
+  `panic(msg)` and `abort()` part of the language. `unreachable`, `todo` and `expect` are
+  built on them.
+- **Not the rule this entry first cited:** the sentence "a false `assert` on a path that
+  always runs is an error (E8002)" is in the `comptime` section of
+  [`docs/lang/semantics.md`](https://github.com/vx-lang/Vx/blob/a488cc3d976ec3eaa76ea4074b84c762d7b24af6/docs/lang/semantics.md#L255).
+  It applies only inside a `comptime` block. The language docs do not state the rule for
+  an ordinary `assert`.
+- **What to use:** `panic("..")` in a branch that must fail at run time. It compiles, and
+  the reproducer prints `ok` with it.
+- **Related:** [Vx#3118](https://github.com/vx-lang/Vx/issues/3118), open, is a
+  different E8002 bug. There the `assert` is true at run time, but the checker uses the
+  value that a variable had before a loop.
+- **Remaining work:** a docs change in Vx that states the rule for an ordinary `assert`.
+  No issue is filed for it.
 
 ## Verification notes
 
-Built the pinned compiler (`a488cc3d976e`, 2026-11-23, LLVM 22 from Homebrew `llvm@22`)
+Built the pinned compiler (`76d68d306ed4`, 2026-11-24, LLVM 22 from Homebrew `llvm@22`)
 with `scripts/build-vx.sh` and reran all probes with the flat and AST generators and
-with flat `-O3`, plus `scripts/probe-file-input.sh`, `scripts/probe-apple-gpu.sh` and
-every reproducer. The result/error probe prints the same values on all three runs and
-reports the flat path. The task probe gives equal sums with one and four tasks (27 ms
-and 7 ms in the `-O3` run). The vector probe reports matching sums on every run.
+with flat `-O3`, plus `scripts/probe-file-input.sh`, `scripts/probe-apple-gpu.sh`,
+`scripts/test-vx.sh` and every reproducer. The result/error probe prints the same
+values on all three runs and reports the flat path. The task probe gives equal sums
+with one and four tasks (28 ms and 6 ms in the `-O3` run). The vector probe reports matching sums on every run.
 Timings are local observations on Apple Silicon, not portable performance guarantees.
+
+The pin moved from `a488cc3d976e` for the new `std::fs` API (F7). `fn main() -> i32`
+still works; only a `main` that opens files through the safe API needs `fn main(root :
+Root) -> i32`. The raw `File` methods were renamed (`open` → `open_c_str`, `read` →
+`read_raw`, `write` → `write_raw`), so `probes/file_input/io.vx` was updated, and it no
+longer declares `vx_file_try_read` itself (F10).
 
 GPU code now needs a declared machine: without `--host default --machine
 .vx/fleet/m4-uma.vx`, `Memory::HBM` and `across blocks` are rejected (E6025, E6032).
 The F6 command and `scripts/probe-apple-gpu.sh` already pass these flags.
 
-## Apple GPU feasibility check (2026-11-16, rechecked 2026-11-23)
+## Apple GPU feasibility check (2026-11-16, rechecked 2026-11-24)
 
 Checked Vx `7fb49be57b0e` on this Mac's **Apple M4 Pro, 20 GPU cores** using
 `.vx/fleet/m4-uma.vx` for Apple GPU placement (its performance model describes
 an M4, so no performance conclusions are drawn from that model). Rechecked at
-`a488cc3d976e`: the scan cases and the 2,320 comparison pairs pass in every
+`a488cc3d976e` and `76d68d306ed4`: the scan cases and the 2,320 comparison pairs pass in every
 configuration below.
 
 Run `scripts/probe-apple-gpu.sh` with access to the Metal device. It fails if
@@ -365,7 +416,7 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 ### F1. Fixed: a `Result` whose error struct has an `Option` field left the flat code generator
 
 - **Original revision:** `df51035d`
-- **Verified fixed at `7fb49be57b0e`, still fixed at `a488cc3d976e`:** the reproducer reports `emitted module via
+- **Verified fixed at `7fb49be57b0e`, still fixed at `76d68d306ed4`:** the reproducer reports `emitted module via
   the flat path` and prints `err 5 3`. The larger result/error probe also stays flat.
 - **Reproducer:** `repros/result_error_with_option_field.vx`
 - **Expected:** the program stays on the flat code generator.
@@ -383,7 +434,7 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 ### F4. Fixed: `*r as T` cast before dereferencing
 
 - **Original revision:** `df51035d`
-- **Verified fixed at `7fb49be57b0e`, still fixed at `a488cc3d976e`:** the unchanged reproducer compiles and prints `7`.
+- **Verified fixed at `7fb49be57b0e`, still fixed at `76d68d306ed4`:** the unchanged reproducer compiles and prints `7`.
 - **Reproducer:** `repros/deref_then_cast.vx`
 - **Expected:** `*v.get_ref(0) as i64` means `(*v.get_ref(0)) as i64`, as in Rust.
 - **Original behavior:** two errors, `Unsupported cast: cannot cast from &u8 to i64` and
