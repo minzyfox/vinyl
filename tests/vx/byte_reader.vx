@@ -1,0 +1,106 @@
+// Checks the bounded byte reader: little-endian reads, reads past the end, sub-readers that
+// cannot escape their bytes, and error offsets in file coordinates.
+// Run with scripts/test-vx.sh. It prints "byte_reader: ok" when every check passes.
+import core::ptr;
+import core::option;
+import core::result;
+import core::convert;
+import std::vec;
+import vinyl::error;
+import vinyl::bytes;
+
+// True when `r` is an error of kind `code` at file offset `offset`.
+fn is_err(r : Result<u32, ParseError>, code : i32, offset : u64) -> bool {
+  match r {
+    Result<u32, ParseError>::Ok(_v) => {
+      return false;
+    }
+    Result<u32, ParseError>::Err(e) => {
+      return error_kind_code(e.kind) == code && e.offset == offset;
+    }
+  }
+}
+
+fn is_ok(r : Result<u32, ParseError>, want : u32) -> bool {
+  match r {
+    Result<u32, ParseError>::Ok(v) => {
+      return v == want;
+    }
+    Result<u32, ParseError>::Err(_e) => {
+      return false;
+    }
+  }
+}
+
+fn read_all_u8(r : &mut ByteReader) -> Result<u32, ParseError> {
+  let mut sum : u32 = 0;
+  while r.remaining() > 0 {
+    sum = sum + u32::from(r.read_u8()?);
+  }
+  return Result<u32, ParseError>::Ok(sum);
+}
+
+fn main() -> i32 {
+  // Bytes 0..12: 01 02 03 04 | 05 06 07 08 09 0a 0b 0c. The reader pretends they start at file offset 100.
+  let bytes = unsafe { Vec<u8>::zeroed(12) };
+  let buf = bytes.as_mut_ptr();
+  let mut i : u64 = 0;
+  while i < 12 {
+    unsafe { *add_mut(buf, i as usize) = (i + 1) as u8; }
+    i = i + 1;
+  }
+  let mut r = byte_reader(buf as *const u8, 12, 100);
+
+  assert(is_ok(r.read_u32_le(), 67305985u32), "read_u32_le is not little-endian");
+  assert(r.file_offset() == 104, "file_offset after one u32");
+  match r.read_u64_le() {
+    Result<u64, ParseError>::Ok(v) => {
+      assert(v == 867798387104613893u64, "read_u64_le is not little-endian");
+    }
+    Result<u64, ParseError>::Err(_e) => {
+      panic("read_u64_le failed with 8 bytes left");
+    }
+  }
+  assert(r.remaining() == 0, "remaining after 12 bytes");
+  // Reading past the end reports Truncated at file offset 112.
+  assert(is_err(r.read_u32_le(), 2, 112), "u32 past the end");
+
+  // A u32 with only 3 bytes left fails, and the position does not move.
+  let mut short = byte_reader(buf as *const u8, 3, 0);
+  assert(is_err(short.read_u32_le(), 2, 0), "u32 with 3 bytes");
+  assert(short.remaining() == 3, "failed read moved the position");
+
+  // `take` gives a reader that sees only its own bytes.
+  let mut outer = byte_reader(buf as *const u8, 12, 100);
+  let _skipped = outer.skip(2);
+  match outer.take(3) {
+    Result<ByteReader, ParseError>::Ok(sub) => {
+      let mut s = sub;
+      assert(s.file_offset() == 102, "sub-reader file offset");
+      assert(is_ok(read_all_u8(&mut s), 3u32 + 4u32 + 5u32), "sub-reader bytes");
+      assert(is_err(s.read_u32_le(), 2, 105), "sub-reader read past its end");
+    }
+    Result<ByteReader, ParseError>::Err(_e) => {
+      panic("take(3) failed");
+    }
+  }
+  assert(outer.file_offset() == 105, "take did not advance the outer reader");
+
+  // Ranges near u64::MAX must not wrap around.
+  assert(!range_fits(18446744073709551615u64, 2, 12), "offset beyond total");
+  assert(!range_fits(4, 18446744073709551615u64, 12), "count that overflows");
+  assert(range_fits(12, 0, 12), "empty range at the end");
+  assert(!range_fits(13, 0, 12), "empty range past the end");
+  match outer.region(10, 18446744073709551610u64) {
+    Result<ByteReader, ParseError>::Ok(_r) => {
+      panic("region accepted an overflowing count");
+    }
+    Result<ByteReader, ParseError>::Err(e) => {
+      assert(error_kind_code(e.kind) == 4, "region error kind");
+      assert(e.offset == 110, "region error offset");
+    }
+  }
+
+  println!("byte_reader: ok");
+  return 0;
+}

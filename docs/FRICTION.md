@@ -27,6 +27,7 @@ Rechecked at Vx `a488cc3d976e` (2026-11-23)
 | F8: Bounded byte slices | `&[u8]` does not parse; `Vec::as_slice` carries no length. |
 | F9: Shared `MAP_FAILED` helper | Absent; pointer comparison works with a pointer-width sentinel. Vx#714 comments are stale. Vx#3547. |
 | F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator. Vx#3547. |
+| F11: `assert(false)` in a run-time branch | Fails the compile with E8002 even when the branch may never run. Use `panic`. |
 
 ### F2. Still present: `Vec::get` and `Vec::set` are much slower than a raw pointer at `-O3`
 
@@ -282,6 +283,19 @@ Rechecked at Vx `a488cc3d976e` (2026-11-23)
   mapping operations. Ordinary file and mmap checks then pass on both generators.
 - **Suggested change:** share the declarations or deduplicate identical externs.
 - **Issue:** [Vx#3547](https://github.com/vx-lang/Vx/issues/3547), open. It covers F9 and F10.
+
+### F11. `assert(false, ..)` fails the compile on a branch that may never run
+
+- **Revision:** `a488cc3d976e`.
+- **Reproducer:** `repros/assert_false_in_branch.vx` puts `assert(false, ..)` under
+  `if getpid() < 0`. Run it with `scripts/vxc --run`.
+- **Expected:** the program compiles and prints `ok`. `docs/lang/semantics.md` makes a
+  false `assert` an error only "on a path that always runs".
+- **Actual:** E8002 "Comptime assert failed" on both code generators. Test helpers that
+  fail in a `match` arm hit this.
+- **Workaround:** use `panic("..")` in branches that must fail at run time.
+- **Suggested change:** report E8002 only when the `assert` is on a path that always runs.
+- **Issue:** none filed yet. Search existing Vx issues first.
 
 ## Verification notes
 

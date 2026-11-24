@@ -1,0 +1,13 @@
+// `assert(false, ..)` fails the compile even on a branch that runs only for some run-time values.
+// Expected: the program compiles and prints "ok". Actual: E8002 "Comptime assert failed".
+
+import core::ptr;
+extern { fn getpid() -> i32; }
+fn main() -> i32 {
+  let n = unsafe { getpid() };
+  if n < 0 {
+    assert(false, "unreachable branch");
+  }
+  println!("ok");
+  return 0;
+}
