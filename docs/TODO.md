@@ -131,7 +131,14 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
       pointer and length (F8), with overflow-safe range checks and file offsets.
       `tests/vx/byte_reader.vx` passes on both code generators and at `-O3`.
       Run Vx tests with `scripts/test-vx.sh`.
-- [ ] Validate magic and footer length. Reject encrypted footers clearly.
+- [x] Validate magic and footer length. Reject encrypted footers clearly.
+      `src/footer.vx`: `read_footer(&mut LocalFile)` checks the closing magic first
+      (`PARE` is `Encrypted`), then the opening magic, then that the metadata length
+      fits between them, and reads the metadata into a `Footer` with a `ByteReader`.
+      Empty or damaged metadata passes here and fails in the Thrift parser.
+      `tests/vx/footer.vx` covers every generated fixture, plus in-memory `PARE` files
+      and the exact length bounds. `truncated_trailer` now expects `invalid_magic`:
+      the bytes alone cannot tell it from a corrupted closing magic.
 - [ ] Implement the required Thrift compact protocol parsing and unknown-field
       skipping. Bound lengths, offsets, allocation sizes, and nesting depth.
 - [ ] Parse schema, row groups, column chunks, and V1 page descriptions on the CPU.

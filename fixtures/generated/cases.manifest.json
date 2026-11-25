@@ -340,8 +340,8 @@
       "classification": "malformed",
       "expected": {
         "category": "malformed",
-        "reason": "Final trailer byte is missing.",
-        "reason_code": "truncated_trailer",
+        "reason": "Final trailer byte is missing, so the closing magic is not PAR1.",
+        "reason_code": "invalid_magic",
         "stage": "footer"
       },
       "file": "malformed/truncated_trailer.parquet",
