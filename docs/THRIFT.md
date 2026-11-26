@@ -1,6 +1,7 @@
 # Thrift compact protocol: design
 
-Status: proposed. Covers the TODO item "Implement the required Thrift compact protocol
+Status: protocol layer implemented (`src/thrift.vx`); the error-handling choice is open after
+the [measurements](#measurements). Covers the TODO item "Implement the required Thrift compact protocol
 parsing and unknown-field skipping", and sets up the next one (schema, row groups, column
 chunks and page headers).
 
@@ -12,7 +13,7 @@ its input.
 
 Field ids come from `parquet.thrift` in
 [apache/parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift)
-(`04d56f29`).
+(`04d56f29`), vendored as [references/parquet.thrift](references/parquet.thrift).
 
 ## The format
 
@@ -112,7 +113,8 @@ Sketch only; the final syntax follows what Vx compiles on the flat path.
 ### Rules for untrusted bytes
 
 These follow the [Hardwood rules](references/hardwood.md#1-untrusted-input). Every failure is a
-`ParseError` with the file offset of the byte that caused it.
+`ParseError` with the file offset of the start of the value that failed (the field header, the
+list header, the first byte of the varint).
 
 | Case | Rule | Kind |
 |---|---|---|
@@ -143,11 +145,13 @@ Each choice below is measured before we claim it helps (see [Testing](#testing))
    only when `schema()` builds its output. *Tradeoff:* parsed metadata points into the
    footer's `Vec<u8>`, so the `Footer` must outlive it. Vx cannot check this (F8), so the
    owner is documented, and parsed metadata is only reachable through the `Footer` value.
-2. **One bounds check per value, not per byte.** When 10 or more bytes remain, a varint is
-   read through the raw pointer with no further checks. Near the end of the buffer, a checked
-   loop does the same work byte by byte. One-byte varints, which are most field values, come
-   first. *Tradeoff:* two paths that must agree. The tests place every varint at each
-   distance from the end of the buffer, so both paths are exercised.
+2. **One bounds check per value, not per byte.** `ByteReader::read_uleb128` takes the smaller
+   of the type's longest varint and the bytes that remain, once, then reads through the raw
+   pointer with no further checks. If the varint is still going at that limit, it is
+   `Malformed` when the limit was the type's and `Truncated` when it was the input's. One-byte
+   varints, which are most field values, return first. This is one loop, not the separate
+   fast and checked paths first planned, so there is nothing for two paths to disagree on.
+   The tests still place a varint at every distance from the end of its buffer.
 3. **Skip, don't decode.** Statistics, key-value metadata, encoding stats, column orders,
    bloom filter and page index offsets are skipped. A skipped binary moves the position with
    one length check. *Tradeoff:* adding a field later means editing its decoder. The
@@ -185,11 +189,12 @@ All Vx tests run through `scripts/test-vx.sh`: flat and AST code generators, and
 `VX_FLAT_DBG=1` must show no fallback to the AST generator, since every function here returns
 `Result<_, ParseError>`.
 
-1. **Hand-written vectors**, in `tests/vx/thrift.vx`, one check per rule above:
-   - varints of 0, 1, 127, 128, 16383, 16384, and the largest `i32`, `u32` and `i64` values;
+1. **Hand-written vectors**, in `tests/vx/thrift.vx` (`hex("15 04 00")` builds the bytes,
+   F12), one check per rule above:
+   - varints of 0, 1, 127, 128, 16383, 16384, and the largest `u32` and `u64` values;
      zigzag at 0, ±1 and the minimum and maximum of each type;
    - overlong varints (6 bytes for `i32`, 11 for `i64`, a 10th byte of 2), and every varint
-     cut short, at each distance from the end of the buffer (fast and slow path);
+     cut short at each length, and one followed by 0 to 12 more bytes;
    - field headers: each delta 1–15, the long form, an id of 0 and one above 32767, the
      stop byte, and a nested struct that restores the previous id;
    - bools in a field and in a list (bytes 0, 1, 2 accepted, 3 refused);
@@ -198,24 +203,68 @@ All Vx tests run through `scripts/test-vx.sh`: flat and AST code generators, and
    - binary lengths of 0, the remaining bytes exactly, and one more;
    - skip of each type, map and set included; nesting of 64 accepted and 65 refused;
      type codes 13–15 refused.
-2. **Vectors from an independent encoder.** A script (`scripts/generate-thrift-vectors.py`)
-   writes structs with Apache Thrift's Python `TCompactProtocol`, pinned with `uv`, as
-   `generate-float-comparison-probe.py` does for floats. It emits the bytes and the expected
-   values as a Vx test. This catches a misreading of the format that hand-written vectors
-   share with the parser.
-3. **Skip walk over real footers.** For every generated fixture and every file in
-   `fixtures/parquet-testing` (257 files, many writers), skip the whole `FileMetaData` as one
-   struct. It must end exactly at the end of the metadata region, or fail with a
-   `ParseError` for the files the manifest marks malformed. This covers fields we never
-   decode, such as statistics and key-value metadata, from real writers.
-4. **Truncation and mutation.** For each fixture footer: cut it at every byte, and change each
-   byte to a few values (0, 0xFF, its bits flipped). Each run must return `Ok` or a
-   `ParseError`, never stop the program or read out of bounds, and finish in time
-   proportional to the input. A seeded random mutation run covers the rest.
-5. **Speed.** A synthetic wide footer (1,000 columns × 100 row groups, written by pyarrow).
-   Measure megabytes per second for a skip walk and for a full decode, at `-O3`, against
-   pyarrow's `read_metadata` on the same file. This is a recorded measurement, not a target
-   yet. It also decides trick 4.
+2. **Vectors from an independent encoder.** `scripts/generate-thrift-vectors.py` writes 120
+   random structs (seeded) with Apache Thrift 0.25.0's Python `TCompactProtocol`. It computes
+   a digest of each struct's field ids, types and values from its Python values, not from the
+   bytes, and writes both into `tests/vx/thrift_vectors.vx` (checked in; `--check` verifies it
+   is current). The Vx test decodes each vector into the same digest. The structs cover every
+   type, field-id steps above 15 and downward (the long form), ids up to 32767, lists of 14 to
+   40 elements, binaries of 128 bytes and more, maps and sets, and nesting. This catches a
+   misreading of the format that hand-written vectors share with the parser.
+3. **Skip walk over real footers.** `scripts/test-thrift-corpus.sh` runs
+   `tests/corpus/thrift_skip.vx` over all 257 files of the pinned `parquet-testing` corpus
+   (`scripts/fetch-parquet-testing.sh` first). Each footer must skip as one struct to exactly
+   the end of its metadata, or be refused as encrypted; files the manifest marks malformed may
+   give any `ParseError`. A file with encrypted columns and a plain footer (FileMetaData field
+   8) ends its metadata with a 28-byte signature, a nonce and a tag, which may follow the
+   struct. Result: 211 skip exactly, 11 encrypted footers are refused, and all 35 malformed
+   files skip too; their damage is outside the metadata. This covers fields we never decode,
+   such as statistics and key-value metadata, from real writers.
+4. **Truncation and mutation**, in `tests/vx/thrift_footers.vx`, over the four generated
+   fixture footers. A cut at every length must fail as `Truncated` or `BadLength`: the
+   struct's stop byte is its last byte, so no prefix parses. Each byte set to 0x00, 0xFF and its
+   complement, then 2,000 seeded changes of 1 to 4 bytes, must each give `Ok` or a
+   `ParseError` with an offset inside the metadata, and never stop the program (about 12,000
+   parses: 5,664 parse, 6,329 are refused).
+5. **Speed.** `scripts/generate-wide-footer.py` writes a wide footer (1,000 columns × 100 row
+   groups) with pyarrow, and `benchmarks/thrift_footer_speed.vx` times the skip on it. See
+   [Measurements](#measurements). A full decode is timed when the struct layer exists.
+
+Each test was checked by breaking the reader on purpose: 11 changes to `src/thrift.vx` and
+`ByteReader::read_uleb128` (each limit removed or off by one, zigzag sign dropped, the nested
+field id not restored, skipping by the wrong type) each fail `tests/vx/thrift.vx` at the
+check aimed at them. Five changes run against the Thrift vectors; four fail, and the fifth
+(reading a long-form field id as an `i32` varint) cannot change a valid id.
+
+## Measurements
+
+Apple M4 Pro, Vx `f6870935d3d7` at `-O3`, pyarrow 26.0.1. The footer from
+`scripts/generate-wide-footer.py` is 7,096,318 bytes (100,000 `ColumnChunk`s with statistics).
+Medians of 20 runs:
+
+| What | Time | Rate |
+|---|---|---|
+| pyarrow `read_metadata`: read the file and decode the footer | 36 ms | 196 MB/s |
+| Vinyl: open the file and read the footer bytes | 0.8 ms | |
+| Vinyl: skip `FileMetaData` with `src/thrift.vx` | 130 ms | 54 MB/s |
+| Scratch variant of the same skip with a sticky error flag | 10 ms | 700 MB/s |
+
+The skip, which decodes nothing, is 3.6 times slower than pyarrow's full decode. The cause is
+[F13](FRICTION.md#f13-a-result-with-a-large-error-type-is-slow-when-the-call-is-not-inlined):
+each read returns `Result<_, ParseError>`, which Vx passes through memory as a byte-array union
+when the call is not inlined, as in the recursive skip. The sticky variant keeps the first
+error in the reader and returns plain integers. It is a scratch experiment, and it checks
+slightly less (no field-id range, `i16` range or element-type checks), but most of the 13x is
+the `Result`.
+
+**Open decision.** Either keep `Result` on every read and wait for F13 in Vx, or move the
+protocol layer to a sticky error and keep `Result` at struct boundaries. A sticky reader stores
+the first `ParseError` (kind, offset, reason) when it fails, moves its position to the end, and
+returns 0 from every later read, so every size is 0 and every loop stops; the struct decoder
+checks the flag once per struct and returns the stored error. *Tradeoff:* a forgotten check
+means using a 0 instead of propagating an error, which is safe for bounds (nothing reads past
+the end) but must not produce a wrong successful result, so each decoder checks the flag before
+it returns `Ok`. Trick 4 (lazy row groups) is measured after this choice.
 
 Comparing decoded metadata with the reference JSON belongs to the next TODO item, once the
 struct decoders exist.
@@ -230,6 +279,8 @@ struct decoders exist.
 | [F5](FRICTION.md#f5-still-present-for-i-in-0n-over-i32-keeps-checks-that-a-while-loop-removes-and-does-not-vectorize) `for` over `i32` | Byte loops use `while` with `u64` counters, as `ByteReader` does. |
 | [F1](FRICTION.md#f1-fixed-a-result-whose-error-struct-has-an-option-field-left-the-flat-code-generator) (fixed) | `Result<_, ParseError>` stays on the flat code generator. Every test checks this. |
 | [F11](FRICTION.md#f11-fixed-assertfalse--failed-the-compile-also-on-a-branch-that-may-never-run) (fixed) | `assert` now works in error branches, but bad input returns a `ParseError`; `assert` is only for the parser's own invariants. |
+| [F12](FRICTION.md#f12-no-hexadecimal-integer-literals) no hex literals | Type codes and test bytes are decimal; tests parse hex strings at run time. |
+| [F13](FRICTION.md#f13-a-result-with-a-large-error-type-is-slow-when-the-call-is-not-inlined) `Result` cost | The skip runs at 54 MB/s. See [Measurements](#measurements). |
 
 New friction found while implementing goes into [FRICTION.md](FRICTION.md), with a reproducer.
 
@@ -237,21 +288,25 @@ New friction found while implementing goes into [FRICTION.md](FRICTION.md), with
 
 This branch (protocol layer):
 
-- [ ] Vendor `parquet.thrift` from parquet-format 2.14.0 (`04d56f29`) into
+- [x] Vendor `parquet.thrift` from parquet-format 2.14.0 (`04d56f29`) into
       `docs/references/`, with its revision, as the source of field ids.
-- [ ] `src/thrift.vx`: `CompactReader` over `ByteReader`; type code constants.
-- [ ] Varints: fast path and checked path; zigzag `i16`, `i32`, `i64` with range checks;
-      `i8`, `double`.
-- [ ] Binary as a sub-`ByteReader`, with the length checked against the remaining bytes.
-- [ ] Field headers: delta and long form, stop, bool from the type nibble; a stack of
-      previous ids for nested structs.
-- [ ] List, set and map headers, with sizes checked against the remaining bytes and `i32`.
-- [ ] Generic `skip(type)` for all types, with a depth limit of 64.
-- [ ] Helpers for the struct layer: `expect_i32`/`expect_i64`/`expect_binary` that check the
-      wire type, and the required-field bitmask check.
-- [ ] Tests 1–4 above; `scripts/generate-thrift-vectors.py`.
-- [ ] The speed measurement (test 5), recorded in this document.
-- [ ] Tick the TODO item in [TODO.md](TODO.md), linking this document.
+- [x] `src/thrift.vx`: `CompactReader` over `ByteReader`; type code constants.
+- [x] Varints (`ByteReader::read_uleb128`, one bounds check per value); zigzag `i16`, `i32`,
+      `i64` with range checks; `i8`, `double` (as bits).
+- [x] Binary as a sub-`ByteReader`, with the length checked against the remaining bytes.
+- [x] Field headers: delta and long form, stop, bool from the type nibble. `begin_struct`
+      returns the enclosing struct's last id and `end_struct` restores it (Vx has no fixed
+      arrays for a stack).
+- [x] List, set and map headers, with sizes checked against the remaining bytes and `i32`.
+- [x] Generic skip (`skip_field`, `skip_value`) for all types, with a depth limit of 64.
+- [x] Helpers for the struct layer: `FieldHeader::has_kind`, `wrong_kind` (an error for a
+      required field, a skip for an optional one), `field_bit` and `first_missing`.
+- [x] Tests 1–4 above; `scripts/generate-thrift-vectors.py`.
+- [x] The speed measurement (test 5), recorded in [Measurements](#measurements).
+- [ ] Decide `Result` or a sticky error for the protocol layer (the open decision above), and
+      apply it.
+- [ ] File Vx issues for F12 and F13.
+- [ ] Tick the TODO item in [TODO.md](TODO.md) once the decision is applied.
 
 Next branch (struct layer, the following TODO item):
 

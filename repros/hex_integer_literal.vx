@@ -1,0 +1,9 @@
+// Vx has no hexadecimal integer literals.
+// Expected: the program compiles and prints "21 255". Actual: a parse error at `0x15`,
+// "Unknown element type 'x15'" (with or without a `u8` suffix).
+fn main() -> i32 {
+  let a : u8 = 0x15;
+  let b : u32 = 0xFFu32;
+  println!("{} {}", a, b);
+  return 0;
+}

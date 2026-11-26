@@ -27,6 +27,8 @@ Rechecked at Vx `f6870935d3d7` (2026-11-26)
 | F8: Bounded byte slices | `&[u8]` does not parse; `Vec::as_slice` carries no length. |
 | F9: Shared `MAP_FAILED` helper | Partly addressed: `File::map` maps a whole file, returns `Result<Mapping, FileError>` and unmaps on drop. Raw `mmap` still has no failure helper, and the Vx#714 comments are stale. Vx#3547. |
 | F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator, and so does a program that declares a bridge call `std::fs` now declares. Vx#3547. |
+| F12: Hexadecimal integer literals | Absent: `0x15` does not parse, with or without a suffix. Write decimal. No Vx issue yet. |
+| F13: `Result` with a large error type | A non-inlined call returning a `Result` with a 40-byte error costs about 11x a plain return (Rust: 3x, the same as a small `Result`); the Thrift skip runs at 54 MB/s, and 13x faster with a sticky error flag. No Vx issue yet. |
 
 ### F2. Still present: `Vec::get` and `Vec::set` are much slower than a raw pointer at `-O3`
 
@@ -330,6 +332,78 @@ Rechecked at Vx `f6870935d3d7` (2026-11-26)
 - **Suggested change:** share the declarations or deduplicate identical externs. Each
   new bridge call in `std` otherwise breaks programs that declared it before.
 - **Issue:** [Vx#3547](https://github.com/vx-lang/Vx/issues/3547), open. It covers F9 and F10.
+
+### F12. No hexadecimal integer literals
+
+- **Revision:** `f6870935d3d7`, found while writing the Thrift reader.
+- **Reproducer:** `repros/hex_integer_literal.vx`. `let a : u8 = 0x15;` fails to parse with
+  `Unknown element type 'x15'`, on both code generators; `0xFFu32` fails the same way. The
+  lexer has no radix prefixes (no `0x`, `0o` or `0b`).
+- **Expected:** hex literals, as in Rust and C. Wire formats are specified in hex: Thrift type
+  nibbles, Parquet magic numbers, bit masks.
+- **Workaround:** decimal literals with the hex in a comment (`src/footer.vx` writes "PAR1" as
+  `827474256u32`). Tests that need many byte sequences parse a hex string at run time
+  (`hex("15 04 00")` in `tests/vx/thrift.vx`).
+- **Issue:** none found. File one with the reproducer.
+
+### F13. A `Result` with a large error type is slow when the call is not inlined
+
+- **Revision:** `f6870935d3d7`, Apple M4 Pro, `-O3`.
+- **Reproducer:** `probes/result_hot_loop.vx` (`scripts/vxc -O3 --run`). The same 20 million
+  byte reads through a recursive (so not inlined) method that returns the value,
+  `Result<u64, i32>`, or `Result<u64, BigError>`, where `BigError` has the shape of
+  `ParseError` (40 bytes: a kind, an offset, two `Option<i32>` and a pointer), each through
+  `?`. Medians of 5 runs, in milliseconds; all sums agree:
+
+  | Return type | Time |
+  |---|---|
+  | `u64` | 12 |
+  | `Result<u64, i32>` | 41 |
+  | `Result<u64, BigError>` | 136 |
+
+- **In the reader:** `benchmarks/thrift_footer_speed.vx` skips the 7.1 MB footer that
+  `scripts/generate-wide-footer.py` writes (100 row groups x 1,000 columns) in 130 ms, 54 MB/s.
+  pyarrow 26.0.1's `read_metadata` reads the file and decodes the same footer in 36 ms. A scratch
+  copy of the skip that keeps a sticky error flag in the reader and returns plain integers
+  (with slightly fewer checks) skips it in 10 ms.
+- **Cause, from the IR:** a `Result<T, ParseError>` is lowered to `{ i32, { i64, [32 x i8] } }`,
+  a tag and a byte-array union. After `opt -O3`, the recursive `CompactReader::skip_value` keeps
+  195 `alloca`s, so the payload stays in stack memory rather than registers; LLVM's SROA pass
+  does not split it, but why has not been traced. Each `?` also adds a "no match arm produced a
+  value" abort path.
+- **In Rust:** `probes/result_hot_loop.rs` is the same probe in Rust (rustc 1.94.0,
+  `-C opt-level=3`, same machine). Medians of 5 runs, in milliseconds, next to Vx:
+
+  | Return type | Rust | Vx |
+  |---|---|---|
+  | `u64` | 12 | 12 |
+  | `Result<u64, i32>` | 40 | 41 |
+  | `Result<u64, BigError>` (40 bytes in both) | 40 | 136 |
+  | `Result<u64, Box<BigError>>` | 40 | — |
+
+  A small `Result` costs the same in both, about 3x a plain return: the caller checks the tag
+  after every call. Only the large error is slower in Vx; in Rust its size does not change the
+  time of the success path.
+- **Why Rust does not pay it, from rustc's IR:** Rust also returns the 40-byte `Result` through
+  memory. The caller passes a pointer to a 40-byte slot (`sret`, as C returns a large struct),
+  and the callee is left with one `alloca`. On success it writes only the tag and the `u64`, as
+  two typed stores; the other 32 bytes are written only on the error path. So going through
+  memory is not the cost. Vx's 195 `alloca`s and untyped 32-byte payload suggest that it copies
+  the whole value on every return and every `?`. Which lowering step makes those copies has not
+  been traced.
+- **Rust practice for large errors:** keep the error small, often a `Box<E>` or a
+  pointer-sized error such as `anyhow::Error`; Clippy's `result_large_err` lint warns from 128
+  bytes. As the table shows, rustc does not need this for speed here.
+- **Expected:** a `Result` lowered as Rust lowers it: the success path writes only the tag and
+  the value, so a large error type costs nothing until an error happens, and `?` costs a
+  compare and a branch.
+- **What a fix gives Vinyl:** the probe's large-error case would drop from 136 ms to about
+  40 ms. The per-call tag check remains, in Rust as well, so the sticky-error reader (10 ms on
+  the wide footer) stays faster than per-value `Result` either way.
+- **Workaround:** keep `Result` at struct boundaries and out of per-value reads: a reader with a
+  sticky error (the first error is stored in the reader, later reads return 0 and stop every
+  loop). See [THRIFT.md](THRIFT.md#measurements).
+- **Issue:** none found. File one with the reproducer and the IR.
 
 ## Verification notes
 

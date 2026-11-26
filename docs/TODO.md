@@ -143,7 +143,19 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
       the bytes alone cannot tell it from a corrupted closing magic.
 - [ ] Implement the required Thrift compact protocol parsing and unknown-field
       skipping. Bound lengths, offsets, allocation sizes, and nesting depth.
-      Design: [THRIFT.md](THRIFT.md).
+      Design: [THRIFT.md](THRIFT.md). `src/thrift.vx` implements it with every rule tested
+      (hand-written and Apache Thrift vectors, the parquet-testing corpus, truncation and
+      mutation), but its skip runs at 54 MB/s on a 7.1 MB footer, against 196 MB/s for
+      pyarrow's full decode ([measurements](THRIFT.md#measurements)).
+  - [ ] Move the protocol layer's reads to a sticky error: the reader keeps the first
+        `ParseError`, moves to the end of its input, and returns 0 from every later read, so
+        sizes are 0 and loops stop. Struct decoders check the flag once per struct and before
+        returning `Ok`, so a forgotten check cannot produce a wrong successful result. Keep
+        `Result` at struct boundaries. Why: a `Result<_, ParseError>` on every non-inlined
+        read costs about 11x a plain return in Vx, where Rust pays nothing extra for a large
+        error ([F13](FRICTION.md#f13-a-result-with-a-large-error-type-is-slow-when-the-call-is-not-inlined));
+        a scratch sticky skip took 10 ms instead of 130 ms. Done when the existing tests pass
+        unchanged in what they check, and the wide-footer skip is remeasured and recorded.
 - [ ] Parse schema, row groups, column chunks, and V1 page descriptions on the CPU.
       Reject unsupported types, encodings, and codecs with named reasons.
 - [ ] Compare metadata with reference output. Exercise truncated reads and mutated

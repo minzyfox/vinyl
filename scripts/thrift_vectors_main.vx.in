@@ -1,0 +1,147 @@
+// (From scripts/thrift_vectors_main.vx.in.)
+import core::ptr;
+import core::option;
+import core::result;
+import std::vec;
+import vinyl::error;
+import vinyl::bytes;
+import vinyl::thrift;
+
+fn hex_digit(c : u8) -> u8 {
+  if c >= 48u8 && c <= 57u8 {
+    return c - 48u8;
+  }
+  if c >= 97u8 && c <= 102u8 {
+    return c - 87u8;
+  }
+  panic("hex: not a lowercase hex digit");
+}
+
+// The bytes written as hex pairs in `s`, separated by spaces (Vx has no hex literals, F12).
+fn hex(s : *const i8) -> Vec<u8> {
+  let mut v = Vec<u8>::new();
+  let mut i : u64 = 0;
+  loop {
+    let c = unsafe { *add(s, i as usize) } as u8;
+    if c == 0u8 {
+      break;
+    }
+    if c == 32u8 {
+      i += 1;
+      continue;
+    }
+    let lo = unsafe { *add(s, (i + 1) as usize) } as u8;
+    v.push(hex_digit(c) * 16u8 + hex_digit(lo));
+    i += 2;
+  }
+  return v;
+}
+
+// FNV-1a over 64-bit words, as `Digest` in the generator.
+fn fold(h : u64, w : u64) -> u64 {
+  return (h ^ w) * 1099511628211u64;
+}
+
+fn fold2(h : u64, a : u64, b : u64) -> u64 {
+  return fold(fold(h, a), b);
+}
+
+fn fold4(h : u64, a : u64, b : u64, c : u64, d : u64) -> u64 {
+  return fold2(fold2(h, a, b), c, d);
+}
+
+fn bit(b : bool) -> u64 {
+  return if b { 1u64 } else { 0u64 };
+}
+
+// A bool is one kind in the digest; the wire has two codes for it.
+fn kind_of(kind : u8) -> u64 {
+  return if kind == T_FALSE { T_TRUE as u64 } else { kind as u64 };
+}
+
+// Fold one value of `kind` into `h`, reading it as a list element or map entry would be read.
+fn digest_value(r : &mut CompactReader, kind : u8, h : u64) -> Result<u64, ParseError> {
+  let mut d = h;
+  if is_bool(kind) {
+    d = fold2(d, 5u64, bit(r.read_bool_element()?));
+  } else if kind == T_I8 {
+    d = fold2(d, 4u64, r.read_i8()? as i64 as u64);
+  } else if kind == T_I16 {
+    d = fold2(d, 4u64, r.read_i16()? as i64 as u64);
+  } else if kind == T_I32 {
+    d = fold2(d, 4u64, r.read_i32()? as i64 as u64);
+  } else if kind == T_I64 {
+    d = fold2(d, 4u64, r.read_i64()? as u64);
+  } else if kind == T_DOUBLE {
+    d = fold2(d, 6u64, r.read_double_bits()?);
+  } else if kind == T_BINARY {
+    let mut b = r.read_binary()?;
+    d = fold2(d, 7u64, b.remaining());
+    while b.remaining() > 0 {
+      d = fold(d, b.read_u8()? as u64);
+    }
+  } else if kind == T_LIST || kind == T_SET {
+    let lh = r.list_header()?;
+    d = fold4(d, 8u64, kind as u64, kind_of(lh.elem), lh.size as u64);
+    let mut i : u32 = 0u32;
+    while i < lh.size {
+      d = digest_value(r, lh.elem, d)?;
+      i += 1u32;
+    }
+  } else if kind == T_MAP {
+    // An empty map has key and value 0, as the generator folds it.
+    let mh = r.map_header()?;
+    d = fold4(d, 9u64, mh.size as u64, kind_of(mh.key), kind_of(mh.value));
+    let mut i : u32 = 0u32;
+    while i < mh.size {
+      d = digest_value(r, mh.key, d)?;
+      d = digest_value(r, mh.value, d)?;
+      i += 1u32;
+    }
+  } else {
+    let saved = r.begin_struct()?;
+    d = fold(d, 1u64);
+    loop {
+      let f = r.field_header()?;
+      if f.is_stop() {
+        break;
+      }
+      d = fold(fold2(d, 2u64, f.id as u64), kind_of(f.kind));
+      d = if f.has_kind(T_TRUE) { fold2(d, 5u64, bit(f.bool_value())) } else { digest_value(r, f.kind, d)? };
+    }
+    r.end_struct(saved);
+    d = fold(d, 3u64);
+  }
+  return Result<u64, ParseError>::Ok(d);
+}
+
+fn vector(n : i32, s : *const i8, want : u64) -> void {
+  let v = hex(s);
+  let len = v.len() as u64;
+  let mut r = compact_reader(byte_reader(v.as_mut_ptr() as *const u8, len, 0u64));
+  match digest_value(&mut r, T_STRUCT, 14695981039346656037u64) {
+    Result<u64, ParseError>::Ok(h) => {
+      if h != want || r.remaining() != 0 {
+        println!("vector {}: digest {} want {}, {} bytes left", n, h, want, r.remaining());
+        panic("a thrift vector does not match");
+      }
+    }
+    Result<u64, ParseError>::Err(e) => {
+      println!("vector {}: error kind {} at {}", n, error_kind_code(e.kind), e.offset);
+      panic("a thrift vector failed to decode");
+    }
+  }
+  // The skip agrees with the decode.
+  let mut s2 = compact_reader(byte_reader(v.as_mut_ptr() as *const u8, len, 0u64));
+  match s2.skip_value(T_STRUCT) {
+    Result<u32, ParseError>::Ok(_n) => {
+      if s2.remaining() != 0 {
+        panic("a thrift vector skip ended early");
+      }
+    }
+    Result<u32, ParseError>::Err(_e) => {
+      panic("a thrift vector failed to skip");
+    }
+  }
+  return;
+}

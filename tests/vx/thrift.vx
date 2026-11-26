@@ -1,0 +1,585 @@
+// Checks the Thrift compact protocol reader (src/thrift.vx) and `ByteReader::read_uleb128`
+// against hand-written byte sequences: one or more checks for each rule in docs/THRIFT.md.
+// Run with scripts/test-vx.sh. It prints "thrift: ok" when every check passes.
+//
+// Vx has no hex literals (F12), so `hex("15 04 00")` builds the bytes at run time. Every
+// reader starts at file offset 1000, so error offsets are checked in file coordinates.
+import core::ptr;
+import core::option;
+import core::result;
+import std::vec;
+import vinyl::error;
+import vinyl::bytes;
+import vinyl::thrift;
+
+const BASE : u64 = 1000u64;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn hex_digit(c : u8) -> u8 {
+  if c >= 48u8 && c <= 57u8 {
+    return c - 48u8;
+  }
+  if c >= 97u8 && c <= 102u8 {
+    return c - 87u8;
+  }
+  if c >= 65u8 && c <= 70u8 {
+    return c - 55u8;
+  }
+  panic("hex: not a hex digit");
+}
+
+// The bytes written as hex pairs in `s`, separated by spaces.
+fn hex(s : *const i8) -> Vec<u8> {
+  let mut v = Vec<u8>::new();
+  let mut i : u64 = 0;
+  loop {
+    let c = unsafe { *add(s, i as usize) } as u8;
+    if c == 0u8 {
+      break;
+    }
+    if c == 32u8 {
+      i += 1;
+      continue;
+    }
+    let lo = unsafe { *add(s, (i + 1) as usize) } as u8;
+    v.push(hex_digit(c) * 16u8 + hex_digit(lo));
+    i += 2;
+  }
+  return v;
+}
+
+fn reader(v : &Vec<u8>) -> CompactReader {
+  return compact_reader(byte_reader(v.as_mut_ptr() as *const u8, v.len() as u64, BASE));
+}
+
+fn raw(v : &Vec<u8>) -> ByteReader {
+  return byte_reader(v.as_mut_ptr() as *const u8, v.len() as u64, BASE);
+}
+
+// A result reduced to what the checks compare.
+struct Outcome {
+  ok : bool,
+  value : i64,
+  code : i32,
+  offset : u64,
+}
+
+impl Copy for Outcome {}
+
+fn ok_with(value : i64) -> Outcome {
+  return Outcome {
+    ok: true, value: value, code: 0, offset: 0u64
+  };
+}
+
+fn failed(e : ParseError) -> Outcome {
+  return Outcome {
+    ok: false, value: 0i64, code: error_kind_code(e.kind), offset: e.offset
+  };
+}
+
+fn of_i64(r : Result<i64, ParseError>) -> Outcome {
+  match r {
+    Result<i64, ParseError>::Ok(v) => {
+      return ok_with(v);
+    }
+    Result<i64, ParseError>::Err(e) => {
+      return failed(e);
+    }
+  }
+}
+
+fn of_i32(r : Result<i32, ParseError>) -> Outcome {
+  match r {
+    Result<i32, ParseError>::Ok(v) => {
+      return ok_with(v as i64);
+    }
+    Result<i32, ParseError>::Err(e) => {
+      return failed(e);
+    }
+  }
+}
+
+fn of_i16(r : Result<i16, ParseError>) -> Outcome {
+  match r {
+    Result<i16, ParseError>::Ok(v) => {
+      return ok_with(v as i64);
+    }
+    Result<i16, ParseError>::Err(e) => {
+      return failed(e);
+    }
+  }
+}
+
+fn of_u32(r : Result<u32, ParseError>) -> Outcome {
+  match r {
+    Result<u32, ParseError>::Ok(v) => {
+      return ok_with(v as i64);
+    }
+    Result<u32, ParseError>::Err(e) => {
+      return failed(e);
+    }
+  }
+}
+
+// A u64 as its bits in an i64, so that u64::MAX can be compared.
+fn of_u64(r : Result<u64, ParseError>) -> Outcome {
+  match r {
+    Result<u64, ParseError>::Ok(v) => {
+      return ok_with(v as i64);
+    }
+    Result<u64, ParseError>::Err(e) => {
+      return failed(e);
+    }
+  }
+}
+
+fn of_bool(r : Result<bool, ParseError>) -> Outcome {
+  match r {
+    Result<bool, ParseError>::Ok(v) => {
+      return ok_with(if v { 1i64 } else { 0i64 });
+    }
+    Result<bool, ParseError>::Err(e) => {
+      return failed(e);
+    }
+  }
+}
+
+// A binary value as its length.
+fn of_binary(r : Result<ByteReader, ParseError>) -> Outcome {
+  match r {
+    Result<ByteReader, ParseError>::Ok(b) => {
+      return ok_with(b.remaining() as i64);
+    }
+    Result<ByteReader, ParseError>::Err(e) => {
+      return failed(e);
+    }
+  }
+}
+
+fn is(o : Outcome, value : i64) -> bool {
+  return o.ok && o.value == value;
+}
+
+// Kind codes from error_kind_code.
+const TRUNCATED : i32 = 2;
+const BAD_LENGTH : i32 = 4;
+const MALFORMED : i32 = 5;
+
+fn fails(o : Outcome, code : i32, offset : u64) -> bool {
+  return !o.ok && o.code == code && o.offset == offset;
+}
+
+fn field(r : &mut CompactReader) -> FieldHeader {
+  match r.field_header() {
+    Result<FieldHeader, ParseError>::Ok(f) => {
+      return f;
+    }
+    Result<FieldHeader, ParseError>::Err(_e) => {
+      panic("field_header failed");
+    }
+  }
+}
+
+fn field_fails(v : &Vec<u8>, code : i32, offset : u64) -> bool {
+  let mut r = reader(v);
+  match r.field_header() {
+    Result<FieldHeader, ParseError>::Ok(_f) => {
+      return false;
+    }
+    Result<FieldHeader, ParseError>::Err(e) => {
+      return error_kind_code(e.kind) == code && e.offset == offset;
+    }
+  }
+}
+
+fn list(r : &mut CompactReader) -> ListHeader {
+  match r.list_header() {
+    Result<ListHeader, ParseError>::Ok(h) => {
+      return h;
+    }
+    Result<ListHeader, ParseError>::Err(_e) => {
+      panic("list_header failed");
+    }
+  }
+}
+
+fn list_fails(v : &Vec<u8>, code : i32, offset : u64) -> bool {
+  let mut r = reader(v);
+  match r.list_header() {
+    Result<ListHeader, ParseError>::Ok(_h) => {
+      return false;
+    }
+    Result<ListHeader, ParseError>::Err(e) => {
+      return error_kind_code(e.kind) == code && e.offset == offset;
+    }
+  }
+}
+
+fn map_outcome(r : Result<MapHeader, ParseError>) -> Outcome {
+  match r {
+    Result<MapHeader, ParseError>::Ok(h) => {
+      return ok_with((h.size as i64) * 256i64 + (h.key as i64) * 16i64 + (h.value as i64));
+    }
+    Result<MapHeader, ParseError>::Err(e) => {
+      return failed(e);
+    }
+  }
+}
+
+// Skip one value of `kind` from the start of `v`. The outcome's value is the bytes left.
+fn skip_outcome(v : &Vec<u8>, kind : u8) -> Outcome {
+  let mut r = reader(v);
+  match r.skip_value(kind) {
+    Result<u32, ParseError>::Ok(_n) => {
+      return ok_with(r.remaining() as i64);
+    }
+    Result<u32, ParseError>::Err(e) => {
+      return failed(e);
+    }
+  }
+}
+
+// Each helper below reads one value from the bytes in `s`, and keeps them alive while it does.
+fn uleb(s : *const i8) -> Outcome {
+  let v = hex(s);
+  let mut r = raw(&v);
+  return of_u64(r.read_uleb128(10u64));
+}
+
+fn u32v(s : *const i8) -> Outcome {
+  let v = hex(s);
+  let mut r = reader(&v);
+  return of_u32(r.read_varint_u32());
+}
+
+fn i16v(s : *const i8) -> Outcome {
+  let v = hex(s);
+  let mut r = reader(&v);
+  return of_i16(r.read_i16());
+}
+
+fn i32v(s : *const i8) -> Outcome {
+  let v = hex(s);
+  let mut r = reader(&v);
+  return of_i32(r.read_i32());
+}
+
+fn i64v(s : *const i8) -> Outcome {
+  let v = hex(s);
+  let mut r = reader(&v);
+  return of_i64(r.read_i64());
+}
+
+fn i8v(s : *const i8) -> Outcome {
+  let v = hex(s);
+  let mut r = reader(&v);
+  match r.read_i8() {
+    Result<i8, ParseError>::Ok(b) => {
+      return ok_with(b as i64);
+    }
+    Result<i8, ParseError>::Err(e) => {
+      return failed(e);
+    }
+  }
+}
+
+fn binv(s : *const i8) -> Outcome {
+  let v = hex(s);
+  let mut r = reader(&v);
+  return of_binary(r.read_binary());
+}
+
+fn mapv(s : *const i8) -> Outcome {
+  let v = hex(s);
+  let mut r = reader(&v);
+  return map_outcome(r.map_header());
+}
+
+fn begin(r : &mut CompactReader) -> i32 {
+  match r.begin_struct() {
+    Result<i32, ParseError>::Ok(saved) => {
+      return saved;
+    }
+    Result<i32, ParseError>::Err(_e) => {
+      panic("begin_struct failed");
+    }
+  }
+}
+
+fn check_varints() -> void {
+  // Unsigned LEB128 at the 7-bit boundaries.
+  check(is(uleb("00"), 0i64), "uleb 0");
+  check(is(uleb("01"), 1i64), "uleb 1");
+  check(is(uleb("7f"), 127i64), "uleb 127");
+  check(is(uleb("80 01"), 128i64), "uleb 128");
+  check(is(uleb("ff 7f"), 16383i64), "uleb 16383");
+  check(is(uleb("80 80 01"), 16384i64), "uleb 16384");
+  // u64::MAX takes 10 bytes, with only bit 63 in the last.
+  let max64 = hex("ff ff ff ff ff ff ff ff ff 01");
+  check(is(of_u64(raw(&max64).read_uleb128(10u64)), -1i64), "uleb u64::MAX");
+  check(fails(uleb("ff ff ff ff ff ff ff ff ff 02"), MALFORMED, BASE),
+  "a 10th byte above 1");
+  check(fails(uleb("80 80 80 80 80 80 80 80 80 80 00"), MALFORMED, BASE),
+  "an 11-byte varint");
+
+  // A varint cut short, at every length, is Truncated at its first byte, and the position
+  // stays there.
+  let mut cut : u64 = 1;
+  while cut < 10 {
+    let mut s = byte_reader(max64.as_mut_ptr() as *const u8, cut, BASE);
+    check(fails(of_u64(s.read_uleb128(10u64)), TRUNCATED, BASE), "a cut varint");
+    check(s.remaining() == cut, "a failed varint moved the position");
+    cut += 1;
+  }
+  // The same varint followed by 0 to 12 more bytes: the read stops at its last byte.
+  let mut pad : u64 = 0;
+  while pad <= 12 {
+    let mut v = hex("ff ff ff ff ff ff ff ff ff 01");
+    let mut k : u64 = 0;
+    while k < pad {
+      v.push(128u8);
+      k += 1;
+    }
+    let mut r = raw(&v);
+    check(is(of_u64(r.read_uleb128(10u64)), -1i64), "a varint followed by more bytes");
+    check(r.remaining() == pad, "a varint read past its last byte");
+    pad += 1;
+  }
+
+  // 32-bit varints: at most 5 bytes and at most u32::MAX.
+  check(is(u32v("ff ff ff ff 0f"), 4294967295i64), "u32::MAX");
+  check(fails(u32v("ff ff ff ff 1f"), MALFORMED, BASE), "above u32::MAX");
+  check(fails(u32v("80 80 80 80 80 00"), MALFORMED, BASE), "a 6-byte u32");
+
+  // Zigzag.
+  check(is(i32v("00"), 0i64), "i32 0");
+  check(is(i32v("01"), -1i64), "i32 -1");
+  check(is(i32v("02"), 1i64), "i32 1");
+  check(is(i32v("fe ff ff ff 0f"), 2147483647i64), "i32::MAX");
+  check(is(i32v("ff ff ff ff 0f"), -2147483648i64), "i32::MIN");
+  check(is(i64v("03"), -2i64), "i64 -2");
+  check(is(i64v("fe ff ff ff ff ff ff ff ff 01"), 9223372036854775807i64), "i64::MAX");
+  check(is(i64v("ff ff ff ff ff ff ff ff ff 01"), -9223372036854775807i64 - 1i64),
+  "i64::MIN");
+  check(is(i16v("fe ff 03"), 32767i64), "i16::MAX");
+  check(is(i16v("ff ff 03"), -32768i64), "i16::MIN");
+  check(fails(i16v("80 80 04"), MALFORMED, BASE), "above u16::MAX");
+  check(fails(i16v("80 80 80 00"), MALFORMED, BASE), "a 4-byte i16");
+  check(is(i8v("7f"), 127i64) && is(i8v("ff"), -1i64), "i8 is one raw byte");
+}
+
+fn check_fields() -> void {
+  // Each short-form delta from 0.
+  let mut d : u32 = 1u32;
+  while d <= 15u32 {
+    let mut v = Vec<u8>::new();
+    v.push((d * 16u32 + 5u32) as u8);
+    let mut r = reader(&v);
+    let f = field(&mut r);
+    check(f.id == d as i32 && f.kind == T_I32 && f.offset == BASE, "a short-form field header");
+    d += 1u32;
+  }
+  // The long form: type 5 and a zigzag i16 id of 100.
+  let long = hex("05 c8 01");
+  let mut r = reader(&long);
+  let f = field(&mut r);
+  check(f.id == 100 && f.kind == T_I32, "a long-form field header");
+  // Id 0, and an id past 32767 from a delta.
+  check(field_fails(&hex("05 00"), MALFORMED, BASE), "field id 0");
+  let past = hex("05 fe ff 03 00 15");
+  let mut r2 = reader(&past);
+  let top = field(&mut r2);
+  check(top.id == 32767, "field id 32767");
+  check(is(of_i32(r2.read_i32()), 0i64), "the value of field 32767");
+  match r2.field_header() {
+    Result<FieldHeader, ParseError>::Ok(_f) => {
+      panic("a field id of 32768 was accepted");
+    }
+    Result<FieldHeader, ParseError>::Err(e) => {
+      check(error_kind_code(e.kind) == MALFORMED && e.offset == BASE + 5u64, "field id 32768");
+    }
+  }
+  // Unknown wire types, and a stop nibble with a delta.
+  check(field_fails(&hex("1d"), MALFORMED, BASE), "wire type 13");
+  check(field_fails(&hex("1f"), MALFORMED, BASE), "wire type 15");
+  check(field_fails(&hex("10"), MALFORMED, BASE), "type 0 with a delta");
+  check(field_fails(&hex(""), TRUNCATED, BASE), "no field header");
+  let stop = hex("00");
+  let mut r3 = reader(&stop);
+  check(field(&mut r3).is_stop(), "the stop byte");
+
+  // A nested struct restores the enclosing struct's last id: field 2 follows field 1.
+  let nested = hex("1c 15 00 00 15 02 00");
+  let mut n = reader(&nested);
+  let saved_outer = begin(&mut n);
+  let f1 = field(&mut n);
+  check(f1.id == 1 && f1.kind == T_STRUCT, "the nested struct field");
+  let saved = begin(&mut n);
+  check(saved == 1, "begin_struct returns the enclosing id");
+  let inner = field(&mut n);
+  check(inner.id == 1 && inner.kind == T_I32, "the inner field");
+  check(is(of_i32(n.read_i32()), 0i64), "the inner value");
+  check(field(&mut n).is_stop(), "the inner stop");
+  n.end_struct(saved);
+  let f2 = field(&mut n);
+  check(f2.id == 2, "the field after a nested struct");
+  check(is(of_i32(n.read_i32()), 1i64), "the outer value");
+  check(field(&mut n).is_stop(), "the outer stop");
+  n.end_struct(saved_outer);
+  check(n.remaining() == 0, "the nested struct was not read to its end");
+
+  // Bool fields carry their value in the type.
+  let bools = hex("11 12");
+  let mut b = reader(&bools);
+  let t = field(&mut b);
+  check(t.has_kind(T_TRUE) && t.bool_value() && t.id == 1, "a true field");
+  let fl = field(&mut b);
+  check(fl.has_kind(T_TRUE) && !fl.bool_value() && fl.id == 2, "a false field");
+  check(!t.has_kind(T_I32), "a bool field is not an i32");
+}
+
+fn check_lists() -> void {
+  // Bool elements: 1 is true; 2 and 0 are false; 3 is refused.
+  let bools = hex("31 01 02 00 03");
+  let mut r = reader(&bools);
+  let h = list(&mut r);
+  check(h.size == 3u32 && h.elem == T_TRUE, "a bool list header");
+  check(is(of_bool(r.read_bool_element()), 1i64), "bool element 1");
+  check(is(of_bool(r.read_bool_element()), 0i64), "bool element 2");
+  check(is(of_bool(r.read_bool_element()), 0i64), "bool element 0");
+  check(fails(of_bool(r.read_bool_element()), MALFORMED, BASE + 4u64), "bool element 3");
+
+  // Sizes 14 and 15, and 15 and 16 in the long form. Each list has room for its elements.
+  let mut size : u32 = 14u32;
+  while size <= 16u32 {
+    let mut v = Vec<u8>::new();
+    if size < 15u32 {
+      v.push((size * 16u32 + 5u32) as u8);
+    } else {
+      v.push(245u8);
+      v.push(size as u8);
+    }
+    let mut k : u32 = 0u32;
+    while k < size {
+      v.push(0u8);
+      k += 1u32;
+    }
+    let mut lr = reader(&v);
+    let lh = list(&mut lr);
+    check(lh.size == size && lh.elem == T_I32, "a list size");
+    size += 1u32;
+  }
+  // More elements than bytes, more than i32::MAX, and an unknown element type.
+  check(list_fails(&hex("35 00"), BAD_LENGTH, BASE), "a list longer than its input");
+  check(list_fails(&hex("f5 80 80 80 80 08"), BAD_LENGTH, BASE), "a list of 2^31 elements");
+  check(list_fails(&hex("1d 00"), MALFORMED, BASE), "a list of type 13");
+  check(list_fails(&hex("10 00"), MALFORMED, BASE), "a list of type 0");
+
+  // Binary lengths: 0, exactly the rest, and one more than the rest.
+  check(is(binv("00"), 0i64), "an empty binary");
+  let abc = hex("03 61 62 63");
+  let mut br = reader(&abc);
+  check(is(of_binary(br.read_binary()), 3i64), "a binary of the rest");
+  check(br.remaining() == 0, "a binary was not consumed");
+  check(fails(binv("04 61 62 63"), BAD_LENGTH, BASE), "a binary past the end");
+
+  // Maps: empty, map<i32, i32> of 2 pairs, and more pairs than bytes.
+  check(is(mapv("00"), 0i64), "an empty map");
+  check(is(mapv("02 55 02 04 06 08"), 2i64 * 256i64 + 85i64), "a map header");
+  check(fails(mapv("02 55 02 04 06"), BAD_LENGTH, BASE), "a map longer than its input");
+  check(fails(mapv("01 5d 02 02"), MALFORMED, BASE), "a map value of type 13");
+}
+
+fn check_skip() -> void {
+  // One field of each type, then a stop, then one byte that is not part of the struct.
+  let all = hex("11 13 7f 14 02 15 02 16 02 17 00 00 00 00 00 00 f0 3f 18 02 61 62 19 25 02 04 1a 18 01 61 1b 01 58 02 01 61 1c 15 02 00 00 ff");
+  check(is(skip_outcome(&all, T_STRUCT), 1i64), "a struct with every type");
+  // Each type on its own, as a list element would be.
+  check(is(skip_outcome(&hex("01 ff"), T_TRUE), 1i64), "skip a bool element");
+  check(is(skip_outcome(&hex("80 01 ff"), T_I32), 1i64), "skip an i32");
+  check(is(skip_outcome(&hex("00 00 00 00 00 00 00 00 ff"), T_DOUBLE), 1i64), "skip a double");
+  check(is(skip_outcome(&hex("25 00 00 ff"), T_SET), 1i64), "skip a set");
+  check(is(skip_outcome(&hex("01 88 00 00 ff"), T_MAP), 1i64), "skip a map");
+  // A field of type 13 inside a skipped struct, and unknown types on their own.
+  check(fails(skip_outcome(&hex("15 02 2d 00"), T_STRUCT), MALFORMED, BASE + 2u64), "skip a struct with type 13");
+  check(fails(skip_outcome(&hex("00"), 13u8), MALFORMED, BASE), "skip type 13");
+  check(fails(skip_outcome(&hex("00"), 15u8), MALFORMED, BASE), "skip type 15");
+  // A binary inside a list that runs past the end.
+  check(fails(skip_outcome(&hex("18 05 61"), T_LIST), BAD_LENGTH, BASE + 1u64), "skip a list with a long binary");
+
+  // Nesting: 64 levels of struct are read, 65 are refused.
+  let mut ok = Vec<u8>::new();
+  let mut deep = Vec<u8>::new();
+  let mut i : u32 = 0u32;
+  while i < 63u32 {
+    ok.push(28u8);
+    deep.push(28u8);
+    i += 1u32;
+  }
+  deep.push(28u8);
+  i = 0u32;
+  while i < 64u32 {
+    ok.push(0u8);
+    deep.push(0u8);
+    i += 1u32;
+  }
+  deep.push(0u8);
+  check(is(skip_outcome(&ok, T_STRUCT), 0i64), "64 levels of struct");
+  check(fails(skip_outcome(&deep, T_STRUCT), MALFORMED, BASE + 64u64), "65 levels of struct");
+  // The same with lists: list<list<...<list<i32>>>>, each of one element, the last empty.
+  let mut lok = Vec<u8>::new();
+  let mut ldeep = Vec<u8>::new();
+  i = 0u32;
+  while i < 63u32 {
+    lok.push(25u8);
+    ldeep.push(25u8);
+    i += 1u32;
+  }
+  ldeep.push(25u8);
+  lok.push(5u8);
+  ldeep.push(5u8);
+  check(is(skip_outcome(&lok, T_LIST), 0i64), "64 levels of list");
+  check(fails(skip_outcome(&ldeep, T_LIST), MALFORMED, BASE + 64u64), "65 levels of list");
+}
+
+fn check_struct_helpers() -> void {
+  check(field_bit(0) == 1u64 && field_bit(63) != 0u64 && field_bit(64) == 0u64 && field_bit(-1) == 0u64,
+  "field_bit");
+  let required = field_bit(1) | field_bit(3) | field_bit(9);
+  check(first_missing(required, required) == 0, "no field missing");
+  check(first_missing(field_bit(1) | field_bit(9) | field_bit(4), required) == 3, "field 3 missing");
+  check(first_missing(0u64, required) == 1, "every field missing");
+
+  // A known field of the wrong type: refused when required, skipped when optional.
+  let wrong = hex("18 02 61 62 00");
+  let mut r = reader(&wrong);
+  let f = field(&mut r);
+  match r.wrong_kind(f, true, "field 1 must be an i32") {
+    Result<u32, ParseError>::Ok(_n) => {
+      panic("a required field of the wrong type was accepted");
+    }
+    Result<u32, ParseError>::Err(e) => {
+      check(error_kind_code(e.kind) == MALFORMED && e.offset == BASE, "a required field of the wrong type");
+    }
+  }
+  let mut r2 = reader(&wrong);
+  let f2 = field(&mut r2);
+  check(is(of_u32(r2.wrong_kind(f2, false, "unused")), 0i64), "an optional field of the wrong type");
+  check(field(&mut r2).is_stop(), "the wrong-type field was not skipped");
+}
+
+fn main() -> i32 {
+  check_varints();
+  check_fields();
+  check_lists();
+  check_skip();
+  check_struct_helpers();
+  println!("thrift: ok");
+  return 0;
+}
