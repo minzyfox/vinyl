@@ -1,0 +1,179 @@
+// Checks the Parquet framing and footer against every generated fixture, and against
+// in-memory files for the cases that have no fixture: an encrypted footer and the exact
+// bounds of the metadata length.
+// Run with scripts/test-vx.sh from the repository root. It prints "footer: ok" when every
+// check passes. Failing checks use `panic` (F11).
+import core::ptr;
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::bytes;
+import vinyl::input;
+import vinyl::footer;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn footer_of(files : &Files, path : *const i8) -> Result<Footer, ParseError> {
+  match open_local(files, &unsafe { String::from_c_str(path) }) {
+    Result<LocalFile, ParseError>::Ok(f) => {
+      let mut file = f;
+      return read_footer(&mut file);
+    }
+    Result<LocalFile, ParseError>::Err(_e) => {
+      panic("a fixture did not open");
+    }
+  }
+}
+
+// The fixture frames correctly, and its metadata is `len` bytes at `offset`.
+fn frames(files : &Files, path : *const i8, offset : u64, len : u64) -> void {
+  match footer_of(files, path) {
+    Result<Footer, ParseError>::Ok(f) => {
+      check(f.offset == offset && f.len() == len, path);
+    }
+    Result<Footer, ParseError>::Err(_e) => {
+      panic(path);
+    }
+  }
+}
+
+// The fixture fails with kind `code` at file offset `offset`.
+fn rejects(files : &Files, path : *const i8, code : i32, offset : u64) -> void {
+  match footer_of(files, path) {
+    Result<Footer, ParseError>::Ok(_f) => {
+      panic(path);
+    }
+    Result<Footer, ParseError>::Err(e) => {
+      check(error_kind_code(e.kind) == code && e.offset == offset, path);
+    }
+  }
+}
+
+// The first 4 bytes and the last 8 bytes of an in-memory file of `size` bytes.
+struct Ends {
+  head : Vec<u8>,
+  tail : Vec<u8>,
+}
+
+fn put_u32(v : &mut Vec<u8>, at : i32, x : u32) -> void {
+  let mut i : i32 = 0;
+  while i < 4 {
+    v.set(at + i, ((x >> ((i * 8) as u32)) & 255u32) as u8);
+    i = i + 1;
+  }
+}
+
+fn ends(opening : u32, len : u32, closing : u32) -> Ends {
+  let mut head = unsafe { Vec<u8>::zeroed(4) };
+  let mut tail = unsafe { Vec<u8>::zeroed(8) };
+  put_u32(&mut head, 0, opening);
+  put_u32(&mut tail, 0, len);
+  put_u32(&mut tail, 4, closing);
+  return Ends {
+    head: head, tail: tail
+  };
+}
+
+fn range_of(size : u64, e : &Ends) -> Result<MetadataRange, ParseError> {
+  return metadata_range(size, byte_reader(e.head.as_mut_ptr() as *const u8, 4, 0),
+  byte_reader(e.tail.as_mut_ptr() as *const u8, 8, size - 8));
+}
+
+fn range_is(r : Result<MetadataRange, ParseError>, offset : u64, len : u64) -> bool {
+  match r {
+    Result<MetadataRange, ParseError>::Ok(m) => {
+      return m.offset == offset && m.len == len;
+    }
+    Result<MetadataRange, ParseError>::Err(_e) => {
+      return false;
+    }
+  }
+}
+
+fn range_fails(r : Result<MetadataRange, ParseError>, code : i32, offset : u64) -> bool {
+  match r {
+    Result<MetadataRange, ParseError>::Ok(_m) => {
+      return false;
+    }
+    Result<MetadataRange, ParseError>::Err(e) => {
+      return error_kind_code(e.kind) == code && e.offset == offset;
+    }
+  }
+}
+
+fn main(root : Root) -> i32 {
+  let files = &root.files;
+
+  // Valid files frame, including the unsupported ones: their limits are found later.
+  frames(files, "fixtures/generated/single.parquet", 106, 231);
+  // The metadata reader starts at the metadata's file offset, on its first byte.
+  match footer_of(files, "fixtures/generated/single.parquet") {
+    Result<Footer, ParseError>::Ok(f) => {
+      let mut r = f.reader();
+      check(r.file_offset() == 106, "metadata reader offset");
+      match r.read_u8() {
+        Result<u8, ParseError>::Ok(b) => {
+          check(b == 21, "first metadata byte");
+        }
+        Result<u8, ParseError>::Err(_e) => {
+          panic("metadata reader is empty");
+        }
+      }
+    }
+    Result<Footer, ParseError>::Err(_e) => {
+      panic("single.parquet footer");
+    }
+  }
+  check(footer_of(files, "fixtures/generated/empty.parquet").is_ok(), "empty.parquet");
+  check(footer_of(files, "fixtures/generated/edges.parquet").is_ok(), "edges.parquet");
+  check(footer_of(files, "fixtures/generated/multi_page_groups.parquet").is_ok(),
+  "multi_page_groups.parquet");
+  check(footer_of(files, "fixtures/generated/unsupported/dictionary.parquet").is_ok(),
+  "unsupported/dictionary.parquet");
+  check(footer_of(files, "fixtures/generated/unsupported/snappy.parquet").is_ok(),
+  "unsupported/snappy.parquet");
+  check(footer_of(files, "fixtures/generated/unsupported/nested_list.parquet").is_ok(),
+  "unsupported/nested_list.parquet");
+
+  // Footer-stage fixtures. Kinds: Truncated 2, BadMagic 3, BadLength 4.
+  rejects(files, "fixtures/generated/malformed/zero_bytes.parquet", 2, 0);
+  rejects(files, "fixtures/generated/malformed/short_magic.parquet", 2, 0);
+  rejects(files, "fixtures/generated/malformed/bad_prefix.parquet", 3, 0);
+  rejects(files, "fixtures/generated/malformed/bad_suffix.parquet", 3, 341);
+  rejects(files, "fixtures/generated/malformed/truncated_trailer.parquet", 3, 340);
+  rejects(files, "fixtures/generated/malformed/oversized_footer.parquet", 4, 337);
+
+  // Metadata- and page-stage fixtures frame correctly; later stages reject them.
+  frames(files, "fixtures/generated/malformed/zero_footer_length.parquet", 337, 0);
+  frames(files, "fixtures/generated/malformed/truncated_metadata.parquet", 105, 231);
+  check(footer_of(files, "fixtures/generated/malformed/truncated_page_header.parquet").is_ok(),
+  "truncated_page_header frames");
+  check(footer_of(files, "fixtures/generated/malformed/truncated_payload.parquet").is_ok(),
+  "truncated_payload frames");
+
+  // In memory. "PAR1" = 827474256, "PARE" = 1163018576 as little-endian u32.
+  let plain : u32 = 827474256u32;
+  let encrypted : u32 = 1163018576u32;
+  // An encrypted footer, with PARE at both ends, is Encrypted (7) at the closing magic.
+  check(range_fails(range_of(100, &ends(encrypted, 20, encrypted)), 7, 96), "PARE at both ends");
+  check(range_fails(range_of(100, &ends(plain, 20, encrypted)), 7, 96), "PARE at the end");
+  check(range_fails(range_of(100, &ends(encrypted, 20, plain)), 3, 0), "PARE at the start only");
+  // The smallest file: 12 bytes, empty metadata at offset 4.
+  check(range_is(range_of(12, &ends(plain, 0, plain)), 4, 0), "12-byte file");
+  check(range_fails(range_of(11, &ends(plain, 0, plain)), 2, 0), "11-byte file");
+  // The metadata may fill everything between the magics, and not one byte more.
+  check(range_is(range_of(100, &ends(plain, 88, plain)), 4, 88), "largest metadata length");
+  check(range_fails(range_of(100, &ends(plain, 89, plain)), 4, 92), "one byte too long");
+  check(range_fails(range_of(100, &ends(plain, 4294967295u32, plain)), 4, 92),
+  "largest u32 length");
+
+  println!("footer: ok");
+  return 0;
+}

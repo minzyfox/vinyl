@@ -22,22 +22,22 @@ ensures writes_only()
   return 1;
 }
 
-fn f32_bits_eq(a : u32, b : u32) on Topology::Any -> bool
+pub fn f32_bits_eq(a : u32, b : u32) on Topology::Any -> bool
 ensures writes_only()
 { return f32_bits_cmp(a, b) == 0; }
-fn f32_bits_ne(a : u32, b : u32) on Topology::Any -> bool
+pub fn f32_bits_ne(a : u32, b : u32) on Topology::Any -> bool
 ensures writes_only()
 { return f32_bits_cmp(a, b) != 0; }
-fn f32_bits_lt(a : u32, b : u32) on Topology::Any -> bool
+pub fn f32_bits_lt(a : u32, b : u32) on Topology::Any -> bool
 ensures writes_only()
 { return f32_bits_cmp(a, b) == -1; }
-fn f32_bits_le(a : u32, b : u32) on Topology::Any -> bool
+pub fn f32_bits_le(a : u32, b : u32) on Topology::Any -> bool
 ensures writes_only()
 { return f32_bits_cmp(a, b) <= 0; }
-fn f32_bits_gt(a : u32, b : u32) on Topology::Any -> bool
+pub fn f32_bits_gt(a : u32, b : u32) on Topology::Any -> bool
 ensures writes_only()
 { return f32_bits_cmp(a, b) == 1; }
-fn f32_bits_ge(a : u32, b : u32) on Topology::Any -> bool
+pub fn f32_bits_ge(a : u32, b : u32) on Topology::Any -> bool
 ensures writes_only()
 {
   let c = f32_bits_cmp(a, b);

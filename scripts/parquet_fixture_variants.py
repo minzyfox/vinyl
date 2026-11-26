@@ -77,7 +77,10 @@ def generate_variants(output, settings):
         ('short_magic', b'PAR', 'file_too_short', 'footer', 'Truncated opening magic.'),
         ('bad_prefix', b'NOPE' + baseline[4:], 'invalid_magic', 'footer', 'Opening magic is not PAR1.'),
         ('bad_suffix', baseline[:-4] + b'NOPE', 'invalid_magic', 'footer', 'Closing magic is not PAR1.'),
-        ('truncated_trailer', baseline[:-1], 'truncated_trailer', 'footer', 'Final trailer byte is missing.'),
+        # The bytes alone cannot tell a missing last byte from a corrupted closing magic,
+        # so this case expects the same code as bad_suffix.
+        ('truncated_trailer', baseline[:-1], 'invalid_magic', 'footer',
+         'Final trailer byte is missing, so the closing magic is not PAR1.'),
         ('oversized_footer', baseline[:-8] + struct.pack('<I', 0xffffffff) + b'PAR1',
          'footer_out_of_bounds', 'footer', 'Footer length exceeds the file size.'),
         ('zero_footer_length', baseline[:-8] + bytes(4) + b'PAR1',

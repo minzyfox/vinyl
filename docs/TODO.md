@@ -94,8 +94,11 @@ The completed probes below describe the pinned revision, not current Vx generall
       F7–F10 record remaining API gaps and workarounds. `scripts/probe-file-input.sh`
       verifies raw read statuses, null checks, and mmap success/failure on both
       generators and with `-O3`; it reproduces the slice and duplicate-extern gaps.
-      Vx#714 is closed; the comments are stale. Use the existing fallible read
-      bridge and explicit mapping-failure checks when implementing local input.
+      Vx#714 is closed; the comments are stale. Since Vx `76d68d306ed4`, use the
+      safe `File::open` and `File::read` (F7, checked by `probes/file_input/safe_api.vx`)
+      and explicit mapping-failure checks when implementing local input. Since Vx
+      `f6870935d3d7`, `File::map` maps a whole file with a `Result` and unmaps it on drop
+      (F9), so whole-file input needs no raw `mmap`.
 
 Done when: the initial fixtures and references are reproducible, file-input gaps
 are recorded, and the pinned Vx compiler can express the required CPU and Metal work.
@@ -110,12 +113,19 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
 
 ### Input and metadata
 
-- [ ] Implement owning local-file input with checked range access, mapping where
-      suitable, and a read fallback. Return errors and release resources reliably.
-      Build it in `src/`, not in the ignored `.vx/` clone. An earlier draft edited
-      `.vx/stdlib/std/fs.vx`, which git does not track. It was never compiled and
-      pushed one byte at a time. That draft is stashed in `.vx`. `config.local`
-      already selects LLVM 22, so the LLVM 23 install does not block the build.
+- [x] Implement owning local-file input with checked range access and a read path.
+      Return errors and release resources reliably. `src/input.vx` defines
+      `LocalFile`, opened with `open_local(&Files, &String)` or `open_in_folder`. It
+      owns the `File`, so the file closes on every path. `read_range(offset, len)`
+      returns a `Vec<u8>` of exactly `len` bytes for a `ByteReader`. Ranges outside the
+      file are `Truncated` without overflow, and open, seek and read failures are `Io`.
+      One range is shorter than 2^31 bytes (F3). `tests/vx/local_file.vx` passes on
+      both code generators and at `-O3`. The short-read path (a read that fills only
+      part of the range, finished through a scratch buffer) has no test: regular files
+      do not produce short reads, and pipes, which do, cannot seek.
+- [ ] Map large files where suitable, behind the same `read_range` interface. Mapping
+      needs the raw `MAP_FAILED` check (F9) and only `std::fs`'s `mmap` (F10). Measure
+      it against `read_range` on a large scan before adopting it.
 - [x] Define a bounded byte reader and one parse-error type with kind, byte offset,
       and column/page context when known. Use explicit checks for untrusted data.
       `src/error.vx` defines `ParseError` with a kind, file offset, optional column
@@ -123,7 +133,14 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
       pointer and length (F8), with overflow-safe range checks and file offsets.
       `tests/vx/byte_reader.vx` passes on both code generators and at `-O3`.
       Run Vx tests with `scripts/test-vx.sh`.
-- [ ] Validate magic and footer length. Reject encrypted footers clearly.
+- [x] Validate magic and footer length. Reject encrypted footers clearly.
+      `src/footer.vx`: `read_footer(&mut LocalFile)` checks the closing magic first
+      (`PARE` is `Encrypted`), then the opening magic, then that the metadata length
+      fits between them, and reads the metadata into a `Footer` with a `ByteReader`.
+      Empty or damaged metadata passes here and fails in the Thrift parser.
+      `tests/vx/footer.vx` covers every generated fixture, plus in-memory `PARE` files
+      and the exact length bounds. `truncated_trailer` now expects `invalid_magic`:
+      the bytes alone cannot tell it from a corrupted closing magic.
 - [ ] Implement the required Thrift compact protocol parsing and unknown-field
       skipping. Bound lengths, offsets, allocation sizes, and nesting depth.
 - [ ] Parse schema, row groups, column chunks, and V1 page descriptions on the CPU.

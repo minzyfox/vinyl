@@ -1,0 +1,21 @@
+// F10: std::fs declares vx_file_try_read; a program that declares it again fails on the
+// AST generator with a duplicate symbol. The default generator runs.
+import core::ptr;
+import std::fs;
+extern {
+  fn vx_file_try_read(handle : *mut i8, buffer : *mut u8, len : u64, count : *mut u64, native_code : *mut i32, has_native_code : *mut bool) -> i32;
+}
+fn main() -> i32 {
+  let handle = unsafe { vx_file_open("/dev/null", 0) };
+  let mut byte : u8 = 0;
+  let mut count : u64 = 9;
+  let mut code : i32 = 0;
+  let mut has_code = false;
+  let status = unsafe { vx_file_try_read(handle, &mut byte, 1, &mut count, &mut code, &mut has_code) };
+  if status != 0 || count != 0 {
+    panic("an empty read of /dev/null failed");
+  }
+  unsafe { vx_file_drop(handle) };
+  println!("ok");
+  return 0;
+}

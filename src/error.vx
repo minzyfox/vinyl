@@ -33,14 +33,14 @@ struct ParseError {
   reason : *const i8,
 }
 
-fn parse_error(kind : ErrorKind, offset : u64, reason : *const i8) -> ParseError {
+pub fn parse_error(kind : ErrorKind, offset : u64, reason : *const i8) -> ParseError {
   return ParseError {
     kind: kind, offset: offset, column: Option<i32>::None(), page: Option<i32>::None(), reason: reason
   };
 }
 
 // A stable number for each kind. Tests and the reference comparison use it.
-fn error_kind_code(kind : ErrorKind) -> i32 {
+pub fn error_kind_code(kind : ErrorKind) -> i32 {
   match kind {
     ErrorKind::Io() => {
       return 1;

@@ -18,14 +18,14 @@ struct ByteReader {
 impl Copy for ByteReader {}
 
 // `data` must stay valid for `len` bytes while the reader is in use.
-fn byte_reader(data : *const u8, len : u64, base : u64) -> ByteReader {
+pub fn byte_reader(data : *const u8, len : u64, base : u64) -> ByteReader {
   return ByteReader {
     data: data, len: len, pos: 0, base: base
   };
 }
 
 // True when `offset + count` fits inside `total`. It does not overflow for any input.
-fn range_fits(offset : u64, count : u64, total : u64) -> bool {
+pub fn range_fits(offset : u64, count : u64, total : u64) -> bool {
   if offset > total {
     return false;
   }
@@ -37,16 +37,16 @@ fn truncated(r : &ByteReader) -> ParseError {
 }
 
 impl ByteReader {
-  fn remaining(self : &ByteReader) -> u64 {
+  pub fn remaining(self : &ByteReader) -> u64 {
     return self.len - self.pos;
   }
 
   // The file offset of the next byte.
-  fn file_offset(self : &ByteReader) -> u64 {
+  pub fn file_offset(self : &ByteReader) -> u64 {
     return self.base + self.pos;
   }
 
-  fn read_u8(self : &mut ByteReader) -> Result<u8, ParseError> {
+  pub fn read_u8(self : &mut ByteReader) -> Result<u8, ParseError> {
     if self.pos >= self.len {
       return Result<u8, ParseError>::Err(truncated(self));
     }
@@ -55,7 +55,7 @@ impl ByteReader {
     return Result<u8, ParseError>::Ok(b);
   }
 
-  fn read_u32_le(self : &mut ByteReader) -> Result<u32, ParseError> {
+  pub fn read_u32_le(self : &mut ByteReader) -> Result<u32, ParseError> {
     if self.remaining() < 4 {
       return Result<u32, ParseError>::Err(truncated(self));
     }
@@ -71,12 +71,12 @@ impl ByteReader {
     return Result<u32, ParseError>::Ok(v);
   }
 
-  fn read_i32_le(self : &mut ByteReader) -> Result<i32, ParseError> {
+  pub fn read_i32_le(self : &mut ByteReader) -> Result<i32, ParseError> {
     let v = self.read_u32_le()?;
     return Result<i32, ParseError>::Ok(v as i32);
   }
 
-  fn read_u64_le(self : &mut ByteReader) -> Result<u64, ParseError> {
+  pub fn read_u64_le(self : &mut ByteReader) -> Result<u64, ParseError> {
     if self.remaining() < 8 {
       return Result<u64, ParseError>::Err(truncated(self));
     }
@@ -92,7 +92,7 @@ impl ByteReader {
     return Result<u64, ParseError>::Ok(v);
   }
 
-  fn skip(self : &mut ByteReader, count : u64) -> Result<u64, ParseError> {
+  pub fn skip(self : &mut ByteReader, count : u64) -> Result<u64, ParseError> {
     if count > self.remaining() {
       return Result<u64, ParseError>::Err(truncated(self));
     }
@@ -102,7 +102,7 @@ impl ByteReader {
 
   // Take the next `count` bytes as a separate reader and move past them.
   // The new reader cannot read outside those bytes.
-  fn take(self : &mut ByteReader, count : u64) -> Result<ByteReader, ParseError> {
+  pub fn take(self : &mut ByteReader, count : u64) -> Result<ByteReader, ParseError> {
     if count > self.remaining() {
       return Result<ByteReader, ParseError>::Err(truncated(self));
     }
@@ -112,7 +112,7 @@ impl ByteReader {
   }
 
   // A reader over bytes `offset .. offset + count` of this reader. The position does not change.
-  fn region(self : &ByteReader, offset : u64, count : u64) -> Result<ByteReader, ParseError> {
+  pub fn region(self : &ByteReader, offset : u64, count : u64) -> Result<ByteReader, ParseError> {
     if !range_fits(offset, count, self.len) {
       return Result<ByteReader, ParseError>::Err(
       parse_error(ErrorKind::BadLength, self.base + offset, "a region lies outside its input")

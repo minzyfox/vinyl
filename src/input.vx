@@ -1,0 +1,192 @@
+// Owning input from a local file.
+//
+// A `LocalFile` owns an open `File` and knows the file's size. `read_range` reads one byte
+// range into a new `Vec<u8>`; a `ByteReader` over that `Vec` parses it. Errors are
+// `ParseError`s with file offsets. The `File` closes when the `LocalFile` is dropped, on every
+// path, including errors.
+//
+// Limits of the pinned Vx (docs/FRICTION.md):
+// - A `Vec` holds fewer than 2^31 elements (F3), so one range is shorter than 2^31 bytes.
+// - `File::seek` gives -1 on failure with no error code (F7).
+// - `File::read` writes from the start of its buffer (F7). Only the first read of a range goes
+//   straight into the result. If it is short, the rest is read through a scratch buffer and
+//   copied.
+import core::ptr;
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+
+// The largest range that one `read_range` call reads. `Vec` lengths are `i32` (F3).
+const MAX_RANGE : u64 = 2147483647;
+
+// The size of the scratch buffer for the rest of a range after a short read.
+const SCRATCH_BYTES : u64 = 65536;
+
+// `seek` origins of the host, as `lseek` takes them.
+const SEEK_SET : i32 = 0;
+const SEEK_END : i32 = 2;
+
+// The largest offset that `seek` takes. It is an `i64`.
+const MAX_SEEK : u64 = 9223372036854775807;
+
+struct LocalFile {
+  file : File,
+  size : u64,
+}
+
+// The `Io` error for a failed open. The reason names the failure when `FileError` does.
+fn open_error(e : FileError) -> ParseError {
+  match e {
+    FileError::BadPath() => {
+      return parse_error(ErrorKind::Io, 0, "the path holds a NUL byte");
+    }
+    FileError::NotFound() => {
+      return parse_error(ErrorKind::Io, 0, "the file does not exist");
+    }
+    FileError::PermissionDenied() => {
+      return parse_error(ErrorKind::Io, 0, "the system does not allow reading the file");
+    }
+    FileError::NotInFolder() => {
+      return parse_error(ErrorKind::Io, 0, "the name does not lie inside the folder");
+    }
+    FileError::Os(_code) => {
+      return parse_error(ErrorKind::Io, 0, "the system failed to open the file");
+    }
+  }
+}
+
+// Open the file at `path` for reading and find its size. The caller needs the file right.
+pub fn open_local(files : &Files, path : &String) -> Result<LocalFile, ParseError> {
+  match File::open(files, path, OpenMode::Read()) {
+    Result<File, FileError>::Ok(file) => {
+      return local_file(file);
+    }
+    Result<File, FileError>::Err(e) => {
+      return Result<LocalFile, ParseError>::Err(open_error(e));
+    }
+  }
+}
+
+// Open the file `name` inside `folder` for reading and find its size.
+pub fn open_in_folder(folder : &Folder, name : &String) -> Result<LocalFile, ParseError> {
+  match folder.open_file(name) {
+    Result<File, FileError>::Ok(file) => {
+      return local_file(file);
+    }
+    Result<File, FileError>::Err(e) => {
+      return Result<LocalFile, ParseError>::Err(open_error(e));
+    }
+  }
+}
+
+// A `LocalFile` that owns `file`, with the size from a seek to its end.
+fn local_file(file : File) -> Result<LocalFile, ParseError> {
+  let mut file = file;
+  let end = file.seek(0, SEEK_END);
+  if end < 0 {
+    return Result<LocalFile, ParseError>::Err(
+    parse_error(ErrorKind::Io, 0, "the system failed to find the size of the file")
+    );
+  }
+  return Result<LocalFile, ParseError>::Ok(LocalFile {
+    file: file, size: end as u64
+  });
+}
+
+impl LocalFile {
+  pub fn size(self : &LocalFile) -> u64 {
+    return self.size;
+  }
+
+  // Read bytes `offset .. offset + len` into a new `Vec` of exactly `len` bytes.
+  //
+  // A range that does not fit inside the file is `Truncated`: the file ends before a range
+  // that its metadata declares. A range of 2^31 bytes or more is `Unsupported` (F3). If the
+  // file gets shorter while it is read, the read is `Truncated` at the first missing byte.
+  pub fn read_range(self : &mut LocalFile, offset : u64, len : u64) -> Result<Vec<u8>, ParseError> {
+    if !range_inside(offset, len, self.size) {
+      return Result<Vec<u8>, ParseError>::Err(
+      parse_error(ErrorKind::Truncated, offset, "the file ends before a declared range")
+      );
+    }
+    if len > MAX_RANGE {
+      return Result<Vec<u8>, ParseError>::Err(
+      parse_error(ErrorKind::Unsupported, offset, "a range of 2^31 bytes or more")
+      );
+    }
+    let mut out = unsafe { Vec<u8>::zeroed(len as i32) };
+    if len == 0 {
+      return Result<Vec<u8>, ParseError>::Ok(out);
+    }
+    // `offset < size`, and `size` came from `seek`, so `offset` fits in an `i64`.
+    if offset > MAX_SEEK || self.file.seek(offset as i64, SEEK_SET) != offset as i64 {
+      return Result<Vec<u8>, ParseError>::Err(
+      parse_error(ErrorKind::Io, offset, "the system failed to seek in the file")
+      );
+    }
+
+    // The first read goes straight into `out`; a regular file usually fills it at once.
+    let mut filled = read_some(&mut self.file, &mut out, offset)?;
+    if filled == len {
+      return Result<Vec<u8>, ParseError>::Ok(out);
+    }
+    if filled == 0 {
+      return Result<Vec<u8>, ParseError>::Err(end_too_early(offset));
+    }
+
+    // A short read: read the rest through `scratch` and copy each part into place.
+    let mut scratch = unsafe { Vec<u8>::zeroed(SCRATCH_BYTES as i32) };
+    while filled < len {
+      let want = len - filled;
+      if want < SCRATCH_BYTES {
+        scratch = unsafe { Vec<u8>::zeroed(want as i32) };
+      }
+      let got = read_some(&mut self.file, &mut scratch, offset + filled)?;
+      if got == 0 {
+        return Result<Vec<u8>, ParseError>::Err(end_too_early(offset + filled));
+      }
+      // `read` reports at most `scratch.len()` bytes, and `scratch.len() <= want`.
+      unsafe {
+        copy_nonoverlapping(scratch.as_mut_ptr() as *const u8, add_mut(out.as_mut_ptr(),
+        filled as usize), got as usize);
+      }
+      filled = filled + got;
+    }
+    return Result<Vec<u8>, ParseError>::Ok(out);
+  }
+}
+
+// True when `offset + len <= size`. It does not overflow for any input.
+fn range_inside(offset : u64, len : u64, size : u64) -> bool {
+  if offset > size {
+    return false;
+  }
+  return len <= size - offset;
+}
+
+// One `read` into `buffer`. `at` is the file offset of the read, for the error. A read error
+// is `Io`; a count larger than `buffer` breaks the `read` contract and is `Io` too.
+fn read_some(file : &mut File, buffer : &mut Vec<u8>, at : u64) -> Result<u64, ParseError> {
+  match file.read(buffer) {
+    Result<u64, FileError>::Ok(count) => {
+      if count > buffer.len() as u64 {
+        return Result<u64, ParseError>::Err(
+        parse_error(ErrorKind::Io, at, "the system reported more bytes than it was asked for")
+        );
+      }
+      return Result<u64, ParseError>::Ok(count);
+    }
+    Result<u64, FileError>::Err(_e) => {
+      return Result<u64, ParseError>::Err(
+      parse_error(ErrorKind::Io, at, "the system failed to read the file")
+      );
+    }
+  }
+}
+
+fn end_too_early(at : u64) -> ParseError {
+  return parse_error(ErrorKind::Truncated, at, "the file ended while a range was read");
+}
