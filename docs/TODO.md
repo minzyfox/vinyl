@@ -143,6 +143,7 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
       the bytes alone cannot tell it from a corrupted closing magic.
 - [ ] Implement the required Thrift compact protocol parsing and unknown-field
       skipping. Bound lengths, offsets, allocation sizes, and nesting depth.
+      Design: [THRIFT.md](THRIFT.md).
 - [ ] Parse schema, row groups, column chunks, and V1 page descriptions on the CPU.
       Reject unsupported types, encodings, and codecs with named reasons.
 - [ ] Compare metadata with reference output. Exercise truncated reads and mutated
