@@ -96,7 +96,9 @@ The completed probes below describe the pinned revision, not current Vx generall
       generators and with `-O3`; it reproduces the slice and duplicate-extern gaps.
       Vx#714 is closed; the comments are stale. Since Vx `76d68d306ed4`, use the
       safe `File::open` and `File::read` (F7, checked by `probes/file_input/safe_api.vx`)
-      and explicit mapping-failure checks when implementing local input.
+      and explicit mapping-failure checks when implementing local input. Since Vx
+      `f6870935d3d7`, `File::map` maps a whole file with a `Result` and unmaps it on drop
+      (F9), so whole-file input needs no raw `mmap`.
 
 Done when: the initial fixtures and references are reproducible, file-input gaps
 are recorded, and the pinned Vx compiler can express the required CPU and Metal work.

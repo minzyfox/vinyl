@@ -35,7 +35,7 @@ impl Copy for MetadataRange {}
 //
 // The closing magic is checked first, so a file that is encrypted in the usual way, with
 // "PARE" at both ends, reports `Encrypted` and not a bad opening magic.
-fn metadata_range(size : u64, head : ByteReader, tail : ByteReader) -> Result<MetadataRange,
+pub fn metadata_range(size : u64, head : ByteReader, tail : ByteReader) -> Result<MetadataRange,
 ParseError> {
   if size < FRAMING_BYTES {
     return Result<MetadataRange, ParseError>::Err(
@@ -82,18 +82,18 @@ struct Footer {
 impl Footer {
   // A reader over the metadata. Its errors report file offsets. It borrows the bytes of this
   // `Footer`, which must outlive it.
-  fn reader(self : &Footer) -> ByteReader {
+  pub fn reader(self : &Footer) -> ByteReader {
     return byte_reader(self.metadata.as_mut_ptr() as *const u8, self.metadata.len() as u64,
     self.offset);
   }
 
-  fn len(self : &Footer) -> u64 {
+  pub fn len(self : &Footer) -> u64 {
     return self.metadata.len() as u64;
   }
 }
 
 // Check the framing of `file` and read its metadata.
-fn read_footer(file : &mut LocalFile) -> Result<Footer, ParseError> {
+pub fn read_footer(file : &mut LocalFile) -> Result<Footer, ParseError> {
   let size = file.size();
   if size < FRAMING_BYTES {
     return Result<Footer, ParseError>::Err(

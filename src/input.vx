@@ -59,7 +59,7 @@ fn open_error(e : FileError) -> ParseError {
 }
 
 // Open the file at `path` for reading and find its size. The caller needs the file right.
-fn open_local(files : &Files, path : &String) -> Result<LocalFile, ParseError> {
+pub fn open_local(files : &Files, path : &String) -> Result<LocalFile, ParseError> {
   match File::open(files, path, OpenMode::Read()) {
     Result<File, FileError>::Ok(file) => {
       return local_file(file);
@@ -71,7 +71,7 @@ fn open_local(files : &Files, path : &String) -> Result<LocalFile, ParseError> {
 }
 
 // Open the file `name` inside `folder` for reading and find its size.
-fn open_in_folder(folder : &Folder, name : &String) -> Result<LocalFile, ParseError> {
+pub fn open_in_folder(folder : &Folder, name : &String) -> Result<LocalFile, ParseError> {
   match folder.open_file(name) {
     Result<File, FileError>::Ok(file) => {
       return local_file(file);
@@ -97,7 +97,7 @@ fn local_file(file : File) -> Result<LocalFile, ParseError> {
 }
 
 impl LocalFile {
-  fn size(self : &LocalFile) -> u64 {
+  pub fn size(self : &LocalFile) -> u64 {
     return self.size;
   }
 
@@ -106,7 +106,7 @@ impl LocalFile {
   // A range that does not fit inside the file is `Truncated`: the file ends before a range
   // that its metadata declares. A range of 2^31 bytes or more is `Unsupported` (F3). If the
   // file gets shorter while it is read, the read is `Truncated` at the first missing byte.
-  fn read_range(self : &mut LocalFile, offset : u64, len : u64) -> Result<Vec<u8>, ParseError> {
+  pub fn read_range(self : &mut LocalFile, offset : u64, len : u64) -> Result<Vec<u8>, ParseError> {
     if !range_inside(offset, len, self.size) {
       return Result<Vec<u8>, ParseError>::Err(
       parse_error(ErrorKind::Truncated, offset, "the file ends before a declared range")
