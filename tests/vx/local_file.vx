@@ -114,8 +114,8 @@ fn main(root : Root) -> i32 {
   // Ranges that leave the file are Truncated (2) at their offset; no overflow on huge values.
   check(read_fails(single.read_range(340, 6), 2, 340), "range past the end");
   check(read_fails(single.read_range(346, 0), 2, 346), "offset past the end");
-  check(read_fails(single.read_range(8, 18446744073709551615u64), 2, 8), "len near 2^64");
-  check(read_fails(single.read_range(18446744073709551615u64, 1), 2, 18446744073709551615u64),
+  check(read_fails(single.read_range(8, 0xFFFF_FFFF_FFFF_FFFFu64), 2, 8), "len near 2^64");
+  check(read_fails(single.read_range(0xFFFF_FFFF_FFFF_FFFFu64, 1), 2, 0xFFFF_FFFF_FFFF_FFFFu64),
   "offset near 2^64");
 
   // A larger file, read whole and in two parts.

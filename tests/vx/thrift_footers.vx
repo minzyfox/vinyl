@@ -115,9 +115,9 @@ fn check_footer(files : &Files, path : *const i8) -> Tally {
     let old = unsafe { *p };
     unsafe { *p = 0u8; }
     t = count(t, skip_code(data as *const u8, n));
-    unsafe { *p = 255u8; }
+    unsafe { *p = 0xFFu8; }
     t = count(t, skip_code(data as *const u8, n));
-    unsafe { *p = 255u8 - old; }
+    unsafe { *p = 0xFFu8 - old; }
     t = count(t, skip_code(data as *const u8, n));
     unsafe { *p = old; }
     i += 1;
@@ -140,7 +140,7 @@ fn check_footer(files : &Files, path : *const i8) -> Tally {
       let was = unsafe { *p } as u64;
       positions |= at << (k * 16u64);
       olds |= was << (k * 16u64);
-      unsafe { *p = ((seed >> 32u64) & 255u64) as u8; }
+      unsafe { *p = ((seed >> 32u64) & 0xFFu64) as u8; }
       k += 1;
     }
     t = count(t, skip_code(data as *const u8, n));
@@ -148,7 +148,7 @@ fn check_footer(files : &Files, path : *const i8) -> Tally {
     while k > 0 {
       k -= 1;
       let pos = (positions >> (k * 16u64)) & 65535u64;
-      let old = (olds >> (k * 16u64)) & 255u64;
+      let old = (olds >> (k * 16u64)) & 0xFFu64;
       unsafe { *add_mut(data, pos as usize) = old as u8; }
     }
     round += 1;

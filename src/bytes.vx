@@ -111,7 +111,7 @@ impl ByteReader {
       return Result<u64, ParseError>::Ok(first as u64);
     }
     let limit = if avail < max_bytes { avail } else { max_bytes };
-    let mut v : u64 = (first & 127u8) as u64;
+    let mut v : u64 = (first & 0x7Fu8) as u64;
     let mut i : u64 = 1;
     while i < limit {
       let b = unsafe { *add(p, i as usize) };
@@ -125,7 +125,7 @@ impl ByteReader {
         self.pos += i + 1;
         return Result<u64, ParseError>::Ok(v);
       }
-      v |= ((b & 127u8) as u64) << (i * 7);
+      v |= ((b & 0x7Fu8) as u64) << (i * 7);
       i += 1;
     }
     if limit == max_bytes {

@@ -65,7 +65,7 @@ struct Ends {
 fn put_u32(v : &mut Vec<u8>, at : i32, x : u32) -> void {
   let mut i : i32 = 0;
   while i < 4 {
-    v.set(at + i, ((x >> ((i * 8) as u32)) & 255u32) as u8);
+    v.set(at + i, ((x >> ((i * 8) as u32)) & 0xFFu32) as u8);
     i = i + 1;
   }
 }
@@ -158,9 +158,9 @@ fn main(root : Root) -> i32 {
   check(footer_of(files, "fixtures/generated/malformed/truncated_payload.parquet").is_ok(),
   "truncated_payload frames");
 
-  // In memory. "PAR1" = 827474256, "PARE" = 1163018576 as little-endian u32.
-  let plain : u32 = 827474256u32;
-  let encrypted : u32 = 1163018576u32;
+  // In memory: "PAR1" and "PARE" as little-endian u32.
+  let plain : u32 = 0x31524150u32;
+  let encrypted : u32 = 0x45524150u32;
   // An encrypted footer, with PARE at both ends, is Encrypted (7) at the closing magic.
   check(range_fails(range_of(100, &ends(encrypted, 20, encrypted)), 7, 96), "PARE at both ends");
   check(range_fails(range_of(100, &ends(plain, 20, encrypted)), 7, 96), "PARE at the end");
@@ -171,7 +171,7 @@ fn main(root : Root) -> i32 {
   // The metadata may fill everything between the magics, and not one byte more.
   check(range_is(range_of(100, &ends(plain, 88, plain)), 4, 88), "largest metadata length");
   check(range_fails(range_of(100, &ends(plain, 89, plain)), 4, 92), "one byte too long");
-  check(range_fails(range_of(100, &ends(plain, 4294967295u32, plain)), 4, 92),
+  check(range_fails(range_of(100, &ends(plain, 0xFFFF_FFFFu32, plain)), 4, 92),
   "largest u32 length");
 
   println!("footer: ok");

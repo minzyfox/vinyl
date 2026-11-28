@@ -2,8 +2,8 @@
 // against hand-written byte sequences: one or more checks for each rule in docs/THRIFT.md.
 // Run with scripts/test-vx.sh. It prints "thrift: ok" when every check passes.
 //
-// Vx has no hex literals (F12), so `hex("15 04 00")` builds the bytes at run time. Every
-// reader starts at file offset 1000, so error offsets are checked in file coordinates.
+// `hex("15 04 00")` builds a byte sequence from hex pairs, which reads more easily than
+// one push per byte. Every reader starts at file offset 1000, so error offsets are checked in file coordinates.
 import core::ptr;
 import core::option;
 import core::result;

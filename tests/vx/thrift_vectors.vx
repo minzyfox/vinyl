@@ -24,7 +24,7 @@ fn hex_digit(c : u8) -> u8 {
   panic("hex: not a lowercase hex digit");
 }
 
-// The bytes written as hex pairs in `s`, separated by spaces (Vx has no hex literals, F12).
+// The bytes written as hex pairs in `s`, separated by spaces.
 fn hex(s : *const i8) -> Vec<u8> {
   let mut v = Vec<u8>::new();
   let mut i : u64 = 0;

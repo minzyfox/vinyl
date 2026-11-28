@@ -33,7 +33,7 @@ const T_STRUCT : u8 = 12u8;
 const MAX_DEPTH : u32 = 64u32;
 
 // The largest list, set or map size: a `Vec` length is an `i32` (F3).
-const MAX_SIZE : u64 = 2147483647u64;
+const MAX_SIZE : u64 = 0x7FFF_FFFFu64;
 
 // One field header. `kind` is `T_STOP` at the end of a struct, and then `id` is 0. For a
 // bool field, `kind` is `T_TRUE` or `T_FALSE` and is the value. `offset` is the file offset
@@ -241,7 +241,7 @@ impl CompactReader {
         id: 0, kind: T_STOP, offset: at
       });
     }
-    let kind = b & 15u8;
+    let kind = b & 0x0Fu8;
     let delta = (b >> 4u8) as i32;
     if !is_value_kind(kind) {
       return Result<FieldHeader, ParseError>::Err(malformed(at, "a field has an unknown wire type"));
@@ -261,7 +261,7 @@ impl CompactReader {
   pub fn list_header(self : &mut CompactReader) -> Result<ListHeader, ParseError> {
     let at = self.bytes.file_offset();
     let b = self.bytes.read_u8()?;
-    let elem = b & 15u8;
+    let elem = b & 0x0Fu8;
     let short = (b >> 4u8) as u32;
     let size = if short == 15u32 { self.read_varint_u32()? } else { short };
     if !is_value_kind(elem) {
@@ -289,7 +289,7 @@ impl CompactReader {
     }
     let b = self.bytes.read_u8()?;
     let key = b >> 4u8;
-    let value = b & 15u8;
+    let value = b & 0x0Fu8;
     if !is_value_kind(key) || !is_value_kind(value) {
       return Result<MapHeader, ParseError>::Err(malformed(at, "a map has an unknown key or value type"));
     }
