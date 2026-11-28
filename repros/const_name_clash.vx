@@ -1,0 +1,15 @@
+// Two files each declare a private `const LIMIT`. Run it with the files as a package:
+//
+//   scripts/vxc --package p=repros/const_name_clash --run repros/const_name_clash.vx
+//
+// Expected: "28 7", as two private functions of one name in two files are fine (each file sees
+// its own). Actual: E6012, "const 'LIMIT' is declared in more than one input", on both code
+// generators. `pub const` does not parse ("Expected 'fn' after 'pub'"), so a const is visible in
+// every file and cannot be kept private to one.
+import p::a;
+import p::b;
+
+fn main() -> i32 {
+  println!("{} {}", a_limit(), b_limit());
+  return 0;
+}

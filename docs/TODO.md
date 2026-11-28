@@ -159,10 +159,17 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
         Done: every test passes with the same checks and the same mutation outcomes, and the
         skip takes 14.4 ms, down from 130 ms (`_status` byte reads remove the remaining
         `Result`s on the hot path).
-- [ ] Parse schema, row groups, column chunks, and V1 page descriptions on the CPU.
+- [x] Parse schema, row groups, column chunks, and V1 page descriptions on the CPU.
       Reject unsupported types, encodings, and codecs with named reasons.
-- [ ] Compare metadata with reference output. Exercise truncated reads and mutated
+      `src/metadata.vx` decodes the structs in [THRIFT.md](THRIFT.md#the-structs-milestone-1-reads)
+      (the wide footer in 19.5 ms, eagerly; lazy row groups were measured and not taken), and
+      `src/support.vx` refuses the rest ([what milestone 1 reads](THRIFT.md#what-milestone-1-reads)).
+- [x] Compare metadata with reference output. Exercise truncated reads and mutated
       metadata before allowing either engine to access page data.
+      `tests/vx/metadata_reference.vx` compares every decoded field and page header of 13
+      fixtures with Apache Thrift's decode, checked against pyarrow; the corpus walk compares
+      211 footers by digest; `tests/vx/metadata_footers.vx` cuts and mutates 8 footers. A scan
+      must run `check_file` and `check_page` before it reads page data.
 
 ### Scan API and planning
 
@@ -175,6 +182,17 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
 
 ### CPU and Metal execution
 
+- [ ] Study Polars and benchmark against it, before page decoding is designed. Today the only
+      baseline is pyarrow's `read_metadata`; Hardwood is a design reference, not a benchmark.
+  - [ ] Write `docs/references/polars.md`, as `hardwood.md` is written: how `polars-parquet`
+        reads metadata and page headers, decodes PLAIN values into Arrow arrays, plans a
+        projected and filtered scan (row-group pruning, predicate pushdown), schedules work
+        across threads, and bounds memory in streaming. Pin the revision read, and record
+        the options it gives for Vinyl's page decode and `batches()`.
+  - [ ] Add pinned Polars to the benchmarks: `read_parquet_schema` next to pyarrow on the
+        wide footer now, and `scan_parquet` with a projection and a filter on the
+        initial-scope fixtures once pages decode. Record versions, hardware and medians in
+        [THRIFT.md](THRIFT.md#measurements), and later in the milestone benchmarks below.
 - [ ] Decode the supported pages into typed columns on CPU and Apple GPU.
       CPU metadata parsing is shared. GPU value decoding must actually use Metal.
 - [ ] Evaluate the comparison on the selected engine. Apply one consistent row

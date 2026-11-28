@@ -1,5 +1,6 @@
-// Times the Thrift compact reader on one file's footer: reading the footer from the file, then
-// skipping FileMetaData as one struct, the whole walk that a decode also does. Make a wide
+// Times the Thrift compact reader on one file's footer: reading the footer from the file,
+// skipping FileMetaData as one struct (the whole walk that a decode also does), and decoding it
+// with src/metadata.vx. Make a wide
 // footer with scripts/generate-wide-footer.py, then run
 //
 //   scripts/vxc -O3 --package vinyl=src --run benchmarks/thrift_footer_speed.vx -- /tmp/wide.parquet
@@ -17,6 +18,7 @@ import vinyl::bytes;
 import vinyl::input;
 import vinyl::footer;
 import vinyl::thrift;
+import vinyl::metadata;
 
 const RUNS : i32 = 20;
 
@@ -63,6 +65,7 @@ fn main(root : Root, args : Vec<String>) -> i32 {
   let path = args.get_ref(1);
   let mut reads = Vec<i64>::new();
   let mut skips = Vec<i64>::new();
+  let mut decodes = Vec<i64>::new();
   let mut len : u64 = 0;
   let mut run : i32 = 0;
   while run < RUNS {
@@ -86,13 +89,30 @@ fn main(root : Root, args : Vec<String>) -> i32 {
       }
     }
     skips.push((t1.elapsed().as_nanos() / 1000u64) as i64);
+
+    let t2 = Instant::now();
+    match read_file_meta_data(&footer) {
+      Result<FileMetaData, ParseError>::Ok(m) => {
+        if m.row_groups.len() == 0 {
+          panic("the decoded footer has no row groups");
+        }
+      }
+      Result<FileMetaData, ParseError>::Err(e) => {
+        println!("error kind {} at {}", error_kind_code(e.kind), e.offset);
+        panic("the decode failed");
+      }
+    }
+    decodes.push((t2.elapsed().as_nanos() / 1000u64) as i64);
     run += 1;
   }
   let read_us = median(&mut reads);
   let skip_us = median(&mut skips);
+  let decode_us = median(&mut decodes);
   println!("footer {} bytes", len);
   println!("open and read footer: median {} us of {}", read_us, RUNS);
   println!("skip FileMetaData:    median {} us of {} ({} MB/s)", skip_us, RUNS,
   (len as i64) / (if skip_us > 0i64 { skip_us } else { 1i64 }));
+  println!("decode FileMetaData:  median {} us of {} ({} MB/s)", decode_us, RUNS,
+  (len as i64) / (if decode_us > 0i64 { decode_us } else { 1i64 }));
   return 0;
 }

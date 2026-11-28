@@ -284,6 +284,17 @@ impl CompactReader {
     }
   }
 
+  // A copy of the underlying reader at the current position, over the bytes that remain. For a
+  // caller that keeps a run of values as raw bytes, as `ColumnMetaData.path` does.
+  pub fn bytes_here(self : &CompactReader) -> ByteReader {
+    return self.bytes;
+  }
+
+  // An empty binary at the current position, for a binary field that is absent.
+  pub fn empty_binary(self : &CompactReader) -> ByteReader {
+    return self.bytes.empty_here();
+  }
+
   // One level deeper. Fails past `MAX_DEPTH`, and then the depth does not change.
   fn enter(self : &mut CompactReader, at : u64) -> void {
     if self.depth >= MAX_DEPTH {

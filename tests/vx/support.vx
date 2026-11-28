@@ -1,0 +1,282 @@
+// Checks what milestone 1 accepts and refuses (src/support.vx) on the generated fixtures: the
+// four in scope pass `check_file`, and every page of theirs passes `check_page`; each
+// unsupported case in fixtures/generated/cases.manifest.json is refused as Unsupported with
+// the reason for its feature. Hand-built footers, written with Apache Thrift's
+// TCompactProtocol, cover metadata that contradicts itself and enum values this reader does
+// not know. Run with scripts/test-vx.sh. It prints "support: ok".
+import core::ptr;
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::bytes;
+import vinyl::input;
+import vinyl::footer;
+import vinyl::thrift;
+import vinyl::metadata;
+import vinyl::support;
+
+const MALFORMED : i32 = 5;
+const UNSUPPORTED : i32 = 6;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn text(s : *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+fn same_text(a : *const i8, b : *const i8) -> bool {
+  let mut i : u64 = 0u64;
+  loop {
+    let x = unsafe { *add(a, i as usize) } as u8;
+    let y = unsafe { *add(b, i as usize) } as u8;
+    if x != y {
+      return false;
+    }
+    if x == 0u8 {
+      return true;
+    }
+    i += 1u64;
+  }
+}
+
+// A fixture's decoded metadata, and the bytes of the whole file for its pages. `meta` borrows
+// `footer`'s bytes.
+struct Fixture {
+  footer : Footer,
+  meta : FileMetaData,
+  data : Vec<u8>,
+}
+
+fn load(files : &Files, path : *const i8) -> Fixture {
+  let mut file = match open_local(files, &text(path)) {
+    Result<LocalFile, ParseError>::Ok(f) => {
+      f
+    }
+    Result<LocalFile, ParseError>::Err(_e) => {
+      panic("a fixture does not open");
+    }
+  };
+  let footer = match read_footer(&mut file) {
+    Result<Footer, ParseError>::Ok(f) => {
+      f
+    }
+    Result<Footer, ParseError>::Err(_e) => {
+      panic("a fixture footer does not frame");
+    }
+  };
+  let data = match file.read_range(0u64, file.size()) {
+    Result<Vec<u8>, ParseError>::Ok(d) => {
+      d
+    }
+    Result<Vec<u8>, ParseError>::Err(_e) => {
+      panic("a fixture does not read");
+    }
+  };
+  match read_file_meta_data(&footer) {
+    Result<FileMetaData, ParseError>::Ok(m) => {
+      return Fixture {
+        footer: footer, meta: m, data: data
+      };
+    }
+    Result<FileMetaData, ParseError>::Err(_e) => {
+      panic("a fixture's metadata does not decode");
+    }
+  }
+}
+
+// The first refusal from `check_page` among the pages of every column chunk, or `Ok`.
+fn check_pages(f : &Fixture) -> Result<u32, ParseError> {
+  let whole = byte_reader(f.data.as_mut_ptr() as *const u8, f.data.len() as u64, 0u64);
+  let mut g : i32 = 0;
+  while g < f.meta.row_groups.len() {
+    let rg = f.meta.row_groups.get_ref(g);
+    let mut c : i32 = 0;
+    while c < rg.columns.len() {
+      match rg.columns.get(c).meta_data {
+        Option<ColumnMetaData>::Some(m) => {
+          let mut at = m.data_page_offset as u64;
+          match m.dictionary_page_offset {
+            Option<i64>::Some(d) => {
+              if (d as u64) < at {
+                at = d as u64;
+              }
+            }
+            Option<i64>::None() => {}
+          }
+          let end = at + (m.total_compressed_size as u64);
+          while at < end {
+            let mut r = compact_reader(whole.region(at, end - at)?);
+            let h = decode_page_header(&mut r)?;
+            let _page = check_page(&h, at)?;
+            at = at + h.header_len + (h.compressed_page_size as u64);
+          }
+        }
+        Option<ColumnMetaData>::None() => {
+          panic("a fixture chunk has no meta_data");
+        }
+      }
+      c += 1;
+    }
+    g += 1;
+  }
+  return Result<u32, ParseError>::Ok(0u32);
+}
+
+fn accepted(files : &Files, path : *const i8) -> void {
+  let f = load(files, path);
+  match check_file(&f.meta) {
+    Result<u32, ParseError>::Ok(_n) => {}
+    Result<u32, ParseError>::Err(e) => {
+      println!("{}: kind {} at {}", text(path), error_kind_code(e.kind), e.offset);
+      panic("a fixture in scope was refused");
+    }
+  }
+  match check_pages(&f) {
+    Result<u32, ParseError>::Ok(_n) => {}
+    Result<u32, ParseError>::Err(e) => {
+      println!("{}: kind {} at {}", text(path), error_kind_code(e.kind), e.offset);
+      panic("a page of a fixture in scope was refused");
+    }
+  }
+}
+
+// `path` is refused as Unsupported with `reason`, by `check_file` or by a page.
+fn refused(files : &Files, path : *const i8, reason : *const i8) -> void {
+  let f = load(files, path);
+  let outcome = match check_file(&f.meta) {
+    Result<u32, ParseError>::Ok(_n) => {
+      check_pages(&f)
+    }
+    Result<u32, ParseError>::Err(e) => {
+      Result<u32, ParseError>::Err(e)
+    }
+  };
+  match outcome {
+    Result<u32, ParseError>::Ok(_n) => {
+      println!("{}", text(path));
+      panic("an unsupported fixture was accepted");
+    }
+    Result<u32, ParseError>::Err(e) => {
+      if error_kind_code(e.kind) != UNSUPPORTED || !same_text(e.reason, reason) {
+        println!("{}: kind {} at {}", text(path), error_kind_code(e.kind), e.offset);
+        panic("an unsupported fixture was refused for another reason");
+      }
+      check(e.offset < f.data.len() as u64, "a refusal offset outside the file");
+    }
+  }
+}
+
+fn hex_digit(c : u8) -> u8 {
+  if c >= 48u8 && c <= 57u8 {
+    return c - 48u8;
+  }
+  if c >= 97u8 && c <= 102u8 {
+    return c - 87u8;
+  }
+  panic("hex: not a lowercase hex digit");
+}
+
+// The bytes written as hex pairs in `s`, separated by spaces.
+fn hex(s : *const i8) -> Vec<u8> {
+  let mut v = Vec<u8>::new();
+  let mut i : u64 = 0;
+  loop {
+    let c = unsafe { *add(s, i as usize) } as u8;
+    if c == 0u8 {
+      break;
+    }
+    if c == 32u8 {
+      i += 1;
+      continue;
+    }
+    let lo = unsafe { *add(s, (i + 1) as usize) } as u8;
+    v.push(hex_digit(c) * 16u8 + hex_digit(lo));
+    i += 2;
+  }
+  return v;
+}
+
+// `check_file` on the FileMetaData in `s`, at file offset 0: `code` 0 for Ok, else the kind,
+// offset and reason it must fail with.
+fn hand_built(s : *const i8, code : i32, offset : u64, reason : *const i8) -> bool {
+  let v = hex(s);
+  let mut r = compact_reader(byte_reader(v.as_mut_ptr() as *const u8, v.len() as u64, 0u64));
+  let m = match decode_file_meta_data(&mut r) {
+    Result<FileMetaData, ParseError>::Ok(m) => {
+      m
+    }
+    Result<FileMetaData, ParseError>::Err(_e) => {
+      panic("a hand-built footer does not decode");
+    }
+  };
+  match check_file(&m) {
+    Result<u32, ParseError>::Ok(_n) => {
+      return code == 0;
+    }
+    Result<u32, ParseError>::Err(e) => {
+      if error_kind_code(e.kind) != code || e.offset != offset || !same_text(e.reason, reason) {
+        println!("kind {} at {}", error_kind_code(e.kind), e.offset);
+        return false;
+      }
+      return true;
+    }
+  }
+}
+
+// One required INT32 column "id" in one row group, and variations of it. The root element is
+// at offset 4, the column at 17, the row group at 30 (38 with two columns), the chunk at 32.
+fn check_hand_built() -> void {
+  check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
+  0, 0u64, ""), "a required INT32 column");
+  check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 08 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
+  MALFORMED, 32u64, "a column chunk's type is not its column's type"), "a chunk of another type");
+  check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 78 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
+  MALFORMED, 32u64, "a column chunk's path_in_schema is not its column's name"), "a chunk of another path");
+  check(hand_built("15 02 19 3c 35 00 18 06 73 63 68 65 6d 61 15 04 00 15 02 25 00 18 02 69 64 00 15 08 25 00 18 01 76 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
+  MALFORMED, 38u64, "a row group does not have one column chunk per column"), "a missing chunk");
+  check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 04 00 15 02 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
+  MALFORMED, 4u64, "the root's num_children does not match the schema"), "a root with too many children");
+  check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 38 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
+  MALFORMED, 17u64, "a column has no repetition_type"), "a column with no repetition");
+  check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 c6 01 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
+  UNSUPPORTED, 32u64, "the column has a codec this reader does not know"), "codec 99");
+  check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 54 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 54 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
+  UNSUPPORTED, 17u64, "the column has a physical type this reader does not know"), "physical type 42");
+  // A dictionary_page_offset with only PLAIN and RLE listed: either sign of a dictionary refuses.
+  check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 26 08 00 00 16 14 16 02 00 00",
+  UNSUPPORTED, 32u64, "dictionary encoding needs milestone 2"), "a dictionary page offset");
+  // An annotated INT32 refuses its column: converted type DATE, or logical type INTEGER(16).
+  check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 25 0c 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
+  UNSUPPORTED, 17u64, "logical types need milestone 4"), "a converted type");
+  check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 6c ac 13 10 11 00 00 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
+  UNSUPPORTED, 17u64, "logical types need milestone 4"), "a logical type");
+}
+
+fn main(root : Root) -> i32 {
+  check_hand_built();
+  let files = &root.files;
+  accepted(files, "fixtures/generated/empty.parquet");
+  accepted(files, "fixtures/generated/single.parquet");
+  accepted(files, "fixtures/generated/edges.parquet");
+  accepted(files, "fixtures/generated/multi_page_groups.parquet");
+  refused(files, "fixtures/generated/unsupported/nullable.parquet",
+  "optional columns need definition levels (milestone 2)");
+  refused(files, "fixtures/generated/unsupported/dictionary.parquet", "dictionary encoding needs milestone 2");
+  refused(files, "fixtures/generated/unsupported/snappy.parquet", "SNAPPY compression needs milestone 3");
+  refused(files, "fixtures/generated/unsupported/page_v2.parquet", "data page V2 needs milestone 2");
+  refused(files, "fixtures/generated/unsupported/int64.parquet", "INT64 columns need milestone 2");
+  refused(files, "fixtures/generated/unsupported/double.parquet", "DOUBLE columns need milestone 2");
+  refused(files, "fixtures/generated/unsupported/boolean.parquet", "BOOLEAN columns need milestone 2");
+  refused(files, "fixtures/generated/unsupported/byte_array.parquet",
+  "BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY columns need milestone 4");
+  refused(files, "fixtures/generated/unsupported/nested_list.parquet", "nested columns need a later milestone");
+  println!("support: ok");
+  return 0;
+}

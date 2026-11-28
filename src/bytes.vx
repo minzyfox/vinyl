@@ -201,6 +201,17 @@ impl ByteReader {
     return Result<ByteReader, ParseError>::Ok(sub);
   }
 
+  // `take`, but an empty reader at the current position when fewer than `count` bytes remain.
+  // For a caller that keeps its own error state.
+  pub fn take_or_empty(self : &mut ByteReader, count : u64) -> ByteReader {
+    if count > self.remaining() {
+      return self.empty_here();
+    }
+    let sub = byte_reader(add(self.data, self.pos as usize), count, self.base + self.pos);
+    self.pos += count;
+    return sub;
+  }
+
   // An empty reader at the current position, for a value that could not be read.
   pub fn empty_here(self : &ByteReader) -> ByteReader {
     return byte_reader(add(self.data, self.pos as usize), 0, self.base + self.pos);

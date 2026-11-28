@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Skips the FileMetaData of every Parquet file in the pinned parquet-testing corpus with the
-# Thrift compact reader (tests/corpus/thrift_skip.vx).
+# Thrift compact reader, then decodes it with src/metadata.vx (tests/corpus/thrift_skip.vx).
 #
 #   scripts/fetch-parquet-testing.sh     # once
 #   scripts/test-thrift-corpus.sh        # flat, AST and -O3
@@ -9,7 +9,8 @@
 # Files that fixtures/parquet-testing/manifest.json marks malformed may fail with any
 # ParseError. Every other file must either be refused as encrypted, or skip to exactly the
 # end of its metadata (or to its 28-byte footer signature, when FileMetaData has
-# encryption_algorithm).
+# encryption_algorithm), and decode to the digest in fixtures/parquet-testing/metadata.json,
+# which scripts/generate-metadata-reference.py computes with Apache Thrift.
 set -uo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -28,18 +29,25 @@ if [ "$want" != "$have" ]; then
   exit 1
 fi
 
-# Pairs of words for the program: walk or any, then the path.
+# Triples of words for the program: walk or any, the path, and the expected digest.
 args=()
 while IFS= read -r line; do
   args+=($line)
-done < <(python3 -I - "$root/fixtures/parquet-testing/manifest.json" "$corpus" <<'EOF'
+done < <(python3 -I - "$root/fixtures/parquet-testing/manifest.json" "$corpus" \
+  "$root/fixtures/parquet-testing/metadata.json" <<'EOF'
 import json, sys
-manifest, corpus = sys.argv[1], sys.argv[2]
+manifest, corpus, metadata = sys.argv[1], sys.argv[2], sys.argv[3]
+digests = json.load(open(metadata))
+if digests['revision'] != json.load(open(manifest))['revision']:
+    sys.exit('error: fixtures/parquet-testing/metadata.json is for another corpus revision')
 for f in json.load(open(manifest))['parquet_files']:
     if ' ' in f['file']:
         sys.exit(f"a corpus path has a space: {f['file']}")
-    expect = 'any' if f['classification'] == 'malformed' else 'walk'
-    print(expect, f"{corpus}/{f['file']}")
+    expect = f['classification'] if f['classification'] == 'supported' else 'walk'
+    if f['classification'] == 'malformed':
+        expect = 'any'
+    want = '-' if expect == 'any' else digests['files'][f['file']]
+    print(expect, f"{corpus}/{f['file']}", want)
 EOF
 )
 

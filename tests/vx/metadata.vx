@@ -1,0 +1,261 @@
+// Checks the Parquet metadata decoders (src/metadata.vx) on hand-built structs: the rules for
+// untrusted bytes in docs/THRIFT.md that the generated fixtures do not reach. Each struct was
+// written with Apache Thrift's TCompactProtocol. Run with scripts/test-vx.sh. It prints
+// "metadata: ok" when every check passes.
+//
+// `hex("15 02")` builds the bytes. Every reader starts at file offset 1000, so error offsets
+// are checked in file coordinates. tests/vx/metadata_reference.vx checks decoded values against
+// the generated fixtures.
+import core::ptr;
+import core::option;
+import core::result;
+import std::vec;
+import vinyl::error;
+import vinyl::bytes;
+import vinyl::thrift;
+import vinyl::metadata;
+
+const BASE : u64 = 1000u64;
+const MALFORMED : i32 = 5;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn hex_digit(c : u8) -> u8 {
+  if c >= 48u8 && c <= 57u8 {
+    return c - 48u8;
+  }
+  if c >= 97u8 && c <= 102u8 {
+    return c - 87u8;
+  }
+  panic("hex: not a lowercase hex digit");
+}
+
+// The bytes written as hex pairs in `s`, separated by spaces.
+fn hex(s : *const i8) -> Vec<u8> {
+  let mut v = Vec<u8>::new();
+  let mut i : u64 = 0;
+  loop {
+    let c = unsafe { *add(s, i as usize) } as u8;
+    if c == 0u8 {
+      break;
+    }
+    if c == 32u8 {
+      i += 1;
+      continue;
+    }
+    let lo = unsafe { *add(s, (i + 1) as usize) } as u8;
+    v.push(hex_digit(c) * 16u8 + hex_digit(lo));
+    i += 2;
+  }
+  return v;
+}
+
+fn reader(v : &Vec<u8>) -> CompactReader {
+  return compact_reader(byte_reader(v.as_mut_ptr() as *const u8, v.len() as u64, BASE));
+}
+
+// True when the C strings `a` and `b` are equal.
+fn same_text(a : *const i8, b : *const i8) -> bool {
+  let mut i : u64 = 0u64;
+  loop {
+    let x = unsafe { *add(a, i as usize) } as u8;
+    let y = unsafe { *add(b, i as usize) } as u8;
+    if x != y {
+      return false;
+    }
+    if x == 0u8 {
+      return true;
+    }
+    i += 1u64;
+  }
+}
+
+fn is_error(e : ParseError, code : i32, offset : u64, reason : *const i8) -> bool {
+  if error_kind_code(e.kind) != code || e.offset != offset || !same_text(e.reason, reason) {
+    println!("error kind {} at {}", error_kind_code(e.kind), e.offset);
+    return false;
+  }
+  return true;
+}
+
+fn file(v : &Vec<u8>) -> FileMetaData {
+  let mut r = reader(v);
+  match decode_file_meta_data(&mut r) {
+    Result<FileMetaData, ParseError>::Ok(m) => {
+      return m;
+    }
+    Result<FileMetaData, ParseError>::Err(e) => {
+      println!("error kind {} at {}", error_kind_code(e.kind), e.offset);
+      panic("FileMetaData did not decode");
+    }
+  }
+}
+
+fn file_fails(s : *const i8, offset : u64, reason : *const i8) -> bool {
+  let v = hex(s);
+  let mut r = reader(&v);
+  match decode_file_meta_data(&mut r) {
+    Result<FileMetaData, ParseError>::Ok(_m) => {
+      return false;
+    }
+    Result<FileMetaData, ParseError>::Err(e) => {
+      return is_error(e, MALFORMED, offset, reason);
+    }
+  }
+}
+
+fn page_fails(s : *const i8, offset : u64, reason : *const i8) -> bool {
+  let v = hex(s);
+  let mut r = reader(&v);
+  match decode_page_header(&mut r) {
+    Result<PageHeader, ParseError>::Ok(_h) => {
+      return false;
+    }
+    Result<PageHeader, ParseError>::Err(e) => {
+      return is_error(e, MALFORMED, offset, reason);
+    }
+  }
+}
+
+fn is_none(o : Option<i32>) -> bool {
+  match o {
+    Option<i32>::Some(_v) => {
+      return false;
+    }
+    Option<i32>::None() => {
+      return true;
+    }
+  }
+}
+
+fn check_file_meta_data() -> void {
+  // version 1, one schema element "a", num_rows 5, no row groups.
+  let minimal = hex("15 02 19 1c 48 01 61 00 16 0a 19 0c 00");
+  let m = file(&minimal);
+  check(m.version == 1 && m.num_rows == 5i64 && m.schema.len() == 1 && m.row_groups.len() == 0,
+  "a minimal FileMetaData");
+  check(!m.encrypted_columns, "a plain FileMetaData has encrypted columns");
+  let e = m.schema.get_ref(0);
+  check(e.name.remaining() == 1 && e.offset == BASE + 4u64, "the schema element's name and offset");
+  check(is_none(e.physical_type) && is_none(e.repetition) && e.logical_type == 0, "absent fields");
+
+  // A missing required field, a required field of the wrong type, and a list of the wrong
+  // element type.
+  check(file_fails("15 02 19 1c 48 01 61 00 29 0c 00", BASE, "FileMetaData.num_rows is missing"),
+  "no num_rows");
+  check(file_fails("16 02 19 1c 48 01 61 00 16 0a 19 0c 00", BASE, "FileMetaData.version is not an i32"),
+  "version as an i64");
+  check(file_fails("15 02 19 15 02 16 0a 19 0c 00", BASE + 2u64, "FileMetaData.schema is not a list of structs"),
+  "a schema of i32");
+  // A byte after the stop. With encrypted columns, the 28-byte footer signature may follow,
+  // and nothing else.
+  check(file_fails("15 02 19 1c 48 01 61 00 16 0a 19 0c 00 00", BASE + 13u64, "bytes follow FileMetaData in the footer"),
+  "a byte after FileMetaData");
+  let encrypted = hex("15 02 19 1c 48 01 61 00 16 0a 19 0c 4c 1c 00 00 00 a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb");
+  check(file(&encrypted).encrypted_columns, "encryption_algorithm and a footer signature");
+  check(file_fails("15 02 19 1c 48 01 61 00 16 0a 19 0c 4c 1c 00 00 00 ff ff", BASE + 17u64,
+  "bytes follow FileMetaData in the footer"), "2 bytes after FileMetaData with encrypted columns");
+}
+
+fn check_schema_element() -> void {
+  // type_length as a string (optional, wrong type: absent), field_id 7 (not read), and a
+  // LogicalType with field 1 (STRING).
+  let extras = hex("15 02 19 1c 48 01 61 08 04 01 78 75 0e 1c 1c 00 00 00 16 0a 19 0c 00");
+  let m = file(&extras);
+  let e = m.schema.get_ref(0);
+  check(is_none(e.type_length), "an optional field of the wrong type is absent");
+  check(e.logical_type == 1, "the LogicalType union's field");
+  // A union with two fields, and an element with no name.
+  check(file_fails("15 02 19 1c 48 01 61 6c 1c 00 2c 00 00 00 16 0a 19 0c 00", BASE + 7u64,
+  "SchemaElement.logicalType has more than one field"), "a LogicalType with two fields");
+  check(file_fails("15 02 19 1c 15 02 00 16 0a 19 0c 00", BASE + 4u64, "SchemaElement.name is missing"),
+  "an element with no name");
+}
+
+fn check_row_groups() -> void {
+  // One row group of two chunks: one with file_path and full ColumnMetaData, one whose
+  // meta_data is an i32 (skipped) and that has crypto_metadata.
+  let flags = hex("15 02 19 1c 48 01 61 00 16 0a 19 1c 19 2c 18 0d 6f 74 68 65 72 2e 70 61 72 71 75 65 74 16 00 1c 15 02 19 25 00 06 19 28 01 61 01 62 15 00 16 0e 16 c8 01 16 b4 01 26 08 26 50 00 00 26 00 15 0a 5c 00 00 26 0a 00 00");
+  let m = file(&flags);
+  let rg = m.row_groups.get_ref(0);
+  check(rg.num_rows == 5i64 && rg.columns.len() == 2, "the row group");
+  let first = rg.columns.get_ref(0);
+  check(first.has_file_path && !first.encrypted, "ColumnChunk.file_path");
+  match &first.meta_data {
+    Option<ColumnMetaData>::Some(c) => {
+      check(c.physical_type == 1 && c.codec == 0 && c.num_values == 7i64, "ColumnMetaData values");
+      check(c.encodings == 9u32 && c.has_encoding(0) && c.has_encoding(3) && !c.has_encoding(2), "ColumnMetaData.encodings");
+      check(c.path_len == 2u32 && c.path_part(0).remaining() == 1 && c.path_part(1).remaining() == 1,
+      "ColumnMetaData.path_in_schema");
+      check(c.path_part(2).remaining() == 0, "a path part past the end");
+      check(c.total_uncompressed_size == 100i64 && c.total_compressed_size == 90i64, "ColumnMetaData sizes");
+      check(c.data_page_offset == 4i64, "ColumnMetaData.data_page_offset");
+      match c.dictionary_page_offset {
+        Option<i64>::Some(d) => {
+          check(d == 40i64, "ColumnMetaData.dictionary_page_offset");
+        }
+        Option<i64>::None() => {
+          panic("ColumnMetaData.dictionary_page_offset is missing");
+        }
+      }
+    }
+    Option<ColumnMetaData>::None() => {
+      panic("ColumnChunk.meta_data is missing");
+    }
+  }
+  let second = rg.columns.get_ref(1);
+  check(second.encrypted && !second.has_file_path, "ColumnChunk.crypto_metadata");
+  match &second.meta_data {
+    Option<ColumnMetaData>::Some(_c) => {
+      panic("a meta_data of the wrong type was read");
+    }
+    Option<ColumnMetaData>::None() => {}
+  }
+
+  check(file_fails("15 02 19 1c 48 01 61 00 16 0a 19 1c 19 1c 3c 15 02 19 25 00 06 19 28 01 61 01 62 15 00 16 0e 16 c8 01 16 b4 01 46 50 00 00 26 0a 00 00",
+  BASE + 15u64, "ColumnMetaData.data_page_offset is missing"), "no data_page_offset");
+  check(file_fails("15 02 19 1c 48 01 61 00 16 0a 19 1c 36 0a 00 00", BASE + 12u64, "RowGroup.columns is missing"),
+  "a row group with no columns");
+  check(file_fails("15 02 19 1c 48 01 61 00 16 0a 19 1c 19 0c 00 00", BASE + 12u64, "RowGroup.num_rows is missing"),
+  "a row group with no num_rows");
+}
+
+fn check_page_header() -> void {
+  // A V1 data page header, followed by two bytes of page data.
+  let page = hex("15 00 15 14 15 10 2c 15 04 15 00 15 06 15 06 00 00 aa bb");
+  let mut r = reader(&page);
+  match decode_page_header(&mut r) {
+    Result<PageHeader, ParseError>::Ok(h) => {
+      check(h.page_type == 0 && h.uncompressed_page_size == 10 && h.compressed_page_size == 8, "PageHeader values");
+      check(h.header_len == 17u64 && r.remaining() == 2, "the length of the page header");
+      match h.data_page_header {
+        Option<DataPageHeader>::Some(d) => {
+          check(d.num_values == 2 && d.encoding == 0 && d.definition_level_encoding == 3 && d.repetition_level_encoding == 3,
+          "DataPageHeader values");
+        }
+        Option<DataPageHeader>::None() => {
+          panic("PageHeader.data_page_header is missing");
+        }
+      }
+    }
+    Result<PageHeader, ParseError>::Err(_e) => {
+      panic("a page header did not decode");
+    }
+  }
+  check(page_fails("15 00 15 14 00", BASE, "PageHeader.compressed_page_size is missing"), "no compressed_page_size");
+  check(page_fails("15 00 15 14 15 10 2c 15 04 25 06 15 06 00 00", BASE + 7u64, "DataPageHeader.encoding is missing"),
+  "a data page header with no encoding");
+}
+
+fn main() -> i32 {
+  check_file_meta_data();
+  check_schema_element();
+  check_row_groups();
+  check_page_header();
+  println!("metadata: ok");
+  return 0;
+}
