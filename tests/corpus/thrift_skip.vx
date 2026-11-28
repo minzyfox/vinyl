@@ -2,12 +2,16 @@
 // decodes it with src/metadata.vx. Run it with scripts/test-thrift-corpus.sh, which passes
 // triples of words: an expectation, a path and the expected digest.
 //
+//   supported <path> <digest>
+//                          As `walk`, and src/support.vx must accept the file.
 //   walk <path> <digest>   The footer must be refused as encrypted (digest "encrypted"), or
 //                          skip to exactly the last byte of the metadata and decode to the
 //                          digest that scripts/generate-metadata-reference.py computed with
 //                          Apache Thrift (fixtures/parquet-testing/metadata.json). With
 //                          encrypted columns and a plain footer (FileMetaData field 8),
-//                          exactly the 28-byte footer signature may follow.
+//                          exactly the 28-byte footer signature may follow. src/support.vx
+//                          may accept the file or refuse it as Unsupported, never as
+//                          Malformed: the file is valid.
 //   any <path> -           The file is malformed. Any result is fine; the program must not
 //                          stop.
 //
@@ -24,21 +28,24 @@ import vinyl::input;
 import vinyl::footer;
 import vinyl::thrift;
 import vinyl::metadata;
+import vinyl::support;
 
 // What one file gave: 0 when the skip ended exactly at the end of the metadata and the
 // metadata decoded, else an error kind code (or 100 when the skip ended early). `digest` is the
-// decoded metadata's digest when `code` is 0.
+// decoded metadata's digest and `support` the kind code of `check_file`'s refusal (0 when it
+// accepts the file), when `code` is 0.
 struct Walk {
   code : i32,
   offset : u64,
   digest : u64,
+  support : i32,
 }
 
 impl Copy for Walk {}
 
 fn walk_of(e : ParseError) -> Walk {
   return Walk {
-    code: error_kind_code(e.kind), offset: e.offset, digest: 0u64
+    code: error_kind_code(e.kind), offset: e.offset, digest: 0u64, support: 0
   };
 }
 
@@ -91,13 +98,21 @@ fn walk_footer(footer : &Footer) -> Walk {
       let left = r.remaining();
       if !(left == 0 || (signed && left == FOOTER_SIGNATURE)) {
         return Walk {
-          code: 100, offset: r.file_offset(), digest: 0u64
+          code: 100, offset: r.file_offset(), digest: 0u64, support: 0
         };
       }
       match read_file_meta_data(footer) {
         Result<FileMetaData, ParseError>::Ok(m) => {
+          let support = match check_file(&m) {
+            Result<u32, ParseError>::Ok(_n) => {
+              0
+            }
+            Result<u32, ParseError>::Err(e) => {
+              error_kind_code(e.kind)
+            }
+          };
           return Walk {
-            code: 0, offset: r.file_offset(), digest: digest_of(&m)
+            code: 0, offset: r.file_offset(), digest: digest_of(&m), support: support
           };
         }
         Result<FileMetaData, ParseError>::Err(e) => {
@@ -221,6 +236,7 @@ fn digest_arg(s : &String) -> u64 {
 }
 
 // Kind codes from error_kind_code.
+const UNSUPPORTED : i32 = 6;
 const ENCRYPTED : i32 = 7;
 
 fn main(root : Root, args : Vec<String>) -> i32 {
@@ -229,6 +245,8 @@ fn main(root : Root, args : Vec<String>) -> i32 {
   let mut malformed_ok : i32 = 0;
   let mut malformed_err : i32 = 0;
   let mut failures : i32 = 0;
+  let mut accepted : i32 = 0;
+  let mut unsupported : i32 = 0;
   // args[0] is the program.
   let mut i : i32 = 1;
   while i + 2 < args.len() {
@@ -236,12 +254,24 @@ fn main(root : Root, args : Vec<String>) -> i32 {
     let path = args.get_ref(i + 1);
     let want = digest_arg(args.get_ref(i + 2));
     let w = walk(&root.files, path);
-    // "walk" or "any".
-    let must_walk = expect.byte(0) == 119u8;
+    // "supported", "walk" or "any".
+    let must_support = expect.byte(0) == 115u8;
+    let must_walk = must_support || expect.byte(0) == 119u8;
     if must_walk && w.code == 0 && w.digest != want {
       println!("FAIL       {} decodes to digest {}, want {}", path, w.digest, want);
       failures += 1;
+    } else if must_walk && w.code == 0 && must_support && w.support != 0 {
+      println!("FAIL       {} is supported, but check_file refuses it as kind {}", path, w.support);
+      failures += 1;
+    } else if must_walk && w.code == 0 && w.support != 0 && w.support != UNSUPPORTED {
+      println!("FAIL       {} is valid, but check_file refuses it as kind {}", path, w.support);
+      failures += 1;
     } else if w.code == 0 {
+      if must_walk && w.support == 0 {
+        accepted += 1;
+      } else if must_walk {
+        unsupported += 1;
+      }
       println!("ok         {}", path);
       if must_walk {
         walked += 1;
@@ -260,8 +290,8 @@ fn main(root : Root, args : Vec<String>) -> i32 {
     }
     i += 3;
   }
-  println!("walked {}, encrypted {}, malformed skipped {}, malformed refused {}, failures {}",
-  walked, encrypted, malformed_ok, malformed_err, failures);
+  println!("walked {} (accepted {}, refused as unsupported {}), encrypted {}, malformed skipped {}, malformed refused {}, failures {}",
+  walked, accepted, unsupported, encrypted, malformed_ok, malformed_err, failures);
   if failures > 0 {
     return 1;
   }

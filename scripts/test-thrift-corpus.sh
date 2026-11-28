@@ -43,7 +43,9 @@ if digests['revision'] != json.load(open(manifest))['revision']:
 for f in json.load(open(manifest))['parquet_files']:
     if ' ' in f['file']:
         sys.exit(f"a corpus path has a space: {f['file']}")
-    expect = 'any' if f['classification'] == 'malformed' else 'walk'
+    expect = f['classification'] if f['classification'] == 'supported' else 'walk'
+    if f['classification'] == 'malformed':
+        expect = 'any'
     want = '-' if expect == 'any' else digests['files'][f['file']]
     print(expect, f"{corpus}/{f['file']}", want)
 EOF
