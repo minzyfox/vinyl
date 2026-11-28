@@ -15,11 +15,11 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 
 ## Open items
 
-Rechecked at Vx `f6870935d3d7` (2026-11-26)
+Rechecked at Vx `c1c1398dd8ad` (2026-11-27). F2 and F12 are fixed at this revision and
+moved to [FIXED](#fixed).
 
 | Entry | Status at the pinned revision |
 |---|---|
-| F2: `Vec::get` / `set` overhead | Still present: `set` 4.3x and `get` 7.5x the raw-pointer time in this recheck (4.4x and 6.4x at `76d68d306ed4`). |
 | F3: `Vec` sizes and buffer methods | Partly addressed: `Vec::zeroed` and `Vec::extend_from_raw` size and fill a buffer in one step. Lengths are still `i32`; `reserve`, `set_len` and `resize` are absent. |
 | F5: `i32` range-loop optimization | Still present: the `i32` `for` retains its assertion and does not vectorize. |
 | F6: Metal subnormal FLOAT comparisons | Native comparisons flush subnormal inputs on Metal; all six bit-based IEEE predicates are implemented and verified. |
@@ -27,90 +27,15 @@ Rechecked at Vx `f6870935d3d7` (2026-11-26)
 | F8: Bounded byte slices | `&[u8]` does not parse; `Vec::as_slice` carries no length. |
 | F9: Shared `MAP_FAILED` helper | Partly addressed: `File::map` maps a whole file, returns `Result<Mapping, FileError>` and unmaps on drop. Raw `mmap` still has no failure helper, and the Vx#714 comments are stale. Vx#3547. |
 | F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator, and so does a program that declares a bridge call `std::fs` now declares. Vx#3547. |
-| F12: Hexadecimal integer literals | Absent: `0x15` does not parse, with or without a suffix. Write decimal. No Vx issue yet. |
-| F13: `Result` with a large error type | A non-inlined call returning a `Result` with a 40-byte error costs about 11x a plain return (Rust: 3x, the same as a small `Result`); the Thrift skip runs at 54 MB/s, and 13x faster with a sticky error flag. No Vx issue yet. |
-
-### F2. Still present: `Vec::get` and `Vec::set` are much slower than a raw pointer at `-O3`
-
-- **Original revision:** `df51035d`
-- **Reproducer:** `probes/vec_hot_loop.vx` (50 million `i64` values)
-- **Rechecked at `f6870935d3d7`:** medians of five sequential `-O3 --run` runs,
-  in milliseconds. All runs report `sums agree`.
-
-  | Operation | `Vec` method | Raw pointer | Ratio |
-  |---|---|---|---|
-  | Fill | `set` 56 | 13 | 4.3x |
-  | Sum | `get` 45 | 6 | 7.5x |
-
-  Median `push` time was 92 ms. This probe fills a fresh allocation with `push`
-  before the other loops; it does not rerun the separate Rust/fresh-buffer comparison
-  below. Since `76d68d306ed4`, `std/vec.vx` only marks its functions `pub` (and `vec_grow`
-  private) and wraps `grow` and `dealloc` in `unsafe`; `vec_check_index` still
-  prints the index and length and then panics. Earlier runs of the same probe:
-  `76d68d306ed4` measured `set` 57 / 13 (4.4x), `get` 45 / 7 (6.4x) and `push` 91 ms;
-  `a488cc3d976e` measured `set` 51 / 13 (3.9x), `get` 45 / 6 (7.5x) and `push` 91 ms;
-  `7fb49be57b0e` measured `set` 38 / 7 (5.4x), `get` 34 / 4 (8.5x) and `push` 74 ms.
-  The ratios move with the raw-pointer time from run to run, so the change does not by
-  itself mean `get` and `set` got faster or slower.
-  The detailed inline costs below are from the original investigation and were not
-  remeasured.
-- **Expected:** `get` and `set` in a counted loop cost about the same as a raw pointer, as
-  in Rust or C++.
-- **Original measurements** (`df51035d`, `-O3`, milliseconds):
-
-  | Operation | `Vec` method | Raw pointer | Ratio |
-  |---|---|---|---|
-  | Fill | `set` 51 | 14 | 3.6x |
-  | Sum | `get` 45 | 7 | 6.4x |
-
-- **`push` is not part of this problem.** The probe first showed `push` at 94 ms. That
-  run paid for mapping a fresh 400 MB buffer, and it was the first loop in the process. A
-  fair comparison (median of 5 runs, 50 million `i64`) puts Vx at parity with Rust:
-
-  | Loop | Vx `-O3` | Rust `-O3` |
-  |---|---|---|
-  | raw write, fresh buffer | 30 | 31 |
-  | raw write, mapped buffer | 12 | 13 |
-  | `push`, fresh or mapped buffer | 37 | 44 |
-
-  `push` is inlined, and its growth path (`vec_grow`) stays out of line. `push` is slower
-  than a raw write in both languages, because it stores the length and checks the capacity
-  on every element, and a loop of `push` calls is not vectorized.
-
-- **Original cause investigation:** LLVM does not inline `get` and `set`: "too costly to inline (cost=590,
-  threshold=525)". Their fast path is two compares and a load. The cost is the failure path
-  of `vec_check_index`: `eprintln!` with two numbers plus `panic`, which Vx expands in place
-  into 15 calls (`print_str`, `print_i64`, `vx_print_to_stderr`) and `abort`. With those 15
-  calls removed by hand from the IR, the cost is 25, `get` is inlined, and the loop is
-  vectorized. The decision is made on target-independent IR, so it is not specific to the
-  Mac.
-- **What else was measured** (inline cost of a small function with one check, threshold
-  525):
-
-  | Check | Lowered to | Cost | Inlined |
-  |---|---|---|---|
-  | none | — | -35 | yes |
-  | `assert(c, "msg")` | `write` + `abort` | 45 | yes |
-  | integer `/` (zero check) | `write` + `abort` | 145 | yes |
-  | `panic("msg")` | 9 print calls + `abort` | 315 | yes, but uses 60% of the budget |
-  | `Vec::get`, `Vec::set` (`eprintln!` + `panic`) | 15 print calls + `abort` | 585–590 | no |
-  | `Vec::push` (panics are in `vec_grow`, not inlined) | call to `vec_grow` | 80 | yes |
-
-  So `assert` and division are cheap. `panic` is expensive, and `panic` plus `eprintln!`
-  is too expensive. Vx has no `#[cold]` or `#[inline(never)]`, so the library cannot move
-  the failure path out of line by itself.
-- **Workaround:** in decode loops, write through `as_mut_ptr()` in `unsafe`, after one
-  check of the whole range. Use `while` loops, not `for` over `i32` (see F5).
-- **Issue:** [Vx#3268](https://github.com/vx-lang/Vx/issues/3268)
-- **Suggested change:** lower `panic` (with its formatted message) to one call to an
-  out-of-line runtime function that is `noreturn`, `cold` and `noinline`, as Rust's
-  `panic_bounds_check` does. Then a bounds check costs one compare and one branch.
+| F13: `Result` with a large error type | A non-inlined call returning a `Result` with a 40-byte error costs about 11x a plain return (Rust: 3x, the same as a small `Result`); the Thrift skip runs at 54 MB/s, and 13x faster with a sticky error flag. Vx#4138. |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices, and has no `reserve` or `set_len`
 
 - **Original revision:** `df51035d`
-- **Rechecked at `f6870935d3d7`:** source inspection; `std/vec.vx` adds no methods
-  and no wider lengths since `a488cc3d976e` (only `pub` and `unsafe` markings). Two methods added before that cover sizing
+- **Rechecked at `c1c1398dd8ad`:** source inspection; `std/vec.vx` adds no sizing methods
+  and no wider lengths since `a488cc3d976e`. Since `f6870935d3d7` it adds `IndexMut`
+  (`v[i].n = x`, Vx PR #4170), `PartialEq`/`Eq`/`Hash` for `Vec<T>`, and the out-of-line
+  index failure that fixed F2; `len()` still returns `i32`. Two methods added before that cover sizing
   and filling an output once:
   - `unsafe fn zeroed(len : i32) -> Vec<T>` makes `len` zeroed elements with one
     allocation and one fill.
@@ -136,7 +61,7 @@ Rechecked at Vx `f6870935d3d7` (2026-11-26)
 ### F5. Still present: `for i in 0..n` over `i32` keeps checks that a `while` loop removes, and does not vectorize
 
 - **Original revision:** `df51035d`
-- **Rechecked at `f6870935d3d7`:** the table below still holds with LLVM 22,
+- **Rechecked at `c1c1398dd8ad`:** the table below still holds with LLVM 22,
   targeting `arm64-apple-macosx` / `apple-m1`. All four functions return `523776`
   with both code generators and with `-O3`; correctness alone does not expose this gap.
 - **Reproducer:** `probes/range_check_elimination.vx`, with `assert(i < n, ..)`
@@ -173,7 +98,8 @@ Rechecked at Vx `f6870935d3d7` (2026-11-26)
 ### F6. Native Metal FLOAT comparisons flush subnormal inputs
 
 - **Revision / hardware:** `76d68d306ed4`, Apple M4 Pro, actual Metal dispatch;
-  rechecked unchanged at `f6870935d3d7`.
+  rechecked unchanged at `c1c1398dd8ad` (still prints `positive subnormal > 0: 0` on
+  actual Metal).
 - **Reproducer:** `repros/apple_gpu_subnormal_compare.vx`:
 
   ```sh
@@ -240,9 +166,10 @@ Rechecked at Vx `f6870935d3d7` (2026-11-26)
   `P`, a read at the end gives `Ok(0)`, a missing path gives `NotFound`, a read through a
   write-only `/dev/null` handle gives `Os(9)` (EBADF), and a `../` name in a `Folder`
   gives `NotInFolder`.
-- **Rechecked at `f6870935d3d7`:** the probes pass unchanged. `seek` now takes
-  `&mut File` in place of `*mut File` (Vx PR #3894), so it needs no raw pointer; its
-  result is unchanged. `file_error` is unchanged.
+- **Rechecked at `c1c1398dd8ad`:** the probes pass unchanged. `seek` takes
+  `&mut File` in place of `*mut File` since Vx PR #3894, so it needs no raw pointer; its
+  result is unchanged. `file_error` is unchanged. New since `f6870935d3d7`: `remove_file`,
+  `file_kind` and `PendingFile` (Vx PR #4156), which also return `FileError`.
 - **Still missing:**
   - `seek` still gives -1 on failure, with no error code. [Vx PR
     #3613](https://github.com/vx-lang/Vx/pull/3613) (`OpenOptions`, `seek_to`) is open.
@@ -251,14 +178,15 @@ Rechecked at Vx `f6870935d3d7` (2026-11-26)
     Every other status, including -1 (invalid argument with no OS error) and the
     categories 3 to 12, becomes `Os(native_code)`. `has_native_code` is ignored, so
     `Os(0)` does not say which failure it was. See `file_error` in
-    [`stdlib/std/fs.vx`](https://github.com/vx-lang/Vx/blob/f6870935d3d700f420e8da266cf4f0e7d721cf67/stdlib/std/fs.vx).
+    [`stdlib/std/fs.vx`](https://github.com/vx-lang/Vx/blob/c1c1398dd8adb292bbc0d84423970badca478460/stdlib/std/fs.vx).
   - `read` always writes from the start of the `Vec`, so a loop that fills a buffer
     in parts needs a second buffer and a copy. There is no `read_exact`. One call reads
     less than 2^31 bytes (F3).
-  - `String` has no safe constructor from a literal. A path needs
-    `unsafe { String::from_c_str("..") }`. Since `f6870935d3d7`, `String::from_utf8(&v)`
-    and `String::from_bytes(p, n)` (Vx PR #4103) make a `String` from bytes with no
-    `unsafe`, so a path read from data does not need it.
+  - ~~`String` has no safe constructor from a literal.~~ Fixed at `c1c1398dd8ad`: a string
+    literal is its bytes and a NUL, so `String::from_bytes("abc", 3).unwrap()` needs no
+    `unsafe` (Vx PR #4137; checked on both code generators). `String::from_utf8(&v)` and
+    `String::from_bytes(p, n)` (Vx PR #4103, since `f6870935d3d7`) cover a path read from
+    data.
 - **Workaround:** use the safe API for opening and reading. Treat `Os(code)` as an
   unclassified failure and keep the code for the message. Read into a scratch `Vec` and
   copy into the output until reads at an offset are available. Keep the raw `seek` and
@@ -268,7 +196,7 @@ Rechecked at Vx `f6870935d3d7` (2026-11-26)
 
 ### F8. Byte slices do not carry a checked length
 
-- **Revision:** `a488cc3d976e`; rechecked unchanged at `f6870935d3d7`.
+- **Revision:** `a488cc3d976e`; rechecked unchanged at `c1c1398dd8ad`.
 - **Reproducer:** `repros/byte_slice_parameter.vx`. `&[u8]` fails parsing with
   `Expected type identifier`, on both code generators and with `-O3`.
 - **Source check:** no `core::slice` module or library `Slice` implementation is
@@ -284,7 +212,9 @@ Rechecked at Vx `f6870935d3d7` (2026-11-26)
 
 ### F9. Partly addressed: `File::map` checks its own failure; raw `mmap` has no `MAP_FAILED` helper
 
-- **Revision / host:** `a488cc3d976e`, 64-bit macOS; rechecked at `f6870935d3d7`.
+- **Revision / host:** `a488cc3d976e`, 64-bit macOS; rechecked at `c1c1398dd8ad`
+  (source and probe unchanged; the Vx#714 comments are still in `std/mmap.vx` and
+  `std/fs.vx`).
 - **New at `f6870935d3d7`:** [Vx PR #4007](https://github.com/vx-lang/Vx/pull/4007)
   adds `File::map(&self) -> Result<Mapping, FileError>`, which maps the whole file
   read-only. A failed map is a `FileError` (a write-only file gives `PermissionDenied`),
@@ -314,8 +244,10 @@ Rechecked at Vx `f6870935d3d7` (2026-11-26)
 ### F10. A second declaration of an extern that `std` declares breaks the AST generator
 
 - **Revision:** `a488cc3d976e`; second case added at `76d68d306ed4`; both rechecked
-  unchanged at `f6870935d3d7`. Vx PR #3996 makes the checker accept a call when any of
+  unchanged at `c1c1398dd8ad`. Vx PR #3996 makes the checker accept a call when any of
   the duplicate declarations is visible, but the AST generator still emits each one.
+  Vx PR #4187 (`f6503337`) only adds E3072 for two declarations of one C function with
+  different types; identical declarations, as in both reproducers, still fail.
 - **Reproducers:**
   - `repros/mmap_duplicate_imports.vx` imports `std::fs` and `std::mmap`, then calls
     `mmap`.
@@ -333,19 +265,6 @@ Rechecked at Vx `f6870935d3d7` (2026-11-26)
   new bridge call in `std` otherwise breaks programs that declared it before.
 - **Issue:** [Vx#3547](https://github.com/vx-lang/Vx/issues/3547), open. It covers F9 and F10.
 
-### F12. No hexadecimal integer literals
-
-- **Revision:** `f6870935d3d7`, found while writing the Thrift reader.
-- **Reproducer:** `repros/hex_integer_literal.vx`. `let a : u8 = 0x15;` fails to parse with
-  `Unknown element type 'x15'`, on both code generators; `0xFFu32` fails the same way. The
-  lexer has no radix prefixes (no `0x`, `0o` or `0b`).
-- **Expected:** hex literals, as in Rust and C. Wire formats are specified in hex: Thrift type
-  nibbles, Parquet magic numbers, bit masks.
-- **Workaround:** decimal literals with the hex in a comment (`src/footer.vx` writes "PAR1" as
-  `827474256u32`). Tests that need many byte sequences parse a hex string at run time
-  (`hex("15 04 00")` in `tests/vx/thrift.vx`).
-- **Issue:** none found. File one with the reproducer.
-
 ### F13. A `Result` with a large error type is slow when the call is not inlined
 
 - **Revision:** `f6870935d3d7`, Apple M4 Pro, `-O3`.
@@ -361,6 +280,8 @@ Rechecked at Vx `f6870935d3d7` (2026-11-26)
   | `Result<u64, i32>` | 41 |
   | `Result<u64, BigError>` | 136 |
 
+- **Rechecked at `c1c1398dd8ad`:** unchanged. Medians of 5 runs: 12, 40 and 133 ms, the
+  same as `f6870935d3d7` measured side by side. The reader benchmark below was not rerun.
 - **In the reader:** `benchmarks/thrift_footer_speed.vx` skips the 7.1 MB footer that
   `scripts/generate-wide-footer.py` writes (100 row groups x 1,000 columns) in 130 ms, 54 MB/s.
   pyarrow 26.0.1's `read_metadata` reads the file and decodes the same footer in 36 ms. A scratch
@@ -403,19 +324,25 @@ Rechecked at Vx `f6870935d3d7` (2026-11-26)
 - **Workaround:** keep `Result` at struct boundaries and out of per-value reads: a reader with a
   sticky error (the first error is stored in the reader, later reads return 0 and stop every
   loop). See [THRIFT.md](THRIFT.md#measurements).
-- **Issue:** none found. File one with the reproducer and the IR.
+- **Issue:** [Vx#4138](https://github.com/vx-lang/Vx/issues/4138), open.
 
 ## Verification notes
 
-Built the pinned compiler (`f6870935d3d7`, 2026-11-26, LLVM 22 from Homebrew `llvm@22`)
+Built the pinned compiler (`c1c1398dd8ad`, 2026-11-27, LLVM 22 from Homebrew `llvm@22`)
 with `scripts/build-vx.sh` and reran all probes with the flat and AST generators and
 with flat `-O3`, plus `scripts/probe-file-input.sh`, `scripts/probe-apple-gpu.sh`,
-`scripts/test-vx.sh` and every reproducer. The result/error probe prints the same
+`scripts/test-vx.sh` (18 of 18 pass) and every reproducer. The result/error probe prints the same
 values on all three runs and reports the flat path. The task probe gives equal sums
-with one and four tasks (28 ms and 6 ms in the `-O3` run). The vector probe reports matching sums on every run.
+with one and four tasks (28 ms and 7 ms in the `-O3` run). The vector probe reports matching sums on every run.
+`benchmarks/thrift_footer_speed.vx` was not rerun: `scripts/generate-wide-footer.py`
+needs pyarrow, which this machine's Python lacks.
 Timings are local observations on Apple Silicon, not portable performance guarantees.
 
-The pin moved from `76d68d306ed4` to follow Vx main (63 commits), which fixes F11 and
+The pin moved from `f6870935d3d7` to follow Vx main (87 commits), which fixes F2 and
+F12, and makes a `String` from a literal with no `unsafe` (F7). No Vinyl source or test
+needed a change.
+
+The pin moved earlier, from `76d68d306ed4` (63 commits), which fixes F11 and
 adds `File::map` (F9). A function, method or `extern` function with no `pub` is now
 private to its file (Vx PR #3901; `pkg` makes one visible to its package, PR #3954). A
 call from another file is E5005. So every function in `src/` that another file or a
@@ -433,12 +360,12 @@ GPU code now needs a declared machine: without `--host default --machine
 .vx/fleet/m4-uma.vx`, `Memory::HBM` and `across blocks` are rejected (E6025, E6032).
 The F6 command and `scripts/probe-apple-gpu.sh` already pass these flags.
 
-## Apple GPU feasibility check (2026-11-16, rechecked 2026-11-26)
+## Apple GPU feasibility check (2026-11-16, rechecked 2026-11-27)
 
 Checked Vx `7fb49be57b0e` on this Mac's **Apple M4 Pro, 20 GPU cores** using
 `.vx/fleet/m4-uma.vx` for Apple GPU placement (its performance model describes
 an M4, so no performance conclusions are drawn from that model). Rechecked at
-`a488cc3d976e`, `76d68d306ed4` and `f6870935d3d7`: the scan cases and the 2,320 comparison pairs pass in every
+`a488cc3d976e`, `76d68d306ed4`, `f6870935d3d7` and `c1c1398dd8ad`: the scan cases and the 2,320 comparison pairs pass in every
 configuration below.
 
 Run `scripts/probe-apple-gpu.sh` with access to the Metal device. It fails if
@@ -487,7 +414,7 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 ### F1. Fixed: a `Result` whose error struct has an `Option` field left the flat code generator
 
 - **Original revision:** `df51035d`
-- **Verified fixed at `7fb49be57b0e`, still fixed at `f6870935d3d7`:** the reproducer reports `emitted module via
+- **Verified fixed at `7fb49be57b0e`, still fixed at `c1c1398dd8ad`:** the reproducer reports `emitted module via
   the flat path` and prints `err 5 3`. The larger result/error probe also stays flat.
 - **Reproducer:** `repros/result_error_with_option_field.vx`
 - **Expected:** the program stays on the flat code generator.
@@ -502,10 +429,42 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 - **Fix:** [#3143](https://github.com/vx-lang/Vx/pull/3143) (`6cfc2ec2`) uses the
   completed worker layout when the registry layout of a struct payload is incomplete.
 
+### F2. Fixed: `Vec::get` and `Vec::set` were much slower than a raw pointer at `-O3`
+
+- **Original revision:** `df51035d`; unchanged through `f6870935d3d7`.
+- **Verified fixed at `c1c1398dd8ad`:** `probes/vec_hot_loop.vx` (50 million `i64` values),
+  medians of five sequential `-O3 --run` runs, in milliseconds. All runs report
+  `sums agree`.
+
+  | Operation | `Vec` method | Raw pointer | Ratio | At `f6870935d3d7` |
+  |---|---|---|---|---|
+  | Fill | `set` 12 | 13 | 0.9x | `set` 50 / 13 |
+  | Sum | `get` 6 | 6 | 1.0x | `get` 45 / 6 |
+
+  `push` also dropped from 91 ms to 40 ms in the same runs.
+- **Reproducer:** `probes/vec_hot_loop.vx`
+- **Expected:** `get` and `set` in a counted loop cost about the same as a raw pointer, as
+  in Rust or C++.
+- **Original behavior** (`df51035d`): `set` 3.6x and `get` 6.4x the raw-pointer time. LLVM
+  did not inline `get` and `set` ("too costly to inline (cost=590, threshold=525)"): the
+  failure path of `vec_check_index` (`eprintln!` with two numbers plus `panic`) expanded in
+  place into 15 runtime calls and `abort`. Vx had no `#[cold]` or `#[inline(never)]`, so the
+  library could not move the failure path out of line. `push` was never affected; its growth
+  path (`vec_grow`) was already out of line.
+- **Former workaround (now optional):** write through `as_mut_ptr()` in `unsafe`, after one
+  check of the whole range.
+- **Issue:** [Vx#3268](https://github.com/vx-lang/Vx/issues/3268), closed.
+- **Fix:** [#3841](https://github.com/vx-lang/Vx/pull/3841) (`63f0c2bb`). Both code
+  generators mark a `-> !` function `cold` and `noinline`, Vx's own inliner keeps calls to a
+  `noinline` function, and `std/vec.vx` moves the message into `vec_index_out_of_bounds`, a
+  `-> !` function. `get` now costs 40 and is inlined, and the loop vectorizes. Each `panic`
+  still costs its caller about 9 calls; Vx notes that a separate change can make it one
+  runtime call.
+
 ### F4. Fixed: `*r as T` cast before dereferencing
 
 - **Original revision:** `df51035d`
-- **Verified fixed at `7fb49be57b0e`, still fixed at `f6870935d3d7`:** the unchanged reproducer compiles and prints `7`.
+- **Verified fixed at `7fb49be57b0e`, still fixed at `c1c1398dd8ad`:** the unchanged reproducer compiles and prints `7`.
 - **Reproducer:** `repros/deref_then_cast.vx`
 - **Expected:** `*v.get_ref(0) as i64` means `(*v.get_ref(0)) as i64`, as in Rust.
 - **Original behavior:** two errors, `Unsupported cast: cannot cast from &u8 to i64` and
@@ -519,7 +478,7 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 ### F11. Fixed: `assert(false, ..)` failed the compile, also on a branch that may never run
 
 - **Original revision:** `a488cc3d976e`; unchanged through `76d68d306ed4`.
-- **Verified fixed at `f6870935d3d7`:** the unchanged reproducer compiles and prints `ok`
+- **Verified fixed at `f6870935d3d7`, still fixed at `c1c1398dd8ad`:** the unchanged reproducer compiles and prints `ok`
   on both code generators. A false `assert` in a function `check(n)` under `if n < 0`,
   and one under `if n > 100000000`, also compile and print `ok`.
 - **Reproducer:** `repros/assert_false_in_branch.vx` puts `assert(false, ..)` under
@@ -539,4 +498,26 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
   time.
 - **Related:** [Vx#3118](https://github.com/vx-lang/Vx/issues/3118) is a different E8002
   bug, where the `assert` is true at run time but the checker uses the value a variable
-  had before a loop. Not rechecked here.
+  had before a loop. Vx PR #3956 (`232d1e8b`, in `c1c1398dd8ad`) closes it; not
+  reproduced in Vinyl.
+
+### F12. Fixed: no hexadecimal integer literals
+
+- **Original revision:** `f6870935d3d7`, found while writing the Thrift reader.
+- **Verified fixed at `c1c1398dd8ad`:** the unchanged reproducer prints `21 255` on both
+  code generators, and stays on the flat path.
+- **Reproducer:** `repros/hex_integer_literal.vx`
+- **Expected:** hex literals, as in Rust and C. Wire formats are specified in hex: Thrift type
+  nibbles, Parquet magic numbers, bit masks.
+- **Original behavior:** `let a : u8 = 0x15;` failed to parse with `Unknown element type
+  'x15'`, on both code generators; `0xFFu32` failed the same way. The lexer had no radix
+  prefixes.
+- **Former workaround (replaced):** decimal literals with the hex in a comment
+  (`src/footer.vx` wrote "PAR1" as `827474256u32`). Vinyl's masks, magic numbers and test
+  constants now use hex literals. Tests keep `hex("15 04 00")` for byte sequences, as the
+  clearer way to write them.
+- **Issue:** [Vx#783](https://github.com/vx-lang/Vx/issues/783), closed.
+- **Fix:** [#2823](https://github.com/vx-lang/Vx/pull/2823) (`5f51c1ee`). `0x2A`, `0o52`,
+  `0b1010_1010u8` and `1_000_000` parse. A prefixed literal is an integer: a fraction, a
+  float suffix or a digit outside its base is a parse error. An out-of-range literal is
+  E3045 at its line and column, named as written (`0x1FF`).

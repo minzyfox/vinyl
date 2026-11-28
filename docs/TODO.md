@@ -49,8 +49,8 @@ The completed probes below describe the pinned revision, not current Vx generall
         field, on both code generators. Fixed on the pinned revision by Vx#3143:
         the probe stays on the flat path (F1). Use `Option<i32>` directly.
   - [x] `?` on that `Result` across several function levels. Works.
-  - [x] `Vec<u8>` and `Vec<i64>` in a tight loop. The current recheck measures
-        `set` at 3.9x and `get` at 7.5x the raw-pointer time (F2). `Vec` has `i32`
+  - [x] `Vec<u8>` and `Vec<i64>` in a tight loop. `get` and `set` cost the same as a
+        raw pointer since Vx PR #3841 (F2, fixed at `c1c1398dd8ad`). `Vec` has `i32`
         lengths and no `reserve` or `set_len`; `zeroed` and `extend_from_raw` cover
         one-step sizing and bulk copies (F3).
 - [x] Create the friction log with revision, reproducer, expected and actual

@@ -275,11 +275,11 @@ struct decoders exist.
 |---|---|
 | [F8](FRICTION.md#f8-byte-slices-do-not-carry-a-checked-length) no byte slices | Binary values are `ByteReader`s over the footer buffer, with a documented owner (trick 1). |
 | [F3](FRICTION.md#f3-partly-addressed-vec-uses-i32-for-lengths-and-indices-and-has-no-reserve-or-set_len) `i32` `Vec` lengths | List sizes above `i32::MAX` are refused. Lists use `with_capacity` once (trick 5). |
-| [F2](FRICTION.md#f2-still-present-vecget-and-vecset-are-much-slower-than-a-raw-pointer-at--o3) `Vec::get` and `set` cost | The varint fast path reads through the raw pointer, not a `Vec` (trick 2). |
+| [F2](FRICTION.md#f2-fixed-vecget-and-vecset-were-much-slower-than-a-raw-pointer-at--o3) (fixed) | The varint fast path reads through the raw pointer, not a `Vec` (trick 2). `ByteReader` is a pointer view over its owner (F8), so it reads that way regardless; only code indexing a `Vec` directly benefits. |
 | [F5](FRICTION.md#f5-still-present-for-i-in-0n-over-i32-keeps-checks-that-a-while-loop-removes-and-does-not-vectorize) `for` over `i32` | Byte loops use `while` with `u64` counters, as `ByteReader` does. |
 | [F1](FRICTION.md#f1-fixed-a-result-whose-error-struct-has-an-option-field-left-the-flat-code-generator) (fixed) | `Result<_, ParseError>` stays on the flat code generator. Every test checks this. |
 | [F11](FRICTION.md#f11-fixed-assertfalse--failed-the-compile-also-on-a-branch-that-may-never-run) (fixed) | `assert` now works in error branches, but bad input returns a `ParseError`; `assert` is only for the parser's own invariants. |
-| [F12](FRICTION.md#f12-no-hexadecimal-integer-literals) no hex literals | Type codes and test bytes are decimal; tests parse hex strings at run time. |
+| [F12](FRICTION.md#f12-fixed-no-hexadecimal-integer-literals) (fixed) | Masks and magic numbers are hex literals. Type codes stay decimal, as the spec numbers them; tests build byte sequences with `hex("..")`. |
 | [F13](FRICTION.md#f13-a-result-with-a-large-error-type-is-slow-when-the-call-is-not-inlined) `Result` cost | The skip runs at 54 MB/s. See [Measurements](#measurements). |
 
 New friction found while implementing goes into [FRICTION.md](FRICTION.md), with a reproducer.
@@ -305,7 +305,8 @@ This branch (protocol layer):
 - [x] The speed measurement (test 5), recorded in [Measurements](#measurements).
 - [ ] Decide `Result` or a sticky error for the protocol layer (the open decision above), and
       apply it.
-- [ ] File Vx issues for F12 and F13.
+- [x] Vx issues for F12 ([Vx#783](https://github.com/vx-lang/Vx/issues/783), fixed) and F13
+      ([Vx#4138](https://github.com/vx-lang/Vx/issues/4138), open).
 - [ ] Tick the TODO item in [TODO.md](TODO.md) once the decision is applied.
 
 Next branch (struct layer, the following TODO item):
