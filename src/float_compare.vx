@@ -4,12 +4,12 @@
 fn f32_bits_cmp(a : u32, b : u32) on Topology::Any -> i32
 ensures writes_only()
 {
-  let am = a & 2147483647u32;
-  let bm = b & 2147483647u32;
-  if am > 2139095040u32 || bm > 2139095040u32 { return 2; }
+  let am = a & 0x7FFF_FFFFu32;
+  let bm = b & 0x7FFF_FFFFu32;
+  if am > 0x7F80_0000u32 || bm > 0x7F80_0000u32 { return 2; }
   if a == b || (am == 0u32 && bm == 0u32) { return 0; }
-  let an = (a & 2147483648u32) != 0u32;
-  let bn = (b & 2147483648u32) != 0u32;
+  let an = (a & 0x8000_0000u32) != 0u32;
+  let bn = (b & 0x8000_0000u32) != 0u32;
   if an != bn {
     if an { return -1; }
     return 1;

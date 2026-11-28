@@ -20,7 +20,7 @@ import std::vec;
 import vinyl::error;
 
 // The largest range that one `read_range` call reads. `Vec` lengths are `i32` (F3).
-const MAX_RANGE : u64 = 2147483647;
+const MAX_RANGE : u64 = 0x7FFF_FFFF;
 
 // The size of the scratch buffer for the rest of a range after a short read.
 const SCRATCH_BYTES : u64 = 65536;
@@ -30,7 +30,7 @@ const SEEK_SET : i32 = 0;
 const SEEK_END : i32 = 2;
 
 // The largest offset that `seek` takes. It is an `i64`.
-const MAX_SEEK : u64 = 9223372036854775807;
+const MAX_SEEK : u64 = 0x7FFF_FFFF_FFFF_FFFF;
 
 struct LocalFile {
   file : File,

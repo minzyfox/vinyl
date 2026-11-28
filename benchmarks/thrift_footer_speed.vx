@@ -1,0 +1,98 @@
+// Times the Thrift compact reader on one file's footer: reading the footer from the file, then
+// skipping FileMetaData as one struct, the whole walk that a decode also does. Make a wide
+// footer with scripts/generate-wide-footer.py, then run
+//
+//   scripts/vxc -O3 --package vinyl=src --run benchmarks/thrift_footer_speed.vx -- /tmp/wide.parquet
+//
+// It prints the median of 20 runs of each, in microseconds.
+import core::ptr;
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::time;
+import std::vec;
+import vinyl::error;
+import vinyl::bytes;
+import vinyl::input;
+import vinyl::footer;
+import vinyl::thrift;
+
+const RUNS : i32 = 20;
+
+// The median of `v`, sorted in place (insertion sort; 20 values).
+fn median(v : &mut Vec<i64>) -> i64 {
+  let n = v.len();
+  let mut i : i32 = 1;
+  while i < n {
+    let x = v.get(i);
+    let mut j = i - 1;
+    while j >= 0 && v.get(j) > x {
+      v.set(j + 1, v.get(j));
+      j -= 1;
+    }
+    v.set(j + 1, x);
+    i += 1;
+  }
+  return v.get(n / 2);
+}
+
+fn open_footer(files : &Files, path : &String) -> Footer {
+  match open_local(files, path) {
+    Result<LocalFile, ParseError>::Ok(f) => {
+      let mut file = f;
+      match read_footer(&mut file) {
+        Result<Footer, ParseError>::Ok(footer) => {
+          return footer;
+        }
+        Result<Footer, ParseError>::Err(_e) => {
+          panic("the footer does not frame");
+        }
+      }
+    }
+    Result<LocalFile, ParseError>::Err(_e) => {
+      panic("the file does not open");
+    }
+  }
+}
+
+fn main(root : Root, args : Vec<String>) -> i32 {
+  if args.len() < 2 {
+    panic("give the path of a Parquet file");
+  }
+  let path = args.get_ref(1);
+  let mut reads = Vec<i64>::new();
+  let mut skips = Vec<i64>::new();
+  let mut len : u64 = 0;
+  let mut run : i32 = 0;
+  while run < RUNS {
+    let t0 = Instant::now();
+    let footer = open_footer(&root.files, path);
+    reads.push((t0.elapsed().as_nanos() / 1000u64) as i64);
+    len = footer.len();
+
+    let t1 = Instant::now();
+    let mut r = compact_reader(footer.reader());
+    r.skip_value(T_STRUCT);
+    match r.status() {
+      Result<u32, ParseError>::Ok(_n) => {
+        if r.remaining() != 0 {
+          panic("the skip ended before the end of the metadata");
+        }
+      }
+      Result<u32, ParseError>::Err(e) => {
+        println!("error kind {} at {}", error_kind_code(e.kind), e.offset);
+        panic("the skip failed");
+      }
+    }
+    skips.push((t1.elapsed().as_nanos() / 1000u64) as i64);
+    run += 1;
+  }
+  let read_us = median(&mut reads);
+  let skip_us = median(&mut skips);
+  println!("footer {} bytes", len);
+  println!("open and read footer: median {} us of {}", read_us, RUNS);
+  println!("skip FileMetaData:    median {} us of {} ({} MB/s)", skip_us, RUNS,
+  (len as i64) / (if skip_us > 0i64 { skip_us } else { 1i64 }));
+  return 0;
+}

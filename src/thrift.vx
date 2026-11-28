@@ -1,0 +1,483 @@
+// The Thrift compact protocol, as Parquet metadata uses it. See docs/THRIFT.md.
+//
+// A `CompactReader` reads the wire format from a bounded `ByteReader`: varints, zigzag
+// integers, field headers, list and map headers, binary values, and a skip of any value. It
+// knows nothing about Parquet's structs; src/metadata.vx decodes those on top of it.
+//
+// Every value the input declares is checked where it is read. Sizes and lengths are checked
+// against the bytes that remain before anything is allocated, and nesting is limited to
+// `MAX_DEPTH`. Errors report the file offset of the value that failed.
+//
+// Errors are sticky (see docs/THRIFT.md). The reader keeps the first error and moves to the
+// end of its input; every later read returns 0, an empty binary, a stop or an empty list or
+// map, so every loop over the input ends. Reads return plain values, because a
+// `Result<_, ParseError>` from a call that is not inlined is slow in Vx (F13). A decoder
+// checks `status()` once per struct, and always before it returns `Ok`, so a value read
+// after an error is never part of a successful result.
+import core::ptr;
+import core::option;
+import core::result;
+import vinyl::error;
+import vinyl::bytes;
+
+// Wire type codes: the low nibble of a field header, or of a list or map header.
+const T_STOP : u8 = 0u8;
+const T_TRUE : u8 = 1u8;
+const T_FALSE : u8 = 2u8;
+const T_I8 : u8 = 3u8;
+const T_I16 : u8 = 4u8;
+const T_I32 : u8 = 5u8;
+const T_I64 : u8 = 6u8;
+const T_DOUBLE : u8 = 7u8;
+const T_BINARY : u8 = 8u8;
+const T_LIST : u8 = 9u8;
+const T_SET : u8 = 10u8;
+const T_MAP : u8 = 11u8;
+const T_STRUCT : u8 = 12u8;
+
+// The deepest nesting of structs, lists, sets and maps, as in Apache Thrift.
+const MAX_DEPTH : u32 = 64u32;
+
+// The largest list, set or map size: a `Vec` length is an `i32` (F3).
+const MAX_SIZE : u64 = 0x7FFF_FFFFu64;
+
+// One field header. `kind` is `T_STOP` at the end of a struct, and then `id` is 0. For a
+// bool field, `kind` is `T_TRUE` or `T_FALSE` and is the value. `offset` is the file offset
+// of the header, for errors about the field.
+struct FieldHeader {
+  id : i32,
+  kind : u8,
+  offset : u64,
+}
+
+impl Copy for FieldHeader {}
+
+impl FieldHeader {
+  pub fn is_stop(self : &FieldHeader) -> bool {
+    return self.kind == T_STOP;
+  }
+
+  // True when the field has wire type `kind`. Either bool code matches `T_TRUE`.
+  pub fn has_kind(self : &FieldHeader, kind : u8) -> bool {
+    if is_bool(kind) {
+      return is_bool(self.kind);
+    }
+    return self.kind == kind;
+  }
+
+  // The value of a bool field. Only meaningful when `has_kind(T_TRUE)`.
+  pub fn bool_value(self : &FieldHeader) -> bool {
+    return self.kind == T_TRUE;
+  }
+}
+
+// A list or set header: `size` elements of wire type `elem`, each written with no field header.
+struct ListHeader {
+  size : u32,
+  elem : u8,
+}
+
+impl Copy for ListHeader {}
+
+// A map header: `size` pairs. `key` and `value` are 0 when `size` is 0.
+struct MapHeader {
+  size : u32,
+  key : u8,
+  value : u8,
+}
+
+impl Copy for MapHeader {}
+
+struct CompactReader {
+  bytes : ByteReader,
+  // The id of the last field read in the current struct.
+  last_id : i32,
+  // How many structs, lists, sets and maps enclose the next value.
+  depth : u32,
+  // Whether a read has failed, and the first error. `error` is meaningless until `failed`.
+  failed : bool,
+  error : ParseError,
+}
+
+pub fn compact_reader(bytes : ByteReader) -> CompactReader {
+  return CompactReader {
+    bytes: bytes, last_id: 0, depth: 0u32, failed: false,
+    error: parse_error(ErrorKind::Malformed, 0u64, "no error")
+  };
+}
+
+fn malformed(offset : u64, reason : *const i8) -> ParseError {
+  return parse_error(ErrorKind::Malformed, offset, reason);
+}
+
+fn bad_length(offset : u64, reason : *const i8) -> ParseError {
+  return parse_error(ErrorKind::BadLength, offset, reason);
+}
+
+// A type code that a value may have: 1 to 12. 0 is only a stop byte, and 13 to 15 are unused.
+fn is_value_kind(kind : u8) -> bool {
+  return kind >= T_TRUE && kind <= T_STRUCT;
+}
+
+// Either bool code: 1 (true) or 2 (false).
+pub fn is_bool(kind : u8) -> bool {
+  return kind == T_TRUE || kind == T_FALSE;
+}
+
+// One bit for each field id below 64, for the required-field check. 0 for other ids.
+pub fn field_bit(id : i32) -> u64 {
+  if id < 0 || id > 63 {
+    return 0u64;
+  }
+  return 1u64 << (id as u64);
+}
+
+// The lowest field id in `required` that `seen` lacks, or 0 when none is missing.
+pub fn first_missing(seen : u64, required : u64) -> i32 {
+  let missing = required ^ (required & seen);
+  if missing == 0u64 {
+    return 0;
+  }
+  let mut id : i32 = 0;
+  while id < 64 {
+    if (missing & field_bit(id)) != 0u64 {
+      return id;
+    }
+    id += 1;
+  }
+  return 0;
+}
+
+impl CompactReader {
+  pub fn remaining(self : &CompactReader) -> u64 {
+    return self.bytes.remaining();
+  }
+
+  // The file offset of the next byte.
+  pub fn file_offset(self : &CompactReader) -> u64 {
+    return self.bytes.file_offset();
+  }
+
+  // True once a read has failed.
+  pub fn failed(self : &CompactReader) -> bool {
+    return self.failed;
+  }
+
+  // `Ok` while no read has failed, else the first error. A decoder calls this once per struct,
+  // and before it returns `Ok`.
+  pub fn status(self : &CompactReader) -> Result<u32, ParseError> {
+    if self.failed {
+      return Result<u32, ParseError>::Err(self.error);
+    }
+    return Result<u32, ParseError>::Ok(0u32);
+  }
+
+  // Record `e` unless an error is already recorded, and move to the end of the input.
+  pub fn fail(self : &mut CompactReader, e : ParseError) -> void {
+    if !self.failed {
+      self.failed = true;
+      self.error = e;
+    }
+    let mut status : u32 = 0u32;
+    self.bytes.skip_status(self.bytes.remaining(), &mut status);
+  }
+
+  // The byte reads below turn the `ByteReader`'s results into sticky errors.
+  fn byte(self : &mut CompactReader) -> u8 {
+    let mut status : u32 = 0u32;
+    let b = self.bytes.read_u8_status(&mut status);
+    if status != 0u32 {
+      self.fail(self.bytes.read_error(status));
+    }
+    return b;
+  }
+
+  fn uleb(self : &mut CompactReader, max_bytes : u64) -> u64 {
+    let mut status : u32 = 0u32;
+    let v = self.bytes.read_uleb128_status(max_bytes, &mut status);
+    if status != 0u32 {
+      self.fail(self.bytes.read_error(status));
+    }
+    return v;
+  }
+
+  fn skip_bytes(self : &mut CompactReader, count : u64) -> void {
+    let mut status : u32 = 0u32;
+    self.bytes.skip_status(count, &mut status);
+    if status != 0u32 {
+      self.fail(self.bytes.read_error(status));
+    }
+  }
+
+  pub fn read_i8(self : &mut CompactReader) -> i8 {
+    return self.byte() as i8;
+  }
+
+  // A varint of at most 5 bytes with a value that fits in a `u32`: a binary length or a list
+  // size.
+  pub fn read_varint_u32(self : &mut CompactReader) -> u32 {
+    let at = self.bytes.file_offset();
+    let v = self.uleb(5u64);
+    if v > 0xFFFF_FFFFu64 {
+      self.fail(malformed(at, "a varint does not fit in 32 bits"));
+      return 0u32;
+    }
+    return v as u32;
+  }
+
+  pub fn read_i16(self : &mut CompactReader) -> i16 {
+    let at = self.bytes.file_offset();
+    let v = self.uleb(3u64);
+    if v > 0xFFFFu64 {
+      self.fail(malformed(at, "an i16 varint does not fit in 16 bits"));
+      return 0i16;
+    }
+    let z = v as i32;
+    return ((z >> 1) ^ -(z & 1)) as i16;
+  }
+
+  pub fn read_i32(self : &mut CompactReader) -> i32 {
+    let v = self.read_varint_u32();
+    let half = (v >> 1u32) as i32;
+    return half ^ -((v & 1u32) as i32);
+  }
+
+  pub fn read_i64(self : &mut CompactReader) -> i64 {
+    let v = self.uleb(10u64);
+    let half = (v >> 1u64) as i64;
+    return half ^ -((v & 1u64) as i64);
+  }
+
+  // A double is 8 bytes, little-endian. Only its bits are returned; nothing reads it as a
+  // number yet.
+  pub fn read_double_bits(self : &mut CompactReader) -> u64 {
+    match self.bytes.read_u64_le() {
+      Result<u64, ParseError>::Ok(v) => {
+        return v;
+      }
+      Result<u64, ParseError>::Err(e) => {
+        self.fail(e);
+        return 0u64;
+      }
+    }
+  }
+
+  // A binary or string value, as a reader over its bytes in the input. It does not copy them,
+  // so the input must outlive it. After an error it is an empty reader.
+  pub fn read_binary(self : &mut CompactReader) -> ByteReader {
+    let at = self.bytes.file_offset();
+    let len = self.read_varint_u32() as u64;
+    if len > self.bytes.remaining() {
+      self.fail(bad_length(at, "a binary length exceeds the input"));
+    }
+    if self.failed {
+      return self.bytes.empty_here();
+    }
+    match self.bytes.take(len) {
+      Result<ByteReader, ParseError>::Ok(b) => {
+        return b;
+      }
+      Result<ByteReader, ParseError>::Err(e) => {
+        self.fail(e);
+        return self.bytes.empty_here();
+      }
+    }
+  }
+
+  // One level deeper. Fails past `MAX_DEPTH`, and then the depth does not change.
+  fn enter(self : &mut CompactReader, at : u64) -> void {
+    if self.depth >= MAX_DEPTH {
+      self.fail(malformed(at, "the metadata nests deeper than 64 levels"));
+      return;
+    }
+    self.depth += 1u32;
+  }
+
+  fn leave(self : &mut CompactReader) -> void {
+    if self.depth > 0u32 {
+      self.depth -= 1u32;
+    }
+  }
+
+  // Start reading a struct. Returns the field id of the enclosing struct; pass it to
+  // `end_struct` when this struct's stop byte has been read.
+  pub fn begin_struct(self : &mut CompactReader) -> i32 {
+    self.enter(self.bytes.file_offset());
+    let saved = self.last_id;
+    self.last_id = 0;
+    return saved;
+  }
+
+  pub fn end_struct(self : &mut CompactReader, saved : i32) -> void {
+    self.leave();
+    self.last_id = saved;
+  }
+
+  // The next field header of the current struct, or a stop. After an error it is a stop, so a
+  // loop over the fields ends.
+  pub fn field_header(self : &mut CompactReader) -> FieldHeader {
+    let at = self.bytes.file_offset();
+    let b = self.byte();
+    if b == 0u8 {
+      return FieldHeader {
+        id: 0, kind: T_STOP, offset: at
+      };
+    }
+    let kind = b & 0x0Fu8;
+    let delta = (b >> 4u8) as i32;
+    if !is_value_kind(kind) {
+      self.fail(malformed(at, "a field has an unknown wire type"));
+      return FieldHeader {
+        id: 0, kind: T_STOP, offset: at
+      };
+    }
+    // A failed long-form id reads as 0, which the range check turns into a stop.
+    let id = if delta == 0 { self.read_i16() as i32 } else { self.last_id + delta };
+    if id < 1 || id > 32767 {
+      self.fail(malformed(at, "a field id is outside 1 to 32767"));
+      return FieldHeader {
+        id: 0, kind: T_STOP, offset: at
+      };
+    }
+    self.last_id = id;
+    return FieldHeader {
+      id: id, kind: kind, offset: at
+    };
+  }
+
+  // A list or set header. The size is at most `MAX_SIZE` and at most the bytes that remain,
+  // since every element takes at least one byte. After an error the size is 0.
+  pub fn list_header(self : &mut CompactReader) -> ListHeader {
+    let at = self.bytes.file_offset();
+    let b = self.byte();
+    let elem = b & 0x0Fu8;
+    let short = (b >> 4u8) as u32;
+    let size = if short == 15u32 { self.read_varint_u32() } else { short };
+    if !is_value_kind(elem) {
+      self.fail(malformed(at, "a list has an unknown element type"));
+    } else if size as u64 > MAX_SIZE {
+      self.fail(bad_length(at, "a list has more than 2^31 - 1 elements"));
+    } else if size as u64 > self.bytes.remaining() {
+      self.fail(bad_length(at, "a list has more elements than bytes left"));
+    }
+    if self.failed {
+      return ListHeader {
+        size: 0u32, elem: T_I32
+      };
+    }
+    return ListHeader {
+      size: size, elem: elem
+    };
+  }
+
+  // A map header. Each pair takes at least two bytes. After an error the size is 0.
+  pub fn map_header(self : &mut CompactReader) -> MapHeader {
+    let at = self.bytes.file_offset();
+    let size = self.read_varint_u32();
+    if size == 0u32 {
+      return MapHeader {
+        size: 0u32, key: 0u8, value: 0u8
+      };
+    }
+    let b = self.byte();
+    let key = b >> 4u8;
+    let value = b & 0x0Fu8;
+    if !is_value_kind(key) || !is_value_kind(value) {
+      self.fail(malformed(at, "a map has an unknown key or value type"));
+    } else if size as u64 > MAX_SIZE {
+      self.fail(bad_length(at, "a map has more than 2^31 - 1 pairs"));
+    } else if (size as u64) * 2u64 > self.bytes.remaining() {
+      self.fail(bad_length(at, "a map has more pairs than bytes left"));
+    }
+    if self.failed {
+      return MapHeader {
+        size: 0u32, key: 0u8, value: 0u8
+      };
+    }
+    return MapHeader {
+      size: size, key: key, value: value
+    };
+  }
+
+  // A bool list element: one byte, 1 for true, and 2 (or 0, from some writers) for false.
+  pub fn read_bool_element(self : &mut CompactReader) -> bool {
+    let at = self.bytes.file_offset();
+    let b = self.byte();
+    if b > 2u8 {
+      self.fail(malformed(at, "a bool element is not 0, 1 or 2"));
+      return false;
+    }
+    return b == 1u8;
+  }
+
+  // Skip the value of field `f`. A bool field has no value to skip.
+  pub fn skip_field(self : &mut CompactReader, f : FieldHeader) -> void {
+    if !is_bool(f.kind) {
+      self.skip_value(f.kind);
+    }
+  }
+
+  // Skip one value of wire type `kind`, as a list element or a map key or value: a bool takes
+  // one byte here. Nested values are skipped by the type they declare.
+  pub fn skip_value(self : &mut CompactReader, kind : u8) -> void {
+    if is_bool(kind) {
+      let _b = self.read_bool_element();
+    } else if kind == T_I8 {
+      let _b = self.byte();
+    } else if kind == T_I16 {
+      let _v = self.read_i16();
+    } else if kind == T_I32 {
+      let _v = self.read_i32();
+    } else if kind == T_I64 {
+      let _v = self.read_i64();
+    } else if kind == T_DOUBLE {
+      self.skip_bytes(8u64);
+    } else if kind == T_BINARY {
+      let _r = self.read_binary();
+    } else if kind == T_LIST || kind == T_SET {
+      let at = self.bytes.file_offset();
+      let h = self.list_header();
+      self.enter(at);
+      let mut i : u32 = 0u32;
+      while i < h.size && !self.failed {
+        self.skip_value(h.elem);
+        i += 1u32;
+      }
+      self.leave();
+    } else if kind == T_MAP {
+      let at = self.bytes.file_offset();
+      let h = self.map_header();
+      self.enter(at);
+      let mut i : u32 = 0u32;
+      while i < h.size && !self.failed {
+        self.skip_value(h.key);
+        self.skip_value(h.value);
+        i += 1u32;
+      }
+      self.leave();
+    } else if kind == T_STRUCT {
+      let saved = self.begin_struct();
+      loop {
+        let f = self.field_header();
+        if f.is_stop() {
+          break;
+        }
+        self.skip_field(f);
+      }
+      self.end_struct(saved);
+    } else {
+      self.fail(malformed(self.bytes.file_offset(), "a value has an unknown wire type"));
+    }
+  }
+
+  // For a known field of the wrong wire type: an error when the field is required, else skip
+  // it so that it reads as absent. Never read it as the type we expected.
+  pub fn wrong_kind(self : &mut CompactReader, f : FieldHeader, required : bool,
+  reason : *const i8) -> void {
+    if required {
+      self.fail(malformed(f.offset, reason));
+      return;
+    }
+    self.skip_field(f);
+  }
+}

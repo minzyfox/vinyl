@@ -24,3 +24,11 @@ Each file follows the same outline, so libraries can be compared section by sect
 10. Testing.
 11. Performance: published numbers and how they were measured.
 12. What not to copy.
+
+## Format specification
+
+[parquet.thrift](parquet.thrift) is the Thrift definition of Parquet's metadata, copied unchanged
+from [apache/parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift)
+(`04d56f29`, SHA-256 `d1d9a663d554…278f61`). It is under the Apache License 2.0, as its header
+says. It is the source of the field ids in [THRIFT.md](../THRIFT.md) and `src/metadata.vx`.
+Update it, with this paragraph, when the reader needs fields from a newer format version.

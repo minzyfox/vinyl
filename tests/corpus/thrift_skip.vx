@@ -1,0 +1,145 @@
+// Skips the whole FileMetaData of each Parquet file it is given, as one Thrift struct.
+// Run it with scripts/test-thrift-corpus.sh, which passes pairs of words: an expectation and a
+// path.
+//
+//   walk <path>   The footer must be refused as encrypted, or skip to exactly the last byte of
+//                 the metadata. With encrypted columns and a plain footer (FileMetaData field
+//                 8), exactly the 28-byte footer signature may follow.
+//   any <path>    The file is malformed. Any result is fine; the program must not stop.
+//
+// It prints one line for each file, then a summary, and exits 1 if any `walk` file fails.
+import core::ptr;
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::bytes;
+import vinyl::input;
+import vinyl::footer;
+import vinyl::thrift;
+
+// What one file gave: 0 when the skip ended exactly at the end of the metadata, else an error
+// kind code (or 100 when the skip ended early).
+struct Walk {
+  code : i32,
+  offset : u64,
+}
+
+impl Copy for Walk {}
+
+fn walk_of(e : ParseError) -> Walk {
+  return Walk {
+    code: error_kind_code(e.kind), offset: e.offset
+  };
+}
+
+fn walk(files : &Files, path : &String) -> Walk {
+  match open_local(files, path) {
+    Result<LocalFile, ParseError>::Ok(f) => {
+      let mut file = f;
+      match read_footer(&mut file) {
+        Result<Footer, ParseError>::Ok(footer) => {
+          return walk_footer(&footer);
+        }
+        Result<Footer, ParseError>::Err(e) => {
+          return walk_of(e);
+        }
+      }
+    }
+    Result<LocalFile, ParseError>::Err(e) => {
+      return walk_of(e);
+    }
+  }
+}
+
+// The footer signature after FileMetaData when the columns are encrypted and the footer is not:
+// a 12-byte nonce and a 16-byte tag (Parquet Modular Encryption, "Plaintext footer mode").
+const FOOTER_SIGNATURE : u64 = 28u64;
+
+// Skip the top-level fields of FileMetaData one by one, noting whether field 8
+// (`encryption_algorithm`) is present. True when it is.
+fn skip_file_metadata(r : &mut CompactReader) -> Result<bool, ParseError> {
+  let saved = r.begin_struct();
+  let mut signed = false;
+  loop {
+    let f = r.field_header();
+    if f.is_stop() {
+      break;
+    }
+    if f.id == 8 {
+      signed = true;
+    }
+    r.skip_field(f);
+  }
+  r.end_struct(saved);
+  let _ok = r.status()?;
+  return Result<bool, ParseError>::Ok(signed);
+}
+
+fn walk_footer(footer : &Footer) -> Walk {
+  let mut r = compact_reader(footer.reader());
+  match skip_file_metadata(&mut r) {
+    Result<bool, ParseError>::Ok(signed) => {
+      let left = r.remaining();
+      if left == 0 || (signed && left == FOOTER_SIGNATURE) {
+        return Walk {
+          code: 0, offset: r.file_offset()
+        };
+      }
+      return Walk {
+        code: 100, offset: r.file_offset()
+      };
+    }
+    Result<bool, ParseError>::Err(e) => {
+      return walk_of(e);
+    }
+  }
+}
+
+// Kind codes from error_kind_code.
+const ENCRYPTED : i32 = 7;
+
+fn main(root : Root, args : Vec<String>) -> i32 {
+  let mut walked : i32 = 0;
+  let mut encrypted : i32 = 0;
+  let mut malformed_ok : i32 = 0;
+  let mut malformed_err : i32 = 0;
+  let mut failures : i32 = 0;
+  // args[0] is the program.
+  let mut i : i32 = 1;
+  while i + 1 < args.len() {
+    let expect = args.get_ref(i);
+    let path = args.get_ref(i + 1);
+    let w = walk(&root.files, path);
+    // "walk" or "any". The pinned Vx has no safe way to read a String's bytes (`to_bytes`
+    // came later, Vx#4122), and a String does not compare with a literal, so the length tells
+    // them apart.
+    let must_walk = expect.len() == 4;
+    if w.code == 0 {
+      println!("ok         {}", path);
+      if must_walk {
+        walked += 1;
+      } else {
+        malformed_ok += 1;
+      }
+    } else if must_walk && w.code == ENCRYPTED {
+      println!("encrypted  {}", path);
+      encrypted += 1;
+    } else if must_walk {
+      println!("FAIL       {} kind {} at {}", path, w.code, w.offset);
+      failures += 1;
+    } else {
+      println!("refused    {} kind {} at {}", path, w.code, w.offset);
+      malformed_err += 1;
+    }
+    i += 2;
+  }
+  println!("walked {}, encrypted {}, malformed skipped {}, malformed refused {}, failures {}",
+  walked, encrypted, malformed_ok, malformed_err, failures);
+  if failures > 0 {
+    return 1;
+  }
+  return 0;
+}

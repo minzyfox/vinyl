@@ -16,8 +16,8 @@ import vinyl::bytes;
 import vinyl::input;
 
 // "PAR1" and "PARE" read as little-endian u32 values.
-const MAGIC_PLAIN : u32 = 827474256u32;
-const MAGIC_ENCRYPTED : u32 = 1163018576u32;
+const MAGIC_PLAIN : u32 = 0x31524150u32;
+const MAGIC_ENCRYPTED : u32 = 0x45524150u32;
 
 // The opening magic, the metadata length and the closing magic.
 const FRAMING_BYTES : u64 = 12;

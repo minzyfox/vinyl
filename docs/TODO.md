@@ -49,8 +49,8 @@ The completed probes below describe the pinned revision, not current Vx generall
         field, on both code generators. Fixed on the pinned revision by Vx#3143:
         the probe stays on the flat path (F1). Use `Option<i32>` directly.
   - [x] `?` on that `Result` across several function levels. Works.
-  - [x] `Vec<u8>` and `Vec<i64>` in a tight loop. The current recheck measures
-        `set` at 3.9x and `get` at 7.5x the raw-pointer time (F2). `Vec` has `i32`
+  - [x] `Vec<u8>` and `Vec<i64>` in a tight loop. `get` and `set` cost the same as a
+        raw pointer since Vx PR #3841 (F2, fixed at `c1c1398dd8ad`). `Vec` has `i32`
         lengths and no `reserve` or `set_len`; `zeroed` and `extend_from_raw` cover
         one-step sizing and bulk copies (F3).
 - [x] Create the friction log with revision, reproducer, expected and actual
@@ -141,8 +141,24 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
       `tests/vx/footer.vx` covers every generated fixture, plus in-memory `PARE` files
       and the exact length bounds. `truncated_trailer` now expects `invalid_magic`:
       the bytes alone cannot tell it from a corrupted closing magic.
-- [ ] Implement the required Thrift compact protocol parsing and unknown-field
+- [x] Implement the required Thrift compact protocol parsing and unknown-field
       skipping. Bound lengths, offsets, allocation sizes, and nesting depth.
+      Design: [THRIFT.md](THRIFT.md). `src/thrift.vx` implements it with every rule tested
+      (hand-written and Apache Thrift vectors, the parquet-testing corpus, truncation and
+      mutation). Its skip runs at 490 MB/s on a 7.1 MB footer
+      ([measurements](THRIFT.md#measurements)).
+  - [x] Move the protocol layer's reads to a sticky error: the reader keeps the first
+        `ParseError`, moves to the end of its input, and returns 0 from every later read, so
+        sizes are 0 and loops stop. Struct decoders check the flag once per struct and before
+        returning `Ok`, so a forgotten check cannot produce a wrong successful result. Keep
+        `Result` at struct boundaries. Why: a `Result<_, ParseError>` on every non-inlined
+        read costs about 11x a plain return in Vx, where Rust pays nothing extra for a large
+        error ([F13](FRICTION.md#f13-a-result-with-a-large-error-type-is-slow-when-the-call-is-not-inlined));
+        a scratch sticky skip took 10 ms instead of 130 ms. Done when the existing tests pass
+        unchanged in what they check, and the wide-footer skip is remeasured and recorded.
+        Done: every test passes with the same checks and the same mutation outcomes, and the
+        skip takes 14.4 ms, down from 130 ms (`_status` byte reads remove the remaining
+        `Result`s on the hot path).
 - [ ] Parse schema, row groups, column chunks, and V1 page descriptions on the CPU.
       Reject unsupported types, encodings, and codecs with named reasons.
 - [ ] Compare metadata with reference output. Exercise truncated reads and mutated

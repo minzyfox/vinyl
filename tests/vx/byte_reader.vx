@@ -51,11 +51,11 @@ fn main() -> i32 {
   }
   let mut r = byte_reader(buf as *const u8, 12, 100);
 
-  assert(is_ok(r.read_u32_le(), 67305985u32), "read_u32_le is not little-endian");
+  assert(is_ok(r.read_u32_le(), 0x0403_0201u32), "read_u32_le is not little-endian");
   assert(r.file_offset() == 104, "file_offset after one u32");
   match r.read_u64_le() {
     Result<u64, ParseError>::Ok(v) => {
-      assert(v == 867798387104613893u64, "read_u64_le is not little-endian");
+      assert(v == 0x0C0B_0A09_0807_0605u64, "read_u64_le is not little-endian");
     }
     Result<u64, ParseError>::Err(_e) => {
       panic("read_u64_le failed with 8 bytes left");
@@ -87,11 +87,11 @@ fn main() -> i32 {
   assert(outer.file_offset() == 105, "take did not advance the outer reader");
 
   // Ranges near u64::MAX must not wrap around.
-  assert(!range_fits(18446744073709551615u64, 2, 12), "offset beyond total");
-  assert(!range_fits(4, 18446744073709551615u64, 12), "count that overflows");
+  assert(!range_fits(0xFFFF_FFFF_FFFF_FFFFu64, 2, 12), "offset beyond total");
+  assert(!range_fits(4, 0xFFFF_FFFF_FFFF_FFFFu64, 12), "count that overflows");
   assert(range_fits(12, 0, 12), "empty range at the end");
   assert(!range_fits(13, 0, 12), "empty range past the end");
-  match outer.region(10, 18446744073709551610u64) {
+  match outer.region(10, 0xFFFF_FFFF_FFFF_FFFAu64) {
     Result<ByteReader, ParseError>::Ok(_r) => {
       panic("region accepted an overflowing count");
     }
