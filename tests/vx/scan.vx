@@ -1,0 +1,425 @@
+// Checks the scan API (src/scan.vx) on the generated fixtures: `schema`, `plan` and `explain`.
+// The expected chunk offsets and row counts come from fixtures/generated/manifest.json, which
+// the fixture generator wrote by reading the pages itself. It also checks that a wrong request
+// is `InvalidRequest`, that unsupported files still show their schema, and that chunks cut short
+// are refused before any page is read. Run with scripts/test-vx.sh. It prints "scan: ok".
+import core::ptr;
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::bytes;
+import vinyl::input;
+import vinyl::footer;
+import vinyl::metadata;
+import vinyl::support;
+import vinyl::scan;
+
+const BAD_LENGTH : i32 = 4;
+const UNSUPPORTED : i32 = 6;
+const INVALID_REQUEST : i32 = 8;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn text(s : *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+fn same_text(a : *const i8, b : *const i8) -> bool {
+  let mut i : u64 = 0u64;
+  loop {
+    let x = unsafe { *add(a, i as usize) } as u8;
+    let y = unsafe { *add(b, i as usize) } as u8;
+    if x != y {
+      return false;
+    }
+    if x == 0u8 {
+      return true;
+    }
+    i += 1u64;
+  }
+}
+
+fn open(files : &Files, path : *const i8) -> ParquetScan {
+  match scan(files, &text(path)) {
+    Result<ParquetScan, ParseError>::Ok(s) => {
+      return s;
+    }
+    Result<ParquetScan, ParseError>::Err(e) => {
+      println!("{}: kind {} at {}", text(path), error_kind_code(e.kind), e.offset);
+      panic("a fixture does not open as a scan");
+    }
+  }
+}
+
+fn names1(a : *const i8) -> Vec<String> {
+  let mut v = Vec<String>::new();
+  let _pushed = v.push(text(a));
+  return v;
+}
+
+fn names2(a : *const i8, b : *const i8) -> Vec<String> {
+  let mut v = names1(a);
+  let _pushed = v.push(text(b));
+  return v;
+}
+
+fn planned(s : &ParquetScan, engine : Engine) -> ScanPlan {
+  match s.plan(engine) {
+    Result<ScanPlan, ParseError>::Ok(p) => {
+      return p;
+    }
+    Result<ScanPlan, ParseError>::Err(e) => {
+      println!("plan failed: kind {} at {}: {}", error_kind_code(e.kind), e.offset, text(e.reason));
+      panic("a scan that should plan does not");
+    }
+  }
+}
+
+// The plan of `s` fails with kind `code` and this reason.
+fn plan_fails(s : &ParquetScan, code : i32, reason : *const i8) -> void {
+  match s.plan(Engine::Cpu) {
+    Result<ScanPlan, ParseError>::Ok(_p) => {
+      panic("a scan that should fail planned");
+    }
+    Result<ScanPlan, ParseError>::Err(e) => {
+      if error_kind_code(e.kind) != code || !same_text(e.reason, reason) {
+        println!("kind {}: {}", error_kind_code(e.kind), text(e.reason));
+        panic("a plan failed with the wrong error");
+      }
+    }
+  }
+  return;
+}
+
+fn is_role(role : ColumnRole, want : i32) -> bool {
+  match role {
+    ColumnRole::Output() => {
+      return want == 0;
+    }
+    ColumnRole::FilterOnly() => {
+      return want == 1;
+    }
+    ColumnRole::OutputAndFilter() => {
+      return want == 2;
+    }
+  }
+}
+
+// Planned column `i` is file column `column`, called `name`, with this type and role.
+fn check_column(p : &ScanPlan, i : i32, name : *const i8, column : i32, t : i32, role : i32) -> void {
+  let c = p.columns.get_ref(i);
+  check(c.name == text(name), "a planned column has the wrong name");
+  check(c.column == column, "a planned column is the wrong file column");
+  check(c.physical_type == t, "a planned column has the wrong type");
+  check(is_role(c.role, role), "a planned column has the wrong role");
+}
+
+fn check_schema_columns(s : &ParquetScan) -> void {
+  match s.schema() {
+    Result<Schema, ParseError>::Ok(schema) => {
+      check(schema.columns.len() == 2, "the fixtures have two columns");
+      let id = schema.columns.get_ref(0);
+      check(id.name == text("id") && id.physical_type == TYPE_INT32, "column 0 is id INT32");
+      check(id.repetition == REPETITION_REQUIRED, "id is required");
+      let value = schema.columns.get_ref(1);
+      check(value.name == text("value") && value.physical_type == TYPE_FLOAT, "column 1 is value FLOAT");
+      check(value.repetition == REPETITION_REQUIRED, "value is required");
+    }
+    Result<Schema, ParseError>::Err(_e) => {
+      panic("a fixture schema does not read");
+    }
+  }
+}
+
+// Row group `g` of `p` starts at row `first_row`, has `rows` rows, and its chunks for planned
+// columns 0 and 1 start at `offset0` and `offset1`.
+fn check_row_group(p : &ScanPlan, g : i32, first_row : i64, rows : i64, offset0 : u64, offset1 : u64) -> void {
+  let rg = p.row_groups.get_ref(g);
+  check(rg.row_group == g, "a planned row group has the wrong index");
+  check(rg.first_row == first_row, "a planned row group starts at the wrong row");
+  check(rg.num_rows == rows, "a planned row group has the wrong row count");
+  check(rg.chunks.len() == p.columns.len(), "a planned row group has one chunk per planned column");
+  check(rg.chunks.get(0).offset == offset0, "chunk 0 starts at the wrong byte");
+  check(rg.chunks.get(0).num_values == rows, "chunk 0 has the wrong value count");
+  if p.columns.len() > 1 {
+    check(rg.chunks.get(1).offset == offset1, "chunk 1 starts at the wrong byte");
+  }
+}
+
+// In a plan of every column, the chunks tile the file's data: each ends where the next one in
+// the file starts, and the last ends where the metadata starts.
+fn check_chunks_tile(s : &ParquetScan, p : &ScanPlan) -> void {
+  let mut next : u64 = 4u64;
+  let mut g : i32 = 0;
+  let mut sum : u64 = 0u64;
+  while g < p.row_groups.len() {
+    let rg = p.row_groups.get_ref(g);
+    let mut c : i32 = 0;
+    while c < rg.chunks.len() {
+      let ch = rg.chunks.get(c);
+      if ch.len > 0u64 {
+        check(ch.offset == next, "a column chunk does not start where the one before it ends");
+        next = ch.offset + ch.len;
+      }
+      sum += ch.len;
+      c += 1;
+    }
+    g += 1;
+  }
+  check(next == s.footer.offset, "the last column chunk does not end at the metadata");
+  check(sum == p.read_bytes, "read_bytes is not the sum of the chunk lengths");
+}
+
+fn whole_file_plans(files : &Files) -> void {
+  let s = open(files, "fixtures/generated/multi_page_groups.parquet");
+  check_schema_columns(&s);
+  let p = planned(&s, Engine::Cpu);
+  check(p.num_rows == 1025i64, "multi_page_groups has 1025 rows");
+  check(p.columns.len() == 2, "every column is planned without select");
+  check_column(&p, 0, "id", 0, TYPE_INT32, 0);
+  check_column(&p, 1, "value", 1, TYPE_FLOAT, 0);
+  check(p.output.len() == 2 && p.output.get(0) == 0 && p.output.get(1) == 1, "output is file order");
+  check(p.row_groups.len() == 4, "multi_page_groups has 4 row groups");
+  check_row_group(&p, 0, 0i64, 257i64, 4u64, 1471u64);
+  check_row_group(&p, 1, 257i64, 257i64, 2938u64, 4405u64);
+  check_row_group(&p, 2, 514i64, 257i64, 5872u64, 7339u64);
+  check_row_group(&p, 3, 771i64, 254i64, 8806u64, 10214u64);
+  check_chunks_tile(&s, &p);
+  match p.predicate {
+    Option<Predicate>::Some(_f) => {
+      panic("a scan with no filter planned a predicate");
+    }
+    Option<Predicate>::None() => {}
+  }
+
+  let single = open(files, "fixtures/generated/single.parquet");
+  check_schema_columns(&single);
+  let ps = planned(&single, Engine::AppleGpu);
+  check(ps.num_rows == 1i64 && ps.row_groups.len() == 1, "single has one row in one row group");
+  check_row_group(&ps, 0, 0i64, 1i64, 4u64, 55u64);
+  check_chunks_tile(&single, &ps);
+
+  let edges = open(files, "fixtures/generated/edges.parquet");
+  check_schema_columns(&edges);
+  let pe = planned(&edges, Engine::Cpu);
+  check_row_group(&pe, 0, 0i64, 36i64, 4u64, 244u64);
+  check_chunks_tile(&edges, &pe);
+
+  let empty = open(files, "fixtures/generated/empty.parquet");
+  check_schema_columns(&empty);
+  let p0 = planned(&empty, Engine::Cpu);
+  check(p0.num_rows == 0i64, "empty has no rows");
+  let mut g : i32 = 0;
+  while g < p0.row_groups.len() {
+    check(p0.row_groups.get_ref(g).num_rows == 0i64, "an empty file's row group has no rows");
+    g += 1;
+  }
+}
+
+// The reference cases of fixtures/generated/*.reference.json, as plans.
+fn filtered_plans(files : &Files) -> void {
+  // float_gt_20_project_id: select id, filter value > 20.0 (bits 41a00000).
+  let mut s = open(files, "fixtures/generated/multi_page_groups.parquet");
+  s.select(names1("id"));
+  s.filter(compare(text("value"), CompareOp::Gt, float32_bits(0x41a0_0000u32)));
+  let p = planned(&s, Engine::AppleGpu);
+  check(p.columns.len() == 2, "the filter column is planned as well");
+  check_column(&p, 0, "value", 1, TYPE_FLOAT, 1);
+  check_column(&p, 1, "id", 0, TYPE_INT32, 0);
+  check(p.output.len() == 1 && p.output.get(0) == 1, "only id is output");
+  check_row_group(&p, 3, 771i64, 254i64, 10214u64, 8806u64);
+  match p.predicate {
+    Option<Predicate>::Some(f) => {
+      check(f.column == 0, "the predicate reads planned column 0");
+      check(same_text(op_name(f.op), ">"), "the predicate is >");
+      match f.value {
+        Constant::Float32Bits(b) => {
+          check(b == 0x41a0_0000u32, "the constant keeps its bits");
+        }
+        Constant::Int32(_v) => {
+          panic("a FLOAT constant became an INT32 one");
+        }
+      }
+    }
+    Option<Predicate>::None() => {
+      panic("a filter planned no predicate");
+    }
+  }
+  match float32(20.0f32) {
+    Constant::Float32Bits(b) => {
+      check(b == 0x41a0_0000u32, "float32 keeps the bits of 20.0");
+    }
+    Constant::Int32(_v) => {
+      panic("float32 made an INT32 constant");
+    }
+  }
+
+  // float_gt_zero: every column, filter value > 0.0.
+  let mut z = open(files, "fixtures/generated/edges.parquet");
+  z.filter(compare(text("value"), CompareOp::Gt, float32(0.0f32)));
+  let pz = planned(&z, Engine::Cpu);
+  check_column(&pz, 0, "value", 1, TYPE_FLOAT, 2);
+  check_column(&pz, 1, "id", 0, TYPE_INT32, 0);
+  check(pz.output.len() == 2 && pz.output.get(0) == 1 && pz.output.get(1) == 0, "output keeps file order");
+
+  // no_matches: every column, filter id > 2147483647.
+  let mut n = open(files, "fixtures/generated/single.parquet");
+  n.select(names2("value", "id"));
+  n.filter(compare(text("id"), CompareOp::Gt, int32(2147483647)));
+  let pn = planned(&n, Engine::Cpu);
+  check_column(&pn, 0, "id", 0, TYPE_INT32, 2);
+  check_column(&pn, 1, "value", 1, TYPE_FLOAT, 0);
+  check(pn.output.len() == 2 && pn.output.get(0) == 1 && pn.output.get(1) == 0, "output is select order");
+}
+
+fn wrong_requests(files : &Files) -> void {
+  let path = "fixtures/generated/single.parquet";
+  let mut a = open(files, path);
+  a.select(names1("temperature"));
+  plan_fails(&a, INVALID_REQUEST, "select names a column the file does not have");
+
+  let mut b = open(files, path);
+  b.select(names2("id", "id"));
+  plan_fails(&b, INVALID_REQUEST, "select names a column twice");
+
+  let mut c = open(files, path);
+  c.select(Vec<String>::new());
+  plan_fails(&c, INVALID_REQUEST, "select names no columns");
+
+  let mut d = open(files, path);
+  d.filter(compare(text("temperature"), CompareOp::Gt, int32(1)));
+  plan_fails(&d, INVALID_REQUEST, "filter names a column the file does not have");
+
+  let mut e = open(files, path);
+  e.filter(compare(text("value"), CompareOp::Gt, int32(20)));
+  plan_fails(&e, INVALID_REQUEST, "the filter constant's type is not the column's type");
+
+  let mut f = open(files, path);
+  f.filter(compare(text("id"), CompareOp::Gt, float32(1.0f32)));
+  plan_fails(&f, INVALID_REQUEST, "the filter constant's type is not the column's type");
+
+  let mut g = open(files, path);
+  g.filter(compare(text("id"), CompareOp::Gt, int32(1)));
+  g.filter(compare(text("id"), CompareOp::Lt, int32(9)));
+  plan_fails(&g, UNSUPPORTED, "more than one comparison needs combined predicates (future backlog)");
+}
+
+// An unsupported file still shows its schema, and `explain` reports why it cannot be read.
+fn unsupported_files(files : &Files) -> void {
+  let s = open(files, "fixtures/generated/unsupported/int64.parquet");
+  match s.schema() {
+    Result<Schema, ParseError>::Ok(schema) => {
+      let mut found = false;
+      let mut i : i32 = 0;
+      while i < schema.columns.len() {
+        if schema.columns.get_ref(i).physical_type == TYPE_INT64 {
+          found = true;
+        }
+        i += 1;
+      }
+      check(found, "the int64 fixture shows an INT64 column");
+    }
+    Result<Schema, ParseError>::Err(_e) => {
+      panic("the schema of an INT64 file does not read");
+    }
+  }
+  plan_fails(&s, UNSUPPORTED, "INT64 columns need milestone 2");
+  match s.explain(Engine::AppleGpu) {
+    Result<String, ParseError>::Ok(t) => {
+      let want = text("engine: apple_gpu\nunsupported: INT64 columns need milestone 2 (byte ");
+      check(t.len() > want.len(), "explain of an unsupported file says why");
+      match t.byte_range(0, want.len()) {
+        Result<String, Utf8Error>::Ok(head) => {
+          check(head == want, "explain of an unsupported file starts with the reason");
+        }
+        Result<String, Utf8Error>::Err(_e) => {
+          panic("explain text is not UTF-8");
+        }
+      }
+    }
+    Result<String, ParseError>::Err(_e) => {
+      panic("explain of an unsupported file failed");
+    }
+  }
+
+  let nullable = open(files, "fixtures/generated/unsupported/nullable.parquet");
+  match nullable.schema() {
+    Result<Schema, ParseError>::Ok(schema) => {
+      let mut found = false;
+      let mut i : i32 = 0;
+      while i < schema.columns.len() {
+        if schema.columns.get_ref(i).repetition == REPETITION_OPTIONAL {
+          found = true;
+        }
+        i += 1;
+      }
+      check(found, "the nullable fixture shows an optional column");
+    }
+    Result<Schema, ParseError>::Err(_e) => {
+      panic("the schema of a nullable file does not read");
+    }
+  }
+
+  let nested = open(files, "fixtures/generated/unsupported/nested_list.parquet");
+  match nested.schema() {
+    Result<Schema, ParseError>::Ok(_schema) => {
+      panic("a nested schema read as flat");
+    }
+    Result<Schema, ParseError>::Err(e) => {
+      check(error_kind_code(e.kind) == UNSUPPORTED, "a nested schema is Unsupported");
+    }
+  }
+}
+
+fn explain_text(files : &Files) -> void {
+  let mut s = open(files, "fixtures/generated/single.parquet");
+  s.select(names1("id"));
+  s.filter(compare(text("value"), CompareOp::Gt, float32_bits(0x41a0_0000u32)));
+  let p = planned(&s, Engine::Cpu);
+  let mut want = text("engine: cpu\nrows: 1 in 1 row groups\n");
+  want.push_str(&text("decode value FLOAT: filter only\ndecode id INT32: output\n"));
+  want.push_str(&text("filter: value > float bits 41a00000\noutput: id\nread: "));
+  want.push_str(&p.read_bytes.to_string());
+  want.push_str(&text(" bytes in 2 column chunks\n"));
+  match s.explain(Engine::Cpu) {
+    Result<String, ParseError>::Ok(t) => {
+      if !(t == want) {
+        println!("{}", t);
+        panic("explain gave the wrong text");
+      }
+    }
+    Result<String, ParseError>::Err(_e) => {
+      panic("explain failed");
+    }
+  }
+  return;
+}
+
+// Two malformed fixtures keep a valid footer but cut the pages short. The plan refuses them
+// from the chunk ranges alone, before any page is read.
+fn short_chunks(files : &Files) -> void {
+  let a = open(files, "fixtures/generated/malformed/truncated_page_header.parquet");
+  plan_fails(&a, BAD_LENGTH, "a column chunk lies outside the file's data");
+  let b = open(files, "fixtures/generated/malformed/truncated_payload.parquet");
+  plan_fails(&b, BAD_LENGTH, "a column chunk lies outside the file's data");
+  return;
+}
+
+fn main(root : Root) -> i32 {
+  let files = &root.files;
+  whole_file_plans(files);
+  filtered_plans(files);
+  wrong_requests(files);
+  unsupported_files(files);
+  explain_text(files);
+  short_chunks(files);
+  println!("scan: ok");
+  return 0;
+}

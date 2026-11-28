@@ -1,0 +1,22 @@
+// A program imports `std::vec`, which imports `core::iter`, and a package that declares
+// `struct Scan`. Run it with the package:
+//
+//   scripts/vxc --package p=repros/import_name_clash --run repros/import_name_clash.vx
+//
+// Expected: a way to name the package's `Scan` (`p::reader::Scan`, or
+// `import p::reader as r` and `r::Scan`), and the program prints "3". Actual: "`Scan` is
+// declared by both `core::iter::adapters` and `p::reader`, and this module sees both through
+// its imports". `p::reader::Scan` parses as a type but does not resolve (E3029), and `import`
+// takes no `as` and no list of names, so the program cannot choose one.
+import std::vec;
+import p::reader;
+
+fn rows(s : &Scan) -> i64 {
+  return s.rows;
+}
+
+fn main() -> i32 {
+  let s = new_scan();
+  println!("{}", rows(&s));
+  return 0;
+}
