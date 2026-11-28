@@ -29,6 +29,7 @@ moved to [FIXED](#fixed).
 | F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator, and so does a program that declares a bridge call `std::fs` now declares. Vx#3547. |
 | F13: `Result` with a large error type | A non-inlined call returning a `Result` with a 40-byte error costs about 11x a plain return (Rust: 3x, the same as a small `Result`); worked around in Vinyl with sticky errors (the Thrift skip went from 130 ms to 14.4 ms, the metadata decode from 45 ms to 19.5 ms). Vx#4138. |
 | F14: Private constants | A `const` is visible in every file, and `pub const` does not parse: two files cannot each have a private constant of one name (E6012). No Vx issue for constants. |
+| F15: Imported names that clash | Two imported modules that declare one top-level name make it unusable in the importer, and no syntax picks one: no qualified path, no `import ... as`. The standard library's `core::iter` `Scan` reaches every file that imports `std::vec`. Worked around by naming the type `ParquetScan`. Vx#1468, Vx#781. |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices, and has no `reserve` or `set_len`
 
@@ -360,6 +361,38 @@ moved to [FIXED](#fixed).
   records that item visibility was absent; it was written before `pub fn` existed.
 - **Suggested change:** make a `const` private to its file unless it is `pub` or `pkg`, as
   for functions.
+
+### F15. Two imported modules that declare one name: the importer cannot choose one
+
+- **Revision:** `c1c1398dd8ad`, found while writing `src/scan.vx`.
+- **Reproducer:** `repros/import_name_clash.vx` with `repros/import_name_clash/reader.vx`:
+
+  ```sh
+  scripts/vxc --package p=repros/import_name_clash --run repros/import_name_clash.vx
+  ```
+
+- **Expected:** a way to name the package's `Scan`, such as `p::reader::Scan` or
+  `import p::reader as r`. The program prints `3`.
+- **Actual:** "`Scan` is declared by both `core::iter::adapters` and `p::reader`, and this
+  module sees both through its imports", on both code generators. Every top-level name shares
+  one namespace. The compiler renames all copies but one (`src/name_clashes.rs`). A module
+  sees its own copy first, so `src/scan.vx` compiles. But a module that imports two copies
+  cannot use the name. `std::vec` imports `core::iter`, so the standard library's
+  `struct Scan<I, St, F>` reaches every file that imports `std::vec`. `p::reader::Scan` parses
+  as a type but does not resolve (E3029). `import p::reader as r` does not parse (E1001), and
+  `import` takes no list of names. Only the internal name `p_reader__Scan` would work.
+- **Workaround:** give public types names the standard library does not use. The scan struct
+  is `ParquetScan`. Other common names (`Schema`, `Column`, `Batch`) can clash the same way
+  when Vx or a later package declares them.
+- **Issue:** [Vx#1468](https://github.com/vx-lang/Vx/issues/1468), open: "Two imported modules
+  that declare the same name: a program cannot choose one". It waits for a language decision
+  between `import a::b as x` and path-qualified names. Path-qualified calls, `use` and inline
+  `mod` are [Vx#781](https://github.com/vx-lang/Vx/issues/781), open. Related:
+  [Vx#3992](https://github.com/vx-lang/Vx/issues/3992), open (a private function of an
+  imported file still takes part in the clash check).
+- **Suggested change:** resolve a qualified type path such as `p::reader::Scan` to the copy
+  that `src/name_clashes.rs` already renamed. The type path parses today. Then `import ... as`
+  can follow.
 
 ## Verification notes
 

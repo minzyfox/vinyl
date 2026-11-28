@@ -1,0 +1,748 @@
+// The scan API: describe a read, inspect its schema, and plan it, without decoding values.
+//
+//   let mut s = scan(files, &path)?;        // reads and checks the footer only
+//   s.select(names);                        // output columns, in this order
+//   s.filter(compare(name, CompareOp::Gt, float32(20.0f32)));
+//   let schema = s.schema()?;               // names and types, from the footer
+//   let plan = s.plan(Engine::Cpu)?;        // the work, checked against the engine
+//   let text = s.explain(Engine::AppleGpu)?;
+//
+// `select` and `filter` only record the request. `plan` checks it: an unknown column, a
+// repeated column or a constant of the wrong type is `InvalidRequest`. A file or a request
+// that milestone 1 cannot read is `Unsupported`. The plan holds byte ranges of column chunks,
+// checked against the file, but no page is read here.
+//
+// The plan decodes the filter column first and the other output columns after it, as Polars
+// does. A filter column that is not selected is decoded for the filter only and is not output.
+// Each row group of the plan is a row range of the file. Later pruning removes row groups and
+// adds row masks; milestone 1 keeps every row group.
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::bytes;
+import vinyl::input;
+import vinyl::footer;
+import vinyl::metadata;
+import vinyl::support;
+
+// Where a scan runs. Both engines read the same plan.
+enum Engine {
+  Cpu,
+  AppleGpu,
+}
+
+impl Copy for Engine {}
+
+enum CompareOp {
+  Eq,
+  Ne,
+  Lt,
+  Le,
+  Gt,
+  Ge,
+}
+
+impl Copy for CompareOp {}
+
+// The constant of a comparison. A FLOAT constant keeps its bits, so -0.0 and NaN payloads stay
+// exact.
+enum Constant {
+  Int32(i32),
+  Float32Bits(u32),
+}
+
+impl Copy for Constant {}
+
+pub fn int32(v : i32) -> Constant {
+  return Constant::Int32(v);
+}
+
+pub fn float32(v : f32) -> Constant {
+  return Constant::Float32Bits(v.to_bits());
+}
+
+pub fn float32_bits(bits : u32) -> Constant {
+  return Constant::Float32Bits(bits);
+}
+
+// `column op value`, as the caller wrote it. `plan` resolves the column.
+struct Comparison {
+  column : String,
+  op : CompareOp,
+  value : Constant,
+}
+
+pub fn compare(column : String, op : CompareOp, value : Constant) -> Comparison {
+  return Comparison {
+    column: column, op: op, value: value
+  };
+}
+
+// One column of the file's schema.
+struct SchemaColumn {
+  name : String,
+  // The Parquet physical type and repetition, with the values of parquet.thrift.
+  physical_type : i32,
+  repetition : i32,
+}
+
+struct Schema {
+  columns : Vec<SchemaColumn>,
+}
+
+// Why the plan decodes a column.
+enum ColumnRole {
+  // The column is output and the filter does not read it.
+  Output,
+  // The filter reads the column, and it is not output.
+  FilterOnly,
+  // The filter reads the column, and it is output.
+  OutputAndFilter,
+}
+
+impl Copy for ColumnRole {}
+
+struct PlannedColumn {
+  name : String,
+  // The column's position among the file's columns, and in each row group's chunks.
+  column : i32,
+  physical_type : i32,
+  role : ColumnRole,
+}
+
+// The filter, resolved. `column` is an index into `ScanPlan::columns`.
+struct Predicate {
+  column : i32,
+  op : CompareOp,
+  value : Constant,
+}
+
+impl Copy for Predicate {}
+
+// The bytes of one column chunk: its pages, from the first page header on.
+struct ChunkRange {
+  offset : u64,
+  len : u64,
+  num_values : i64,
+}
+
+impl Copy for ChunkRange {}
+
+// One row group to read: rows `first_row .. first_row + num_rows` of the file.
+struct PlannedRowGroup {
+  row_group : i32,
+  first_row : i64,
+  num_rows : i64,
+  // One range for each column of `ScanPlan::columns`, in the same order.
+  chunks : Vec<ChunkRange>,
+}
+
+struct ScanPlan {
+  engine : Engine,
+  // The columns to decode, in decode order: the filter column first.
+  columns : Vec<PlannedColumn>,
+  // The output columns in the order the caller selected them, as indices into `columns`.
+  output : Vec<i32>,
+  predicate : Option<Predicate>,
+  row_groups : Vec<PlannedRowGroup>,
+  num_rows : i64,
+  // The bytes of every planned column chunk.
+  read_bytes : u64,
+}
+
+// A scan of one local file. It owns the file and the footer. `meta` borrows the footer's bytes.
+// Not called `Scan`: `core::iter` declares one, and a file that imports both could not use it
+// (docs/FRICTION.md, F15).
+struct ParquetScan {
+  file : LocalFile,
+  footer : Footer,
+  meta : FileMetaData,
+  // False until `select` is called: then every column is output, in file order.
+  selected : bool,
+  names : Vec<String>,
+  filters : Vec<Comparison>,
+}
+
+// Open `path`, read its footer and decode the metadata. No column chunk is read.
+pub fn scan(files : &Files, path : &String) -> Result<ParquetScan, ParseError> {
+  let file = open_local(files, path)?;
+  return scan_file(file);
+}
+
+// A scan of a file that is already open.
+pub fn scan_file(file : LocalFile) -> Result<ParquetScan, ParseError> {
+  let mut f = file;
+  let footer = read_footer(&mut f)?;
+  let meta = read_file_meta_data(&footer)?;
+  return Result<ParquetScan, ParseError>::Ok(ParquetScan {
+    file: f, footer: footer, meta: meta, selected: false, names: Vec<String>::new(),
+    filters: Vec<Comparison>::new()
+  });
+}
+
+fn invalid(reason : *const i8) -> ParseError {
+  return parse_error(ErrorKind::InvalidRequest, 0u64, reason);
+}
+
+fn text(s : *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+// True when the bytes of `name` are the bytes of `s`.
+fn name_is(name : ByteReader, s : &String) -> bool {
+  let mut r = name;
+  if r.remaining() != s.len() as u64 {
+    return false;
+  }
+  let mut i : i32 = 0;
+  while r.remaining() > 0 {
+    let b = match r.read_u8() {
+      Result<u8, ParseError>::Ok(v) => {
+        v
+      }
+      Result<u8, ParseError>::Err(_e) => {
+        return false;
+      }
+    };
+    if b != s.byte(i) {
+      return false;
+    }
+    i += 1;
+  }
+  return true;
+}
+
+// A copy of a name from the footer. A name that is not UTF-8 is `Malformed`.
+fn name_string(name : ByteReader, offset : u64) -> Result<String, ParseError> {
+  let mut r = name;
+  let mut bytes = Vec<u8>::new();
+  while r.remaining() > 0 {
+    let _pushed = bytes.push(r.read_u8()?);
+  }
+  match String::from_utf8(&bytes) {
+    Result<String, Utf8Error>::Ok(s) => {
+      return Result<String, ParseError>::Ok(s);
+    }
+    Result<String, Utf8Error>::Err(_e) => {
+      return Result<String, ParseError>::Err(
+      parse_error(ErrorKind::Malformed, offset, "a column name is not UTF-8")
+      );
+    }
+  }
+}
+
+// True when `value` is a constant of physical type `t`.
+fn constant_fits(value : Constant, t : i32) -> bool {
+  match value {
+    Constant::Int32(_v) => {
+      return t == TYPE_INT32;
+    }
+    Constant::Float32Bits(_b) => {
+      return t == TYPE_FLOAT;
+    }
+  }
+}
+
+// True when `engine` decodes and filters columns of physical type `t`. Milestone 1 gives both
+// engines the same scope: required INT32 and FLOAT, PLAIN, uncompressed V1 pages. `check_file`
+// and `check_page` refuse the rest for every engine. This table is where the engines will
+// differ, for example on DOUBLE.
+fn engine_reads(engine : Engine, t : i32) -> bool {
+  match engine {
+    Engine::Cpu() => {
+      return t == TYPE_INT32 || t == TYPE_FLOAT;
+    }
+    Engine::AppleGpu() => {
+      return t == TYPE_INT32 || t == TYPE_FLOAT;
+    }
+  }
+}
+
+pub fn engine_name(engine : Engine) -> *const i8 {
+  match engine {
+    Engine::Cpu() => {
+      return "cpu";
+    }
+    Engine::AppleGpu() => {
+      return "apple_gpu";
+    }
+  }
+}
+
+pub fn op_name(op : CompareOp) -> *const i8 {
+  match op {
+    CompareOp::Eq() => {
+      return "==";
+    }
+    CompareOp::Ne() => {
+      return "!=";
+    }
+    CompareOp::Lt() => {
+      return "<";
+    }
+    CompareOp::Le() => {
+      return "<=";
+    }
+    CompareOp::Gt() => {
+      return ">";
+    }
+    CompareOp::Ge() => {
+      return ">=";
+    }
+  }
+}
+
+pub fn type_name(t : i32) -> *const i8 {
+  if t == TYPE_BOOLEAN {
+    return "BOOLEAN";
+  }
+  if t == TYPE_INT32 {
+    return "INT32";
+  }
+  if t == TYPE_INT64 {
+    return "INT64";
+  }
+  if t == TYPE_INT96 {
+    return "INT96";
+  }
+  if t == TYPE_FLOAT {
+    return "FLOAT";
+  }
+  if t == TYPE_DOUBLE {
+    return "DOUBLE";
+  }
+  if t == TYPE_BYTE_ARRAY {
+    return "BYTE_ARRAY";
+  }
+  if t == TYPE_FIXED_LEN_BYTE_ARRAY {
+    return "FIXED_LEN_BYTE_ARRAY";
+  }
+  return "UNKNOWN";
+}
+
+fn role_name(role : ColumnRole) -> *const i8 {
+  match role {
+    ColumnRole::Output() => {
+      return "output";
+    }
+    ColumnRole::FilterOnly() => {
+      return "filter only";
+    }
+    ColumnRole::OutputAndFilter() => {
+      return "output and filter";
+    }
+  }
+}
+
+fn hex_digit(v : u32) -> u8 {
+  if v < 10u32 {
+    return 48u8 + v as u8;
+  }
+  return 87u8 + v as u8;
+}
+
+// `bits` as 8 lowercase hexadecimal digits, as the fixture references write FLOAT values.
+fn hex32(bits : u32) -> String {
+  let mut bytes = Vec<u8>::new();
+  let mut shift : u32 = 28u32;
+  loop {
+    let _pushed = bytes.push(hex_digit((bits >> shift) & 15u32));
+    if shift == 0u32 {
+      break;
+    }
+    shift -= 4u32;
+  }
+  match String::from_utf8(&bytes) {
+    Result<String, Utf8Error>::Ok(s) => {
+      return s;
+    }
+    Result<String, Utf8Error>::Err(_e) => {
+      panic("hex digits are ASCII");
+    }
+  }
+}
+
+fn constant_text(value : Constant) -> String {
+  match value {
+    Constant::Int32(v) => {
+      return v.to_string();
+    }
+    Constant::Float32Bits(b) => {
+      let mut s = text("float bits ");
+      s.push_str(&hex32(b));
+      return s;
+    }
+  }
+}
+
+impl ParquetScan {
+  // Output these columns, in this order. A later call replaces the list.
+  pub fn select(self : &mut ParquetScan, names : Vec<String>) -> void {
+    self.selected = true;
+    self.names = names;
+  }
+
+  // Keep the rows where `c` holds. Milestone 1 plans one comparison.
+  pub fn filter(self : &mut ParquetScan, c : Comparison) -> void {
+    let _pushed = self.filters.push(c);
+  }
+
+  pub fn num_rows(self : &ParquetScan) -> i64 {
+    return self.meta.num_rows;
+  }
+
+  // The leaf columns of a flat schema, from the footer alone. It works for files that `plan`
+  // refuses, such as one with INT64 or optional columns, so they can still be inspected. A
+  // nested schema is `Unsupported`.
+  pub fn schema(self : &ParquetScan) -> Result<Schema, ParseError> {
+    let n = self.meta.schema.len();
+    if n == 0 {
+      return Result<Schema, ParseError>::Err(
+      parse_error(ErrorKind::Malformed, 0u64, "the schema has no root element")
+      );
+    }
+    let root = self.meta.schema.get(0);
+    let children = match root.num_children {
+      Option<i32>::Some(c) => {
+        c
+      }
+      Option<i32>::None() => {
+        0
+      }
+    };
+    let mut columns = Vec<SchemaColumn>::new();
+    let mut i : i32 = 1;
+    while i < n {
+      let e = self.meta.schema.get(i);
+      let nested = match e.num_children {
+        Option<i32>::Some(c) => {
+          c > 0
+        }
+        Option<i32>::None() => {
+          false
+        }
+      };
+      let t = match e.physical_type {
+        Option<i32>::Some(t) => {
+          t
+        }
+        Option<i32>::None() => {
+          -1
+        }
+      };
+      if nested || t < 0 {
+        return Result<Schema, ParseError>::Err(
+        parse_error(ErrorKind::Unsupported, e.offset, "nested columns need a later milestone")
+        );
+      }
+      let rep = match e.repetition {
+        Option<i32>::Some(r) => {
+          r
+        }
+        Option<i32>::None() => {
+          return Result<Schema, ParseError>::Err(
+          parse_error(ErrorKind::Malformed, e.offset, "a column has no repetition_type")
+          );
+        }
+      };
+      let _pushed = columns.push(SchemaColumn {
+        name: name_string(e.name, e.offset)?, physical_type: t, repetition: rep
+      });
+      i += 1;
+    }
+    if children != n - 1 {
+      return Result<Schema, ParseError>::Err(
+      parse_error(ErrorKind::Malformed, root.offset, "the root's num_children does not match the schema")
+      );
+    }
+    return Result<Schema, ParseError>::Ok(Schema {
+      columns: columns
+    });
+  }
+
+  // The index of the file column called `name`, or -1.
+  fn find_column(self : &ParquetScan, name : &String) -> i32 {
+    let mut i : i32 = 1;
+    while i < self.meta.schema.len() {
+      if name_is(self.meta.schema.get_ref(i).name, name) {
+        return i - 1;
+      }
+      i += 1;
+    }
+    return -1;
+  }
+
+  // The file columns to output, in output order.
+  fn output_columns(self : &ParquetScan) -> Result<Vec<i32>, ParseError> {
+    let mut out = Vec<i32>::new();
+    if !self.selected {
+      let mut c : i32 = 0;
+      while c < self.meta.schema.len() - 1 {
+        let _pushed = out.push(c);
+        c += 1;
+      }
+      return Result<Vec<i32>, ParseError>::Ok(out);
+    }
+    if self.names.len() == 0 {
+      return Result<Vec<i32>, ParseError>::Err(invalid("select names no columns"));
+    }
+    let mut k : i32 = 0;
+    while k < self.names.len() {
+      let c = self.find_column(self.names.get_ref(k));
+      if c < 0 {
+        return Result<Vec<i32>, ParseError>::Err(invalid("select names a column the file does not have"));
+      }
+      let mut j : i32 = 0;
+      while j < out.len() {
+        if out.get(j) == c {
+          return Result<Vec<i32>, ParseError>::Err(invalid("select names a column twice"));
+        }
+        j += 1;
+      }
+      let _pushed = out.push(c);
+      k += 1;
+    }
+    return Result<Vec<i32>, ParseError>::Ok(out);
+  }
+
+  // Check the request, the file and the engine, and plan the work. Reads no page.
+  pub fn plan(self : &ParquetScan, engine : Engine) -> Result<ScanPlan, ParseError> {
+    let m = &self.meta;
+    let _supported = check_file(m)?;
+    let outputs = self.output_columns()?;
+    if self.filters.len() > 1 {
+      return Result<ScanPlan, ParseError>::Err(
+      parse_error(ErrorKind::Unsupported, 0u64, "more than one comparison needs combined predicates (future backlog)")
+      );
+    }
+
+    // The decode order: the filter column, then the other output columns.
+    let mut file_columns = Vec<i32>::new();
+    let mut predicate = Option<Predicate>::None();
+    let mut filter_column : i32 = -1;
+    if self.filters.len() == 1 {
+      let f = self.filters.get_ref(0);
+      filter_column = self.find_column(&f.column);
+      if filter_column < 0 {
+        return Result<ScanPlan, ParseError>::Err(invalid("filter names a column the file does not have"));
+      }
+      let t = match m.schema.get(filter_column + 1).physical_type {
+        Option<i32>::Some(t) => {
+          t
+        }
+        Option<i32>::None() => {
+          -1
+        }
+      };
+      if !constant_fits(f.value, t) {
+        return Result<ScanPlan, ParseError>::Err(invalid("the filter constant's type is not the column's type"));
+      }
+      let _pushed = file_columns.push(filter_column);
+      predicate = Option<Predicate>::Some(Predicate {
+        column: 0, op: f.op, value: f.value
+      });
+    }
+    let mut k : i32 = 0;
+    while k < outputs.len() {
+      if outputs.get(k) != filter_column {
+        let _pushed = file_columns.push(outputs.get(k));
+      }
+      k += 1;
+    }
+
+    let mut columns = Vec<PlannedColumn>::new();
+    let mut i : i32 = 0;
+    while i < file_columns.len() {
+      let c = file_columns.get(i);
+      let e = m.schema.get(c + 1);
+      let t = match e.physical_type {
+        Option<i32>::Some(t) => {
+          t
+        }
+        Option<i32>::None() => {
+          -1
+        }
+      };
+      if !engine_reads(engine, t) {
+        return Result<ScanPlan, ParseError>::Err(
+        parse_error(ErrorKind::Unsupported, e.offset, "the engine does not read this column's type")
+        );
+      }
+      let mut is_output = false;
+      let mut j : i32 = 0;
+      while j < outputs.len() {
+        if outputs.get(j) == c {
+          is_output = true;
+        }
+        j += 1;
+      }
+      let role = if c != filter_column {
+        ColumnRole::Output
+      } else if is_output {
+        ColumnRole::OutputAndFilter
+      } else {
+        ColumnRole::FilterOnly
+      };
+      let _pushed = columns.push(PlannedColumn {
+        name: name_string(e.name, e.offset)?, column: c, physical_type: t, role: role
+      });
+      i += 1;
+    }
+
+    let mut output = Vec<i32>::new();
+    k = 0;
+    while k < outputs.len() {
+      let mut j : i32 = 0;
+      while j < file_columns.len() {
+        if file_columns.get(j) == outputs.get(k) {
+          let _pushed = output.push(j);
+        }
+        j += 1;
+      }
+      k += 1;
+    }
+
+    // Column chunks lie between the opening magic and the metadata.
+    let data_end = self.footer.offset;
+    let mut row_groups = Vec<PlannedRowGroup>::new();
+    let mut first_row : i64 = 0;
+    let mut read_bytes : u64 = 0u64;
+    let mut g : i32 = 0;
+    while g < m.row_groups.len() {
+      let rg = m.row_groups.get_ref(g);
+      if rg.num_rows < 0 {
+        return Result<ScanPlan, ParseError>::Err(
+        parse_error(ErrorKind::BadLength, rg.offset, "a row group has a negative num_rows")
+        );
+      }
+      let mut chunks = Vec<ChunkRange>::new();
+      let mut i2 : i32 = 0;
+      while i2 < file_columns.len() {
+        let chunk = rg.columns.get(file_columns.get(i2));
+        let cm = match chunk.meta_data {
+          Option<ColumnMetaData>::Some(cm) => {
+            cm
+          }
+          Option<ColumnMetaData>::None() => {
+            return Result<ScanPlan, ParseError>::Err(
+            parse_error(ErrorKind::Malformed, chunk.offset, "a column chunk has no meta_data")
+            );
+          }
+        };
+        // A chunk with no values and no bytes has no pages. pyarrow writes 0 as its
+        // data_page_offset, inside the opening magic, so its offset is not checked.
+        let no_pages = cm.num_values == 0 && cm.total_compressed_size == 0;
+        if !no_pages && (cm.data_page_offset < 4 || cm.total_compressed_size < 0 ||
+        !range_fits(cm.data_page_offset as u64, cm.total_compressed_size as u64, data_end)) {
+          return Result<ScanPlan, ParseError>::Err(
+          parse_error(ErrorKind::BadLength, chunk.offset, "a column chunk lies outside the file's data")
+          );
+        }
+        if cm.num_values != rg.num_rows {
+          return Result<ScanPlan, ParseError>::Err(
+          parse_error(ErrorKind::Malformed, chunk.offset, "a required column chunk's num_values is not its row group's num_rows")
+          );
+        }
+        let _pushed = chunks.push(ChunkRange {
+          offset: cm.data_page_offset as u64, len: cm.total_compressed_size as u64, num_values: cm.num_values
+        });
+        read_bytes += cm.total_compressed_size as u64;
+        i2 += 1;
+      }
+      let _pushed = row_groups.push(PlannedRowGroup {
+        row_group: g, first_row: first_row, num_rows: rg.num_rows, chunks: chunks
+      });
+      first_row += rg.num_rows;
+      g += 1;
+    }
+    if first_row != m.num_rows {
+      return Result<ScanPlan, ParseError>::Err(
+      parse_error(ErrorKind::Malformed, 0u64, "the row groups' num_rows do not add up to the file's num_rows")
+      );
+    }
+    return Result<ScanPlan, ParseError>::Ok(ScanPlan {
+      engine: engine, columns: columns, output: output, predicate: predicate, row_groups: row_groups,
+      num_rows: first_row, read_bytes: read_bytes
+    });
+  }
+
+  // The plan as text, for a person. A file or request that milestone 1 cannot read gives the
+  // reason as text, not an error: reporting what is unsupported is what `explain` is for. Other
+  // errors (I/O, malformed metadata, a wrong request) are returned.
+  pub fn explain(self : &ParquetScan, engine : Engine) -> Result<String, ParseError> {
+    let mut s = text("engine: ");
+    s.push_str(&text(engine_name(engine)));
+    s.push_str(&text("\n"));
+    match self.plan(engine) {
+      Result<ScanPlan, ParseError>::Ok(p) => {
+        s.push_str(&p.describe());
+        return Result<String, ParseError>::Ok(s);
+      }
+      Result<ScanPlan, ParseError>::Err(e) => {
+        if error_kind_code(e.kind) != error_kind_code(ErrorKind::Unsupported) {
+          return Result<String, ParseError>::Err(e);
+        }
+        s.push_str(&text("unsupported: "));
+        s.push_str(&text(e.reason));
+        s.push_str(&text(" (byte "));
+        s.push_str(&e.offset.to_string());
+        s.push_str(&text(")\n"));
+        return Result<String, ParseError>::Ok(s);
+      }
+    }
+  }
+}
+
+impl ScanPlan {
+  // The plan, one fact per line. `explain` adds the engine line first.
+  pub fn describe(self : &ScanPlan) -> String {
+    let mut s = text("rows: ");
+    s.push_str(&self.num_rows.to_string());
+    s.push_str(&text(" in "));
+    s.push_str(&self.row_groups.len().to_string());
+    s.push_str(&text(" row groups\n"));
+    let mut i : i32 = 0;
+    while i < self.columns.len() {
+      let c = self.columns.get_ref(i);
+      s.push_str(&text("decode "));
+      s.push_str(&c.name);
+      s.push_str(&text(" "));
+      s.push_str(&text(type_name(c.physical_type)));
+      s.push_str(&text(": "));
+      s.push_str(&text(role_name(c.role)));
+      s.push_str(&text("\n"));
+      i += 1;
+    }
+    match self.predicate {
+      Option<Predicate>::Some(p) => {
+        s.push_str(&text("filter: "));
+        s.push_str(&self.columns.get_ref(p.column).name);
+        s.push_str(&text(" "));
+        s.push_str(&text(op_name(p.op)));
+        s.push_str(&text(" "));
+        s.push_str(&constant_text(p.value));
+        s.push_str(&text("\n"));
+      }
+      Option<Predicate>::None() => {
+        s.push_str(&text("filter: none\n"));
+      }
+    }
+    s.push_str(&text("output:"));
+    i = 0;
+    while i < self.output.len() {
+      s.push_str(&text(" "));
+      s.push_str(&self.columns.get_ref(self.output.get(i)).name);
+      i += 1;
+    }
+    s.push_str(&text("\n"));
+    s.push_str(&text("read: "));
+    s.push_str(&self.read_bytes.to_string());
+    s.push_str(&text(" bytes in "));
+    s.push_str(&(self.row_groups.len() * self.columns.len()).to_string());
+    s.push_str(&text(" column chunks\n"));
+    return s;
+  }
+}

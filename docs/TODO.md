@@ -170,29 +170,91 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
       fixtures with Apache Thrift's decode, checked against pyarrow; the corpus walk compares
       211 footers by digest; `tests/vx/metadata_footers.vx` cuts and mutates 8 footers. A scan
       must run `check_file` and `check_page` before it reads page data.
+- [ ] Accept an empty list header with element type 0. fastparquet writes an empty optional
+      list (an empty `key_value_metadata`, for example) as the single byte `0x00`. That is a
+      count of 0 with element type 0, and `CompactReader::list_header` in `src/thrift.vx`
+      refuses it as `Malformed` (`is_value_kind` accepts 1 to 12). Polars accepts element
+      type 0 when the count is 0 ([polars.md](references/polars.md#9-quirks-of-real-world-files)).
+      Keep refusing type 0 when the count is nonzero. Done when a fixture written by pinned
+      fastparquet with an empty optional list decodes, a hand-written `0x00` list header passes
+      and `0x10` still fails, and the corpus walk and mutation tests still pass.
+
+### Test harness
+
+Today four suites run separately: `scripts/test-vx.sh` (10 files, each flat, AST and
+`-O3`, about 2 minutes), `scripts/test-thrift-corpus.sh` (needs the fetched corpus), the
+Python fixture and inventory tests (pinned pyarrow through `uv`), and the GPU and
+file-input probes. Nothing runs them together, and no test reads page data.
+
+- [ ] Add `scripts/test-all.sh` that runs the Vx tests, the corpus walk (fetching the
+      pinned corpus if absent) and the Python tests, and fails if any fails. Give it and
+      `test-vx.sh` a fast flat-only mode for edits; keep all three modes before a PR.
+- [ ] Add end-to-end tests that compare projected and filtered output with the
+      `scripts/dump-parquet-reference.py` references, exact FLOAT bits included, for every
+      initial-scope fixture. `tests/vx/scan.vx` covers `schema()` and the plans of the
+      reference cases; the values need page decoding and `collect`.
+- [ ] Turn the Apple GPU probe into regression tests once an `apple_gpu` engine path
+      exists. Each test must confirm Metal dispatch, not only matching values.
+- [ ] Decide whether to run the suites in CI. Metal tests need Apple hardware.
 
 ### Scan API and planning
 
-- [ ] Implement `parquet.scan`, `select`, and `filter` without eager value decoding.
-- [ ] Implement `schema()` without decoding column values.
-- [ ] Build one shared scan plan. Resolve projected columns and filter-only columns,
+- [x] Implement `parquet.scan`, `select`, and `filter` without eager value decoding.
+      `src/scan.vx`: `scan(&Files, &String)` opens the file, reads the footer and decodes the
+      metadata. No column chunk is read. `select` and `filter` record the request, and `plan`
+      checks it. The struct is `ParquetScan`, because `Scan` is a name in Vx's `core::iter`
+      ([F15](FRICTION.md#f15-two-imported-modules-that-declare-one-name-the-importer-cannot-choose-one)).
+      A wrong request (unknown or repeated column, empty `select`, a constant of the wrong
+      type) is the new `ErrorKind::InvalidRequest`.
+- [x] Implement `schema()` without decoding column values. It lists the leaf columns of any
+      flat schema from the footer alone, so a file that `plan` refuses (INT64, optional
+      columns) can still be inspected. A nested schema is `Unsupported`.
+- [x] Build one shared scan plan. Resolve projected columns and filter-only columns,
       check engine capabilities, and retain explicit row selection.
-- [ ] Implement `explain(engine = cpu | apple_gpu)` with the proposed work and
-      unsupported-capability diagnostics.
+      `ParquetScan::plan(engine)` gives a `ScanPlan`: the columns in decode order (the filter
+      column first, marked output, filter only, or both), the output order, the predicate,
+      and each row group as a row range with the byte range of each planned chunk. Chunks are
+      checked against the file's data region and the row counts, so the two malformed
+      fixtures cut inside their pages are refused before any page is read. Both engines have
+      the same capability table today (`engine_reads`).
+- [x] Implement `explain(engine = cpu | apple_gpu)` with the proposed work and
+      unsupported-capability diagnostics. A refused file or request gives its reason as text.
+      `tests/vx/scan.vx` checks schema, plans, explain text and every refusal, against the
+      chunk offsets and row counts in `fixtures/generated/manifest.json`. Each check failed
+      when the code it covers was broken on purpose.
+- [ ] Refuse only the columns a scan reads. `plan` runs `check_file`, which refuses the whole
+      file when any column is unsupported, so selecting `id` from a file that also has an
+      INT64 column fails. Check the planned columns only, and keep refusing file-wide features
+      (encryption, nested schemas).
+- [ ] Extend row selection from row-group ranges plus one predicate to the range, mask and
+      predicate filter that [polars.md](references/polars.md#5-decode) describes, split at
+      page boundaries, when page decoding needs it.
 
 ### CPU and Metal execution
 
 - [ ] Study Polars and benchmark against it, before page decoding is designed. Today the only
       baseline is pyarrow's `read_metadata`; Hardwood is a design reference, not a benchmark.
-  - [ ] Write `docs/references/polars.md`, as `hardwood.md` is written: how `polars-parquet`
+  - [x] Write `docs/references/polars.md`, as `hardwood.md` is written: how `polars-parquet`
         reads metadata and page headers, decodes PLAIN values into Arrow arrays, plans a
         projected and filtered scan (row-group pruning, predicate pushdown), schedules work
         across threads, and bounds memory in streaming. Pin the revision read, and record
         the options it gives for Vinyl's page decode and `batches()`.
+        [polars.md](references/polars.md), read at `4ba28fb5`. Its
+        [section 11](references/polars.md#11-what-vinyl-can-adopt) maps each idea to a TODO
+        item.
   - [ ] Add pinned Polars to the benchmarks: `read_parquet_schema` next to pyarrow on the
         wide footer now, and `scan_parquet` with a projection and a filter on the
         initial-scope fixtures once pages decode. Record versions, hardware and medians in
         [THRIFT.md](THRIFT.md#measurements), and later in the milestone benchmarks below.
+- [ ] Study cuDF's Parquet reader before GPU page decoding is designed. Polars' GPU engine
+      hands the plan to `cudf_polars` (in the RAPIDS cuDF repository), which reads Parquet with
+      libcudf, so `polars-parquet` has no GPU path to learn from
+      ([polars.md](references/polars.md)). Write `docs/references/cudf.md` with the same
+      outline: how page decode is split across GPU threads, what runs on the host first (page
+      headers, decompression), how the chunked reader bounds output and temporary memory, and
+      how `cudf_polars` decides what the GPU supports. Note that Polars falls back to CPU
+      silently unless `raise_on_fail=True`; Vinyl's forced GPU mode must report instead. Pin
+      the revision read, and record what carries over to Metal.
 - [ ] Decode the supported pages into typed columns on CPU and Apple GPU.
       CPU metadata parsing is shared. GPU value decoding must actually use Metal.
 - [ ] Evaluate the comparison on the selected engine. Apply one consistent row

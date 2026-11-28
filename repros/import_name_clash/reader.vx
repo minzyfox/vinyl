@@ -1,0 +1,11 @@
+// A package type with a common name. The standard library's `core::iter::adapters` also
+// declares a `struct Scan`.
+struct Scan {
+  rows : i64,
+}
+
+pub fn new_scan() -> Scan {
+  return Scan {
+    rows: 3
+  };
+}

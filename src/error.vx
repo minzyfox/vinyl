@@ -21,6 +21,9 @@ enum ErrorKind {
   Unsupported,
   // The file uses an encrypted footer.
   Encrypted,
+  // The caller asked for something wrong, such as a column the file does not have. The file
+  // may be fine.
+  InvalidRequest,
 }
 
 impl Copy for ErrorKind {}
@@ -62,6 +65,9 @@ pub fn error_kind_code(kind : ErrorKind) -> i32 {
     }
     ErrorKind::Encrypted() => {
       return 7;
+    }
+    ErrorKind::InvalidRequest() => {
+      return 8;
     }
   }
 }
