@@ -60,67 +60,76 @@ fn kind_of(kind : u8) -> u64 {
 }
 
 // Fold one value of `kind` into `h`, reading it as a list element or map entry would be read.
-fn digest_value(r : &mut CompactReader, kind : u8, h : u64) -> Result<u64, ParseError> {
+// After a read fails the reader returns zeros, and `vector` checks `status()` at the end.
+fn digest_value(r : &mut CompactReader, kind : u8, h : u64) -> u64 {
   let mut d = h;
   if is_bool(kind) {
-    d = fold2(d, 5u64, bit(r.read_bool_element()?));
+    d = fold2(d, 5u64, bit(r.read_bool_element()));
   } else if kind == T_I8 {
-    d = fold2(d, 4u64, r.read_i8()? as i64 as u64);
+    d = fold2(d, 4u64, r.read_i8() as i64 as u64);
   } else if kind == T_I16 {
-    d = fold2(d, 4u64, r.read_i16()? as i64 as u64);
+    d = fold2(d, 4u64, r.read_i16() as i64 as u64);
   } else if kind == T_I32 {
-    d = fold2(d, 4u64, r.read_i32()? as i64 as u64);
+    d = fold2(d, 4u64, r.read_i32() as i64 as u64);
   } else if kind == T_I64 {
-    d = fold2(d, 4u64, r.read_i64()? as u64);
+    d = fold2(d, 4u64, r.read_i64() as u64);
   } else if kind == T_DOUBLE {
-    d = fold2(d, 6u64, r.read_double_bits()?);
+    d = fold2(d, 6u64, r.read_double_bits());
   } else if kind == T_BINARY {
-    let mut b = r.read_binary()?;
+    let mut b = r.read_binary();
     d = fold2(d, 7u64, b.remaining());
     while b.remaining() > 0 {
-      d = fold(d, b.read_u8()? as u64);
+      match b.read_u8() {
+        Result<u8, ParseError>::Ok(x) => {
+          d = fold(d, x as u64);
+        }
+        Result<u8, ParseError>::Err(_e) => {
+          panic("a binary read past its own length");
+        }
+      }
     }
   } else if kind == T_LIST || kind == T_SET {
-    let lh = r.list_header()?;
+    let lh = r.list_header();
     d = fold4(d, 8u64, kind as u64, kind_of(lh.elem), lh.size as u64);
     let mut i : u32 = 0u32;
     while i < lh.size {
-      d = digest_value(r, lh.elem, d)?;
+      d = digest_value(r, lh.elem, d);
       i += 1u32;
     }
   } else if kind == T_MAP {
     // An empty map has key and value 0, as the generator folds it.
-    let mh = r.map_header()?;
+    let mh = r.map_header();
     d = fold4(d, 9u64, mh.size as u64, kind_of(mh.key), kind_of(mh.value));
     let mut i : u32 = 0u32;
     while i < mh.size {
-      d = digest_value(r, mh.key, d)?;
-      d = digest_value(r, mh.value, d)?;
+      d = digest_value(r, mh.key, d);
+      d = digest_value(r, mh.value, d);
       i += 1u32;
     }
   } else {
-    let saved = r.begin_struct()?;
+    let saved = r.begin_struct();
     d = fold(d, 1u64);
     loop {
-      let f = r.field_header()?;
+      let f = r.field_header();
       if f.is_stop() {
         break;
       }
       d = fold(fold2(d, 2u64, f.id as u64), kind_of(f.kind));
-      d = if f.has_kind(T_TRUE) { fold2(d, 5u64, bit(f.bool_value())) } else { digest_value(r, f.kind, d)? };
+      d = if f.has_kind(T_TRUE) { fold2(d, 5u64, bit(f.bool_value())) } else { digest_value(r, f.kind, d) };
     }
     r.end_struct(saved);
     d = fold(d, 3u64);
   }
-  return Result<u64, ParseError>::Ok(d);
+  return d;
 }
 
 fn vector(n : i32, s : *const i8, want : u64) -> void {
   let v = hex(s);
   let len = v.len() as u64;
   let mut r = compact_reader(byte_reader(v.as_mut_ptr() as *const u8, len, 0u64));
-  match digest_value(&mut r, T_STRUCT, 14695981039346656037u64) {
-    Result<u64, ParseError>::Ok(h) => {
+  let h = digest_value(&mut r, T_STRUCT, 14695981039346656037u64);
+  match r.status() {
+    Result<u32, ParseError>::Ok(_n) => {
       if h != want || r.remaining() != 0 {
         println!("vector {}: digest {} want {}, {} bytes left", n, h, want, r.remaining());
         panic("a thrift vector does not match");
@@ -133,7 +142,8 @@ fn vector(n : i32, s : *const i8, want : u64) -> void {
   }
   // The skip agrees with the decode.
   let mut s2 = compact_reader(byte_reader(v.as_mut_ptr() as *const u8, len, 0u64));
-  match s2.skip_value(T_STRUCT) {
+  s2.skip_value(T_STRUCT);
+  match s2.status() {
     Result<u32, ParseError>::Ok(_n) => {
       if s2.remaining() != 0 {
         panic("a thrift vector skip ended early");

@@ -27,7 +27,7 @@ moved to [FIXED](#fixed).
 | F8: Bounded byte slices | `&[u8]` does not parse; `Vec::as_slice` carries no length. |
 | F9: Shared `MAP_FAILED` helper | Partly addressed: `File::map` maps a whole file, returns `Result<Mapping, FileError>` and unmaps on drop. Raw `mmap` still has no failure helper, and the Vx#714 comments are stale. Vx#3547. |
 | F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator, and so does a program that declares a bridge call `std::fs` now declares. Vx#3547. |
-| F13: `Result` with a large error type | A non-inlined call returning a `Result` with a 40-byte error costs about 11x a plain return (Rust: 3x, the same as a small `Result`); the Thrift skip runs at 54 MB/s, and 13x faster with a sticky error flag. Vx#4138. |
+| F13: `Result` with a large error type | A non-inlined call returning a `Result` with a 40-byte error costs about 11x a plain return (Rust: 3x, the same as a small `Result`); worked around in Vinyl with sticky errors (the Thrift skip went from 130 ms to 14.4 ms). Vx#4138. |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices, and has no `reserve` or `set_len`
 
@@ -281,12 +281,14 @@ moved to [FIXED](#fixed).
   | `Result<u64, BigError>` | 136 |
 
 - **Rechecked at `c1c1398dd8ad`:** unchanged. Medians of 5 runs: 12, 40 and 133 ms, the
-  same as `f6870935d3d7` measured side by side. The reader benchmark below was not rerun.
+  same as `f6870935d3d7` measured side by side. The reader measurements below are with
+  `Result` on every read; the reader now uses the workaround.
 - **In the reader:** `benchmarks/thrift_footer_speed.vx` skips the 7.1 MB footer that
   `scripts/generate-wide-footer.py` writes (100 row groups x 1,000 columns) in 130 ms, 54 MB/s.
   pyarrow 26.0.1's `read_metadata` reads the file and decodes the same footer in 36 ms. A scratch
   copy of the skip that keeps a sticky error flag in the reader and returns plain integers
-  (with slightly fewer checks) skips it in 10 ms.
+  (with slightly fewer checks) skips it in 10 ms. At `c1c1398dd8ad`, the reader with sticky
+  errors and every check skips it in 14.4 ms; the `Result` version still takes 130 ms.
 - **Cause, from the IR:** a `Result<T, ParseError>` is lowered to `{ i32, { i64, [32 x i8] } }`,
   a tag and a byte-array union. After `opt -O3`, the recursive `CompactReader::skip_value` keeps
   195 `alloca`s, so the payload stays in stack memory rather than registers; LLVM's SROA pass
@@ -319,11 +321,13 @@ moved to [FIXED](#fixed).
   the value, so a large error type costs nothing until an error happens, and `?` costs a
   compare and a branch.
 - **What a fix gives Vinyl:** the probe's large-error case would drop from 136 ms to about
-  40 ms. The per-call tag check remains, in Rust as well, so the sticky-error reader (10 ms on
-  the wide footer) stays faster than per-value `Result` either way.
-- **Workaround:** keep `Result` at struct boundaries and out of per-value reads: a reader with a
-  sticky error (the first error is stored in the reader, later reads return 0 and stop every
-  loop). See [THRIFT.md](THRIFT.md#measurements).
+  40 ms. The per-call tag check remains, in Rust as well, so the sticky-error reader (14.4 ms
+  on the wide footer) stays faster than per-value `Result` either way.
+- **Workaround (applied in `src/thrift.vx`):** keep `Result` at struct boundaries and out of
+  per-value reads: a reader with a sticky error (the first error is stored in the reader, later
+  reads return 0 and stop every loop). An inlined call is not enough: LLVM keeps an inlined
+  `Result` in stack memory too, so `ByteReader` has `_status` forms of `read_u8`, `skip` and
+  `read_uleb128` that report failure in a code. See [THRIFT.md](THRIFT.md#measurements).
 - **Issue:** [Vx#4138](https://github.com/vx-lang/Vx/issues/4138), open.
 
 ## Verification notes
@@ -334,8 +338,9 @@ with flat `-O3`, plus `scripts/probe-file-input.sh`, `scripts/probe-apple-gpu.sh
 `scripts/test-vx.sh` (18 of 18 pass) and every reproducer. The result/error probe prints the same
 values on all three runs and reports the flat path. The task probe gives equal sums
 with one and four tasks (28 ms and 7 ms in the `-O3` run). The vector probe reports matching sums on every run.
-`benchmarks/thrift_footer_speed.vx` was not rerun: `scripts/generate-wide-footer.py`
-needs pyarrow, which this machine's Python lacks.
+`benchmarks/thrift_footer_speed.vx` ran on a footer from `scripts/generate-wide-footer.py`
+(pyarrow 26.0.1 in a scratch virtual environment): 130 ms for the skip with `Result` on every
+read, as at `f6870935d3d7`.
 Timings are local observations on Apple Silicon, not portable performance guarantees.
 
 The pin moved from `f6870935d3d7` to follow Vx main (87 commits), which fixes F2 and

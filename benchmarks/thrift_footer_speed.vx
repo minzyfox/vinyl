@@ -73,7 +73,8 @@ fn main(root : Root, args : Vec<String>) -> i32 {
 
     let t1 = Instant::now();
     let mut r = compact_reader(footer.reader());
-    match r.skip_value(T_STRUCT) {
+    r.skip_value(T_STRUCT);
+    match r.status() {
       Result<u32, ParseError>::Ok(_n) => {
         if r.remaining() != 0 {
           panic("the skip ended before the end of the metadata");

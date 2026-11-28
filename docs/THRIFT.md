@@ -1,7 +1,7 @@
 # Thrift compact protocol: design
 
-Status: protocol layer implemented (`src/thrift.vx`); the error-handling choice is open after
-the [measurements](#measurements). Covers the TODO item "Implement the required Thrift compact protocol
+Status: protocol layer implemented (`src/thrift.vx`), with sticky errors (see
+[Measurements](#measurements)). Covers the TODO item "Implement the required Thrift compact protocol
 parsing and unknown-field skipping", and sets up the next one (schema, row groups, column
 chunks and page headers).
 
@@ -174,6 +174,12 @@ Each choice below is measured before we claim it helps (see [Testing](#testing))
    only a page that uses it, while an unknown physical type or codec refuses the column.
 8. **Errors cost nothing until they happen.** `ParseError` has a fixed reason pointer and an
    offset, with no formatting on the success path. The struct and field name go in `reason`.
+   The protocol layer's errors are sticky: `CompactReader` keeps the first `ParseError`, moves
+   to the end of its input, and returns plain values (0, an empty binary, a stop, a list or
+   map of size 0), so every loop ends. A struct decoder checks `status()` once per struct and
+   always before it returns `Ok`, and returns `Result<_, ParseError>` itself. The reader's
+   byte reads use `ByteReader`'s `_status` forms, which report failure in a code, so no read
+   on the hot path returns a `Result` (F13).
 9. **Hand-written, not generated.** We decode about eight structs. A Thrift code generator
    for Vx is more work than the decoders and would hide the checks above. Revisit when the
    struct count grows (page index, statistics, V2 headers).
@@ -186,11 +192,11 @@ decoding into an arena (there is no allocator API for it yet, and ownership is c
 ## Testing
 
 All Vx tests run through `scripts/test-vx.sh`: flat and AST code generators, and `-O3`.
-`VX_FLAT_DBG=1` must show no fallback to the AST generator, since every function here returns
-`Result<_, ParseError>`.
+`VX_FLAT_DBG=1` must show no fallback to the AST generator, since the struct boundaries and
+`ByteReader` return `Result<_, ParseError>`.
 
-1. **Hand-written vectors**, in `tests/vx/thrift.vx` (`hex("15 04 00")` builds the bytes,
-   F12), one check per rule above:
+1. **Hand-written vectors**, in `tests/vx/thrift.vx` (`hex("15 04 00")` builds the bytes),
+   one check per rule above:
    - varints of 0, 1, 127, 128, 16383, 16384, and the largest `u32` and `u64` values;
      zigzag at 0, ±1 and the minimum and maximum of each type;
    - overlong varints (6 bytes for `i32`, 11 for `i64`, a 10th byte of 2), and every varint
@@ -202,7 +208,10 @@ All Vx tests run through `scripts/test-vx.sh`: flat and AST code generators, and
      remaining bytes; a size above `i32::MAX`;
    - binary lengths of 0, the remaining bytes exactly, and one more;
    - skip of each type, map and set included; nesting of 64 accepted and 65 refused;
-     type codes 13–15 refused.
+     type codes 13–15 refused;
+   - sticky errors: the first error is kept over later ones, the reader is at the end of its
+     input, every later read gives 0, an empty binary, a stop or an empty list or map, and an
+     error deep inside a skip is reported at its own offset.
 2. **Vectors from an independent encoder.** `scripts/generate-thrift-vectors.py` writes 120
    random structs (seeded) with Apache Thrift 0.25.0's Python `TCompactProtocol`. It computes
    a digest of each struct's field ids, types and values from its Python values, not from the
@@ -238,33 +247,35 @@ check aimed at them. Five changes run against the Thrift vectors; four fail, and
 
 ## Measurements
 
-Apple M4 Pro, Vx `f6870935d3d7` at `-O3`, pyarrow 26.0.1. The footer from
+Apple M4 Pro, Vx `c1c1398dd8ad` at `-O3`, pyarrow 26.0.1. The footer from
 `scripts/generate-wide-footer.py` is 7,096,318 bytes (100,000 `ColumnChunk`s with statistics).
 Medians of 20 runs:
 
 | What | Time | Rate |
 |---|---|---|
-| pyarrow `read_metadata`: read the file and decode the footer | 36 ms | 196 MB/s |
-| Vinyl: open the file and read the footer bytes | 0.8 ms | |
-| Vinyl: skip `FileMetaData` with `src/thrift.vx` | 130 ms | 54 MB/s |
-| Scratch variant of the same skip with a sticky error flag | 10 ms | 700 MB/s |
+| pyarrow `read_metadata`: read the file and decode the footer | 35 ms | 203 MB/s |
+| Vinyl: open the file and read the footer bytes | 0.6 ms | |
+| Vinyl: skip `FileMetaData`, sticky errors (`src/thrift.vx` now) | 14.4 ms | 490 MB/s |
+| The same skip with `Result` on every read (before) | 130 ms | 54 MB/s |
 
-The skip, which decodes nothing, is 3.6 times slower than pyarrow's full decode. The cause is
-[F13](FRICTION.md#f13-a-result-with-a-large-error-type-is-slow-when-the-call-is-not-inlined):
-each read returns `Result<_, ParseError>`, which Vx passes through memory as a byte-array union
-when the call is not inlined, as in the recursive skip. The sticky variant keeps the first
-error in the reader and returns plain integers. It is a scratch experiment, and it checks
-slightly less (no field-id range, `i16` range or element-type checks), but most of the 13x is
-the `Result`.
+The skip decodes nothing, so it is not comparable with pyarrow's full decode; the decode is
+timed when the struct layer exists. With `Result` on every read, the skip was 3.6 times slower
+than pyarrow's decode. The cause is
+[F13](FRICTION.md#f13-a-result-with-a-large-error-type-is-slow-when-the-call-is-not-inlined)
+([Vx#4138](https://github.com/vx-lang/Vx/issues/4138)): Vx passes `Result<_, ParseError>`
+through memory as a byte-array union, and LLVM does not split it into registers, even when the
+call is inlined.
 
-**Open decision.** Either keep `Result` on every read and wait for F13 in Vx, or move the
-protocol layer to a sticky error and keep `Result` at struct boundaries. A sticky reader stores
-the first `ParseError` (kind, offset, reason) when it fails, moves its position to the end, and
-returns 0 from every later read, so every size is 0 and every loop stops; the struct decoder
-checks the flag once per struct and returns the stored error. *Tradeoff:* a forgotten check
-means using a 0 instead of propagating an error, which is safe for bounds (nothing reads past
-the end) but must not produce a wrong successful result, so each decoder checks the flag before
-it returns `Ok`. Trick 4 (lazy row groups) is measured after this choice.
+**Decision: sticky errors in the protocol layer, `Result` at struct boundaries.** Moving the
+reader to sticky errors took the skip from 130 ms to 23.6 ms. Most of the rest was the
+`Result`s of `ByteReader::read_uleb128`, which is not inlined, and of the inlined `read_u8` and
+`skip`; with their `_status` forms the skip takes 14.4 ms, 9 times faster than before. Every
+check is kept (an earlier scratch variant reached 10 ms without the field-id, `i16` and
+element-type checks). The mutation test gives exactly the same outcomes as before (5,664
+parsed, 6,329 refused). *Tradeoff:* a forgotten check means using a 0 instead of propagating an
+error. That is safe for bounds, since nothing reads past the end, but it must not produce a
+wrong successful result, so each decoder checks `status()` before it returns `Ok`. Trick 4
+(lazy row groups) is measured on this reader.
 
 Comparing decoded metadata with the reference JSON belongs to the next TODO item, once the
 struct decoders exist.
@@ -280,7 +291,7 @@ struct decoders exist.
 | [F1](FRICTION.md#f1-fixed-a-result-whose-error-struct-has-an-option-field-left-the-flat-code-generator) (fixed) | `Result<_, ParseError>` stays on the flat code generator. Every test checks this. |
 | [F11](FRICTION.md#f11-fixed-assertfalse--failed-the-compile-also-on-a-branch-that-may-never-run) (fixed) | `assert` now works in error branches, but bad input returns a `ParseError`; `assert` is only for the parser's own invariants. |
 | [F12](FRICTION.md#f12-fixed-no-hexadecimal-integer-literals) (fixed) | Masks and magic numbers are hex literals. Type codes stay decimal, as the spec numbers them; tests build byte sequences with `hex("..")`. |
-| [F13](FRICTION.md#f13-a-result-with-a-large-error-type-is-slow-when-the-call-is-not-inlined) `Result` cost | The skip runs at 54 MB/s. See [Measurements](#measurements). |
+| [F13](FRICTION.md#f13-a-result-with-a-large-error-type-is-slow-when-the-call-is-not-inlined) `Result` cost | The protocol layer uses sticky errors and `_status` byte reads, not a `Result` per read: 14.4 ms instead of 130 ms on the wide footer. See [Measurements](#measurements). |
 
 New friction found while implementing goes into [FRICTION.md](FRICTION.md), with a reproducer.
 
@@ -303,11 +314,11 @@ This branch (protocol layer):
       required field, a skip for an optional one), `field_bit` and `first_missing`.
 - [x] Tests 1–4 above; `scripts/generate-thrift-vectors.py`.
 - [x] The speed measurement (test 5), recorded in [Measurements](#measurements).
-- [ ] Decide `Result` or a sticky error for the protocol layer (the open decision above), and
-      apply it.
+- [x] Decide `Result` or a sticky error for the protocol layer: sticky, applied, and
+      remeasured (130 ms to 14.4 ms on the wide footer).
 - [x] Vx issues for F12 ([Vx#783](https://github.com/vx-lang/Vx/issues/783), fixed) and F13
       ([Vx#4138](https://github.com/vx-lang/Vx/issues/4138), open).
-- [ ] Tick the TODO item in [TODO.md](TODO.md) once the decision is applied.
+- [x] Tick the TODO item in [TODO.md](TODO.md) once the decision is applied.
 
 Next branch (struct layer, the following TODO item):
 

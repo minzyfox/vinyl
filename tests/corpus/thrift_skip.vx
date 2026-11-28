@@ -61,19 +61,20 @@ const FOOTER_SIGNATURE : u64 = 28u64;
 // Skip the top-level fields of FileMetaData one by one, noting whether field 8
 // (`encryption_algorithm`) is present. True when it is.
 fn skip_file_metadata(r : &mut CompactReader) -> Result<bool, ParseError> {
-  let saved = r.begin_struct()?;
+  let saved = r.begin_struct();
   let mut signed = false;
   loop {
-    let f = r.field_header()?;
+    let f = r.field_header();
     if f.is_stop() {
       break;
     }
     if f.id == 8 {
       signed = true;
     }
-    let _s = r.skip_field(f)?;
+    r.skip_field(f);
   }
   r.end_struct(saved);
+  let _ok = r.status()?;
   return Result<bool, ParseError>::Ok(signed);
 }
 
