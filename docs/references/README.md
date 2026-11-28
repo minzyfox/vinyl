@@ -7,8 +7,9 @@ item that needs it comes up, and record it there.
 | Library | Language | File | Read at |
 |---|---|---|---|
 | Hardwood | Java | [hardwood.md](hardwood.md) | `be02397a` (2026-11-11) |
+| Polars (`polars-parquet`, `polars-stream`) | Rust | [polars.md](polars.md) | `4ba28fb5` (2026-11-27) |
 
-Candidates to add: Polars (`polars-parquet`), arrow-rs (`parquet` crate), DuckDB, Arrow C++.
+Candidates to add: arrow-rs (`parquet` crate), DuckDB, Arrow C++.
 
 Each file follows the same outline, so libraries can be compared section by section:
 
