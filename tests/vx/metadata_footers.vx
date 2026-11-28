@@ -1,0 +1,182 @@
+// Decodes the FileMetaData of each generated fixture with src/metadata.vx, whole, cut short,
+// and with bytes changed.
+//
+// - Whole: the decode succeeds.
+// - Cut at every length: the decode fails, as Truncated or BadLength. A cut can never decode,
+//   since the struct's own stop byte is the last byte.
+// - Each byte set to 0x00, 0xFF and its complement, then a seeded run of 2,000 changes of 1 to
+//   4 bytes: the decode returns a result every time, never stops the program, and reports an
+//   error offset inside the metadata. When a changed footer decodes, the generic skip
+//   (src/thrift.vx) must also end exactly at its end: the decoder is stricter than the skip.
+//
+// Run with scripts/test-vx.sh from the repository root. It prints "metadata_footers: ok" when
+// every check passes.
+import core::ptr;
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::bytes;
+import vinyl::input;
+import vinyl::footer;
+import vinyl::thrift;
+import vinyl::metadata;
+
+const TRUNCATED : i32 = 2;
+const BAD_LENGTH : i32 = 4;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn footer_of(files : &Files, path : *const i8) -> Footer {
+  match open_local(files, &unsafe { String::from_c_str(path) }) {
+    Result<LocalFile, ParseError>::Ok(f) => {
+      let mut file = f;
+      match read_footer(&mut file) {
+        Result<Footer, ParseError>::Ok(footer) => {
+          return footer;
+        }
+        Result<Footer, ParseError>::Err(_e) => {
+          panic(path);
+        }
+      }
+    }
+    Result<LocalFile, ParseError>::Err(_e) => {
+      panic(path);
+    }
+  }
+}
+
+// Decode FileMetaData from the first `len` bytes of `data`: 0 when it decodes, else the error
+// kind code. A decoded footer must also skip exactly, or to the 28-byte footer signature that
+// encrypted columns allow.
+fn decode_code(data : *const u8, len : u64) -> i32 {
+  let mut r = compact_reader(byte_reader(data, len, 0u64));
+  match decode_file_meta_data(&mut r) {
+    Result<FileMetaData, ParseError>::Ok(m) => {
+      let mut s = compact_reader(byte_reader(data, len, 0u64));
+      s.skip_value(T_STRUCT);
+      let left = s.remaining();
+      check(!s.failed() && (left == 0 || (m.encrypted_columns && left == 28u64)),
+      "a footer decodes but does not skip exactly");
+      return 0;
+    }
+    Result<FileMetaData, ParseError>::Err(e) => {
+      check(e.offset <= len, "an error offset outside the metadata");
+      return error_kind_code(e.kind);
+    }
+  }
+}
+
+// Counts of what the mutated footers gave.
+struct Tally {
+  ok : i32,
+  errors : i32,
+}
+
+impl Copy for Tally {}
+
+fn count(t : Tally, code : i32) -> Tally {
+  let parsed = code <= 0;
+  return Tally {
+    ok: t.ok + (if parsed { 1 } else { 0 }), errors: t.errors + (if parsed { 0 } else { 1 })
+  };
+}
+
+// One step of xorshift64.
+fn next_random(x : u64) -> u64 {
+  let a = x ^ (x << 13u64);
+  let b = a ^ (a >> 7u64);
+  return b ^ (b << 17u64);
+}
+
+fn check_footer(files : &Files, path : *const i8) -> Tally {
+  let footer = footer_of(files, path);
+  let n = footer.len();
+  let data = footer.metadata.as_mut_ptr();
+  check(decode_code(data as *const u8, n) == 0, "the whole footer does not decode");
+  check(n < 65536u64, "the mutation run packs positions in 16 bits");
+
+  // Every proper prefix fails, as Truncated or BadLength.
+  let mut cut : u64 = 0;
+  while cut < n {
+    let code = decode_code(data as *const u8, cut);
+    check(code == TRUNCATED || code == BAD_LENGTH, "a cut footer did not fail as Truncated or BadLength");
+    cut += 1;
+  }
+
+  // Each byte changed on its own, then put back.
+  let mut t = Tally {
+    ok: 0, errors: 0
+  };
+  let mut i : u64 = 0;
+  while i < n {
+    let p = add_mut(data, i as usize);
+    let old = unsafe { *p };
+    unsafe { *p = 0u8; }
+    t = count(t, decode_code(data as *const u8, n));
+    unsafe { *p = 0xFFu8; }
+    t = count(t, decode_code(data as *const u8, n));
+    unsafe { *p = 0xFFu8 - old; }
+    t = count(t, decode_code(data as *const u8, n));
+    unsafe { *p = old; }
+    i += 1;
+  }
+
+  // A seeded run of changes to 1 to 4 bytes at a time, each put back afterwards.
+  let mut seed : u64 = 88172645463325252u64;
+  let mut round : i32 = 0;
+  while round < 2000 {
+    let mut k : u64 = 0;
+    seed = next_random(seed);
+    let changes = (seed % 4u64) + 1u64;
+    // Remember up to 4 changed bytes as positions and old values, packed 16 bits each.
+    let mut positions : u64 = 0;
+    let mut olds : u64 = 0;
+    while k < changes {
+      seed = next_random(seed);
+      let at = seed % n;
+      let p = add_mut(data, at as usize);
+      let was = unsafe { *p } as u64;
+      positions |= at << (k * 16u64);
+      olds |= was << (k * 16u64);
+      unsafe { *p = ((seed >> 32u64) & 0xFFu64) as u8; }
+      k += 1;
+    }
+    t = count(t, decode_code(data as *const u8, n));
+    // Restore in reverse order, so a byte changed twice gets its first old value.
+    while k > 0 {
+      k -= 1;
+      let pos = (positions >> (k * 16u64)) & 65535u64;
+      let old = (olds >> (k * 16u64)) & 0xFFu64;
+      unsafe { *add_mut(data, pos as usize) = old as u8; }
+    }
+    round += 1;
+  }
+  check(decode_code(data as *const u8, n) == 0, "the footer was not restored after the mutations");
+  return t;
+}
+
+fn main(root : Root) -> i32 {
+  let files = &root.files;
+  let mut ok : i32 = 0;
+  let mut errors : i32 = 0;
+  let t0 = check_footer(files, "fixtures/generated/empty.parquet");
+  let t1 = check_footer(files, "fixtures/generated/single.parquet");
+  let t2 = check_footer(files, "fixtures/generated/edges.parquet");
+  let t3 = check_footer(files, "fixtures/generated/multi_page_groups.parquet");
+  let t4 = check_footer(files, "fixtures/generated/unsupported/nullable.parquet");
+  let t5 = check_footer(files, "fixtures/generated/unsupported/dictionary.parquet");
+  let t6 = check_footer(files, "fixtures/generated/unsupported/nested_list.parquet");
+  let t7 = check_footer(files, "fixtures/generated/unsupported/byte_array.parquet");
+  ok = t0.ok + t1.ok + t2.ok + t3.ok + t4.ok + t5.ok + t6.ok + t7.ok;
+  errors = t0.errors + t1.errors + t2.errors + t3.errors + t4.errors + t5.errors + t6.errors + t7.errors;
+  println!("mutated footers: {} decoded, {} refused", ok, errors);
+  println!("metadata_footers: ok");
+  return 0;
+}

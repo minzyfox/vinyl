@@ -1,11 +1,15 @@
-// Skips the whole FileMetaData of each Parquet file it is given, as one Thrift struct.
-// Run it with scripts/test-thrift-corpus.sh, which passes pairs of words: an expectation and a
-// path.
+// Skips the whole FileMetaData of each Parquet file it is given, as one Thrift struct, then
+// decodes it with src/metadata.vx. Run it with scripts/test-thrift-corpus.sh, which passes
+// triples of words: an expectation, a path and the expected digest.
 //
-//   walk <path>   The footer must be refused as encrypted, or skip to exactly the last byte of
-//                 the metadata. With encrypted columns and a plain footer (FileMetaData field
-//                 8), exactly the 28-byte footer signature may follow.
-//   any <path>    The file is malformed. Any result is fine; the program must not stop.
+//   walk <path> <digest>   The footer must be refused as encrypted (digest "encrypted"), or
+//                          skip to exactly the last byte of the metadata and decode to the
+//                          digest that scripts/generate-metadata-reference.py computed with
+//                          Apache Thrift (fixtures/parquet-testing/metadata.json). With
+//                          encrypted columns and a plain footer (FileMetaData field 8),
+//                          exactly the 28-byte footer signature may follow.
+//   any <path> -           The file is malformed. Any result is fine; the program must not
+//                          stop.
 //
 // It prints one line for each file, then a summary, and exits 1 if any `walk` file fails.
 import core::ptr;
@@ -19,19 +23,22 @@ import vinyl::bytes;
 import vinyl::input;
 import vinyl::footer;
 import vinyl::thrift;
+import vinyl::metadata;
 
-// What one file gave: 0 when the skip ended exactly at the end of the metadata, else an error
-// kind code (or 100 when the skip ended early).
+// What one file gave: 0 when the skip ended exactly at the end of the metadata and the
+// metadata decoded, else an error kind code (or 100 when the skip ended early). `digest` is the
+// decoded metadata's digest when `code` is 0.
 struct Walk {
   code : i32,
   offset : u64,
+  digest : u64,
 }
 
 impl Copy for Walk {}
 
 fn walk_of(e : ParseError) -> Walk {
   return Walk {
-    code: error_kind_code(e.kind), offset: e.offset
+    code: error_kind_code(e.kind), offset: e.offset, digest: 0u64
   };
 }
 
@@ -54,9 +61,8 @@ fn walk(files : &Files, path : &String) -> Walk {
   }
 }
 
-// The footer signature after FileMetaData when the columns are encrypted and the footer is not:
-// a 12-byte nonce and a 16-byte tag (Parquet Modular Encryption, "Plaintext footer mode").
-const FOOTER_SIGNATURE : u64 = 28u64;
+// FOOTER_SIGNATURE, the 28 bytes that may follow FileMetaData with encrypted columns, comes
+// from src/metadata.vx.
 
 // Skip the top-level fields of FileMetaData one by one, noting whether field 8
 // (`encryption_algorithm`) is present. True when it is.
@@ -83,19 +89,135 @@ fn walk_footer(footer : &Footer) -> Walk {
   match skip_file_metadata(&mut r) {
     Result<bool, ParseError>::Ok(signed) => {
       let left = r.remaining();
-      if left == 0 || (signed && left == FOOTER_SIGNATURE) {
+      if !(left == 0 || (signed && left == FOOTER_SIGNATURE)) {
         return Walk {
-          code: 0, offset: r.file_offset()
+          code: 100, offset: r.file_offset(), digest: 0u64
         };
       }
-      return Walk {
-        code: 100, offset: r.file_offset()
-      };
+      match read_file_meta_data(footer) {
+        Result<FileMetaData, ParseError>::Ok(m) => {
+          return Walk {
+            code: 0, offset: r.file_offset(), digest: digest_of(&m)
+          };
+        }
+        Result<FileMetaData, ParseError>::Err(e) => {
+          return walk_of(e);
+        }
+      }
     }
     Result<bool, ParseError>::Err(e) => {
       return walk_of(e);
     }
   }
+}
+
+// FNV-1a over 64-bit words: the words that scripts/generate-metadata-reference.py folds.
+fn fold(h : u64, w : u64) -> u64 {
+  return (h ^ w) * 1099511628211u64;
+}
+
+fn fold_bytes(h : u64, b : ByteReader) -> u64 {
+  let mut d = fold(h, b.remaining());
+  let mut r = b;
+  while r.remaining() > 0 {
+    match r.read_u8() {
+      Result<u8, ParseError>::Ok(x) => {
+        d = fold(d, x as u64);
+      }
+      Result<u8, ParseError>::Err(_e) => {
+        panic("a binary read past its own length");
+      }
+    }
+  }
+  return d;
+}
+
+// An i32 or i64 as the generator folds it: two's complement in 64 bits.
+fn word(v : i64) -> u64 {
+  return v as u64;
+}
+
+fn opt_word(o : Option<i32>) -> u64 {
+  match o {
+    Option<i32>::Some(v) => {
+      return word(v as i64);
+    }
+    Option<i32>::None() => {
+      return word(-1i64);
+    }
+  }
+}
+
+fn bit(b : bool) -> u64 {
+  return if b { 1u64 } else { 0u64 };
+}
+
+fn digest_of(m : &FileMetaData) -> u64 {
+  let mut d : u64 = 14695981039346656037u64;
+  d = fold(fold(fold(d, word(m.version as i64)), word(m.num_rows)), m.schema.len() as u64);
+  let mut i : i32 = 0;
+  while i < m.schema.len() {
+    let e = m.schema.get_ref(i);
+    d = fold_bytes(d, e.name);
+    d = fold(fold(fold(d, opt_word(e.physical_type)), opt_word(e.type_length)), opt_word(e.repetition));
+    d = fold(fold(fold(d, opt_word(e.num_children)), opt_word(e.converted_type)), word(e.logical_type as i64));
+    i += 1;
+  }
+  d = fold(d, m.row_groups.len() as u64);
+  let mut g : i32 = 0;
+  while g < m.row_groups.len() {
+    let rg = m.row_groups.get_ref(g);
+    d = fold(fold(d, word(rg.num_rows)), rg.columns.len() as u64);
+    let mut c : i32 = 0;
+    while c < rg.columns.len() {
+      let cc = rg.columns.get_ref(c);
+      d = fold(fold(d, bit(cc.has_file_path)), bit(cc.encrypted));
+      match &cc.meta_data {
+        Option<ColumnMetaData>::Some(cm) => {
+          d = fold(d, 1u64);
+          d = fold(fold(d, word(cm.physical_type as i64)), cm.encodings as u64);
+          d = fold(d, cm.path_len as u64);
+          let mut k : u32 = 0u32;
+          while k < cm.path_len {
+            d = fold_bytes(d, cm.path_part(k));
+            k += 1u32;
+          }
+          d = fold(fold(d, word(cm.codec as i64)), word(cm.num_values));
+          d = fold(fold(d, word(cm.total_uncompressed_size)), word(cm.total_compressed_size));
+          d = fold(d, word(cm.data_page_offset));
+          match cm.dictionary_page_offset {
+            Option<i64>::Some(x) => {
+              d = fold(d, word(x));
+            }
+            Option<i64>::None() => {
+              d = fold(d, word(-1i64));
+            }
+          }
+        }
+        Option<ColumnMetaData>::None() => {
+          d = fold(d, 0u64);
+        }
+      }
+      c += 1;
+    }
+    g += 1;
+  }
+  return fold(d, bit(m.encrypted_columns));
+}
+
+// The decimal number in `s`, or 0 when `s` is not one.
+fn digest_arg(s : &String) -> u64 {
+  let mut v : u64 = 0u64;
+  let mut i : i32 = 0;
+  while i < s.len() {
+    let c = s.byte(i);
+    if c < 48u8 || c > 57u8 {
+      return 0u64;
+    }
+    v = v * 10u64 + ((c - 48u8) as u64);
+    i += 1;
+  }
+  return v;
 }
 
 // Kind codes from error_kind_code.
@@ -109,15 +231,17 @@ fn main(root : Root, args : Vec<String>) -> i32 {
   let mut failures : i32 = 0;
   // args[0] is the program.
   let mut i : i32 = 1;
-  while i + 1 < args.len() {
+  while i + 2 < args.len() {
     let expect = args.get_ref(i);
     let path = args.get_ref(i + 1);
+    let want = digest_arg(args.get_ref(i + 2));
     let w = walk(&root.files, path);
-    // "walk" or "any". The pinned Vx has no safe way to read a String's bytes (`to_bytes`
-    // came later, Vx#4122), and a String does not compare with a literal, so the length tells
-    // them apart.
-    let must_walk = expect.len() == 4;
-    if w.code == 0 {
+    // "walk" or "any".
+    let must_walk = expect.byte(0) == 119u8;
+    if must_walk && w.code == 0 && w.digest != want {
+      println!("FAIL       {} decodes to digest {}, want {}", path, w.digest, want);
+      failures += 1;
+    } else if w.code == 0 {
       println!("ok         {}", path);
       if must_walk {
         walked += 1;
@@ -134,7 +258,7 @@ fn main(root : Root, args : Vec<String>) -> i32 {
       println!("refused    {} kind {} at {}", path, w.code, w.offset);
       malformed_err += 1;
     }
-    i += 2;
+    i += 3;
   }
   println!("walked {}, encrypted {}, malformed skipped {}, malformed refused {}, failures {}",
   walked, encrypted, malformed_ok, malformed_err, failures);
