@@ -182,6 +182,17 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
 
 ### CPU and Metal execution
 
+- [ ] Study Polars and benchmark against it, before page decoding is designed. Today the only
+      baseline is pyarrow's `read_metadata`; Hardwood is a design reference, not a benchmark.
+  - [ ] Write `docs/references/polars.md`, as `hardwood.md` is written: how `polars-parquet`
+        reads metadata and page headers, decodes PLAIN values into Arrow arrays, plans a
+        projected and filtered scan (row-group pruning, predicate pushdown), schedules work
+        across threads, and bounds memory in streaming. Pin the revision read, and record
+        the options it gives for Vinyl's page decode and `batches()`.
+  - [ ] Add pinned Polars to the benchmarks: `read_parquet_schema` next to pyarrow on the
+        wide footer now, and `scan_parquet` with a projection and a filter on the
+        initial-scope fixtures once pages decode. Record versions, hardware and medians in
+        [THRIFT.md](THRIFT.md#measurements), and later in the milestone benchmarks below.
 - [ ] Decode the supported pages into typed columns on CPU and Apple GPU.
       CPU metadata parsing is shared. GPU value decoding must actually use Metal.
 - [ ] Evaluate the comparison on the selected engine. Apply one consistent row
