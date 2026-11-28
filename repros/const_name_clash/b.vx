@@ -1,0 +1,6 @@
+// Another file's private constant of the same name.
+const LIMIT : u64 = 7u64;
+
+pub fn b_limit() -> u64 {
+  return LIMIT;
+}

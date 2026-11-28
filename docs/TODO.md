@@ -159,10 +159,17 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
         Done: every test passes with the same checks and the same mutation outcomes, and the
         skip takes 14.4 ms, down from 130 ms (`_status` byte reads remove the remaining
         `Result`s on the hot path).
-- [ ] Parse schema, row groups, column chunks, and V1 page descriptions on the CPU.
+- [x] Parse schema, row groups, column chunks, and V1 page descriptions on the CPU.
       Reject unsupported types, encodings, and codecs with named reasons.
-- [ ] Compare metadata with reference output. Exercise truncated reads and mutated
+      `src/metadata.vx` decodes the structs in [THRIFT.md](THRIFT.md#the-structs-milestone-1-reads)
+      (the wide footer in 19.5 ms, eagerly; lazy row groups were measured and not taken), and
+      `src/support.vx` refuses the rest ([what milestone 1 reads](THRIFT.md#what-milestone-1-reads)).
+- [x] Compare metadata with reference output. Exercise truncated reads and mutated
       metadata before allowing either engine to access page data.
+      `tests/vx/metadata_reference.vx` compares every decoded field and page header of 13
+      fixtures with Apache Thrift's decode, checked against pyarrow; the corpus walk compares
+      211 footers by digest; `tests/vx/metadata_footers.vx` cuts and mutates 8 footers. A scan
+      must run `check_file` and `check_page` before it reads page data.
 
 ### Scan API and planning
 

@@ -27,7 +27,8 @@ moved to [FIXED](#fixed).
 | F8: Bounded byte slices | `&[u8]` does not parse; `Vec::as_slice` carries no length. |
 | F9: Shared `MAP_FAILED` helper | Partly addressed: `File::map` maps a whole file, returns `Result<Mapping, FileError>` and unmaps on drop. Raw `mmap` still has no failure helper, and the Vx#714 comments are stale. Vx#3547. |
 | F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator, and so does a program that declares a bridge call `std::fs` now declares. Vx#3547. |
-| F13: `Result` with a large error type | A non-inlined call returning a `Result` with a 40-byte error costs about 11x a plain return (Rust: 3x, the same as a small `Result`); worked around in Vinyl with sticky errors (the Thrift skip went from 130 ms to 14.4 ms). Vx#4138. |
+| F13: `Result` with a large error type | A non-inlined call returning a `Result` with a 40-byte error costs about 11x a plain return (Rust: 3x, the same as a small `Result`); worked around in Vinyl with sticky errors (the Thrift skip went from 130 ms to 14.4 ms, the metadata decode from 45 ms to 19.5 ms). Vx#4138. |
+| F14: Private constants | A `const` is visible in every file, and `pub const` does not parse: two files cannot each have a private constant of one name (E6012). No Vx issue for constants. |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices, and has no `reserve` or `set_len`
 
@@ -328,7 +329,37 @@ moved to [FIXED](#fixed).
   reads return 0 and stop every loop). An inlined call is not enough: LLVM keeps an inlined
   `Result` in stack memory too, so `ByteReader` has `_status` forms of `read_u8`, `skip` and
   `read_uleb128` that report failure in a code. See [THRIFT.md](THRIFT.md#measurements).
+- **In the metadata decoders** (`src/metadata.vx`): the same cost per struct. With a
+  `Result<ColumnMetaData, ParseError>` (and the other nested structs) returned from each
+  decoder, and two small `Vec`s per column chunk, the wide footer took 45 ms to decode; with
+  nested decoders that report to the sticky reader and return plain structs, and no allocation
+  per chunk, 19.5 ms. Only the two public entry points return a `Result`.
 - **Issue:** [Vx#4138](https://github.com/vx-lang/Vx/issues/4138), open.
+
+### F14. A `const` cannot be private to its file
+
+- **Revision:** `c1c1398dd8ad`, found while writing `src/metadata.vx`.
+- **Reproducer:** `repros/const_name_clash.vx` with `repros/const_name_clash/a.vx` and `b.vx`:
+
+  ```sh
+  scripts/vxc --package p=repros/const_name_clash --run repros/const_name_clash.vx
+  ```
+
+- **Expected:** each file's `const LIMIT` is its own, as a function with no `pub` is private to
+  its file (Vx PR #3901): two files may each have a private `fn helper`, and the program
+  prints `28 7`.
+- **Actual:** E6012, "const 'LIMIT' is declared in more than one input", on both code
+  generators. `pub const` does not parse ("Expected 'fn' after 'pub', 'pkg' or 'extern'"). So
+  every `const` is visible in every file of the program, and no two files may use one name.
+  The corpus walker's own `FOOTER_SIGNATURE` clashed with the one in `src/metadata.vx`.
+- **Workaround:** give each constant a name that no other file uses, and declare it in one
+  place. `src/support.vx` reads `TYPE_INT32` and the other enum constants of
+  `src/metadata.vx` with no `pub`, which works only because a `const` is global; when Vx adds
+  `pub const`, those become `pub`.
+- **Issue:** none for constants. [Vx#489](https://github.com/vx-lang/Vx/issues/489) (open)
+  records that item visibility was absent; it was written before `pub fn` existed.
+- **Suggested change:** make a `const` private to its file unless it is `pub` or `pkg`, as
+  for functions.
 
 ## Verification notes
 

@@ -1,9 +1,11 @@
 # Thrift compact protocol: design
 
-Status: protocol layer implemented (`src/thrift.vx`), with sticky errors (see
-[Measurements](#measurements)). Covers the TODO item "Implement the required Thrift compact protocol
-parsing and unknown-field skipping", and sets up the next one (schema, row groups, column
-chunks and page headers).
+Status: implemented. The protocol layer (`src/thrift.vx`) has sticky errors (see
+[Measurements](#measurements)); the struct layer (`src/metadata.vx`) decodes the structs below,
+and `src/support.vx` refuses what milestone 1 does not read. Covers the TODO items "Implement the
+required Thrift compact protocol parsing and unknown-field skipping", "Parse schema, row groups,
+column chunks, and V1 page descriptions on the CPU" and "Compare metadata with reference
+output".
 
 Parquet metadata is Thrift structs written with the compact protocol: the footer's
 `FileMetaData`, and the `PageHeader` before every page. `read_footer` already gives a bounded
@@ -66,7 +68,9 @@ structs with exactly one field set.
 
 ### The structs milestone 1 reads
 
-Other fields are skipped. Starred fields are required by the format.
+Other fields are skipped. Starred fields are required by the format. Two more are required by
+the format but not read, so not checked: `ColumnChunk.file_offset` (deprecated) and
+`RowGroup.total_byte_size`.
 
 | Struct | Fields read (id) |
 |---|---|
@@ -84,10 +88,12 @@ Two layers, in two files:
 
 - **`src/thrift.vx`: the protocol.** A `CompactReader` wraps a `ByteReader` and knows only
   the wire format: varints, zigzag, field headers, list and map headers, binary, and a generic
-  `skip(type)`. It knows nothing about Parquet. This branch.
+  `skip(type)`. It knows nothing about Parquet.
 - **`src/metadata.vx`: the Parquet structs.** One decoder function per struct: a loop over
-  field headers, a `match` on the field id, and a check of the wire type before reading.
-  Next branch.
+  field headers, a branch on the field id, and a check of the wire type before reading.
+
+A third file, `src/support.vx`, decides what milestone 1 reads, on the decoded structs (see
+[What milestone 1 reads](#what-milestone-1-reads)).
 
 ```text
 fn decode_row_group(r : &mut CompactReader) -> Result<RowGroupMeta, ParseError> {
@@ -108,7 +114,10 @@ fn decode_row_group(r : &mut CompactReader) -> Result<RowGroupMeta, ParseError> 
 }
 ```
 
-Sketch only; the final syntax follows what Vx compiles on the flat path.
+Sketch only. As built, only `decode_file_meta_data` and `decode_page_header` return a
+`Result`: the decoders of nested structs report a missing or wrong field to the sticky reader
+and return a plain struct, because a `Result` per struct costs as much as one per read (F13).
+The two entry points check `status()` before they return `Ok`.
 
 ### Rules for untrusted bytes
 
@@ -130,6 +139,9 @@ list header, the first byte of the varint).
 | Known required field with the wrong wire type | error naming the field | `Malformed` |
 | Required field missing at the stop byte | error naming the field | `Malformed` |
 | The input ends in the middle of a value | error | `Truncated` |
+| A list field whose element type is not the one the field declares | error naming the field | `Malformed` |
+| A union (`LogicalType`) with more than one field | error | `Malformed` |
+| Bytes after `FileMetaData` in the footer | error, except exactly the 28-byte footer signature with `encryption_algorithm` | `Malformed` |
 
 A wrong-type field is always skipped by the type it declares, never read as the type we
 expected. Type codes are named constants, never literals in a `match`.
@@ -145,6 +157,9 @@ Each choice below is measured before we claim it helps (see [Testing](#testing))
    only when `schema()` builds its output. *Tradeoff:* parsed metadata points into the
    footer's `Vec<u8>`, so the `Footer` must outlive it. Vx cannot check this (F8), so the
    owner is documented, and parsed metadata is only reachable through the `Footer` value.
+   `path_in_schema` stays raw too, as the list's bytes and a count (`path_part(k)` reads one),
+   and `encodings` is a bitmask, since it is a set and each page names its own encoding. So a
+   column chunk allocates nothing.
 2. **One bounds check per value, not per byte.** `ByteReader::read_uleb128` takes the smaller
    of the type's longest varint and the bytes that remain, once, then reads through the raw
    pointer with no further checks. If the varint is still going at that limit, it is
@@ -162,6 +177,10 @@ Each choice below is measured before we claim it helps (see [Testing](#testing))
    and filter columns. `schema()` decodes no row group at all. *Tradeoff:* a scan of every
    row group walks those bytes twice (skip, then decode). Milestone 1 may decode eagerly
    and keep this shape, then measure the switch on a wide-footer benchmark.
+   **Measured, not taken for milestone 1:** the full decode of the wide footer takes 19.5 ms
+   against 14.5 ms for the skip alone, so a first pass that skips the row groups would save at
+   most 5 ms for `schema()`, and a scan of every row group would walk those bytes twice. The
+   decode is eager. Revisit when page indexes or statistics are decoded too.
 5. **Allocate once per list.** A list's size is checked against the remaining bytes, then its
    `Vec` is created at that capacity, so `push` never grows it. Footer size bounds the total
    allocation.
@@ -169,7 +188,7 @@ Each choice below is measured before we claim it helps (see [Testing](#testing))
    `u64` with one bit per seen field checks all required fields with one compare at the stop
    byte. The first missing bit names the field in the error. A duplicate field is accepted,
    and the last value wins, as in Apache Thrift.
-7. **Enums stay `i32` in the protocol layer.** Mapping to Vinyl's enums, and handling unknown
+7. **Enums stay `i32` in the protocol layer and in the decoded structs.** Mapping to Vinyl's enums, and handling unknown
    values, happens in `metadata.vx`, as in the Hardwood table: an unknown `Encoding` refuses
    only a page that uses it, while an unknown physical type or codec refuses the column.
 8. **Errors cost nothing until they happen.** `ParseError` has a fixed reason pointer and an
@@ -188,6 +207,33 @@ Each choice below is measured before we claim it helps (see [Testing](#testing))
 decoding into an arena (there is no allocator API for it yet, and ownership is clearer with one
 `Vec` per list); parsing on the GPU (metadata is shared CPU work, see
 [ARCHITECTURE.md](ARCHITECTURE.md)).
+
+## What milestone 1 reads
+
+`src/support.vx` runs on decoded metadata, before any page is read. `check_file` accepts a flat
+schema of required `INT32` and `FLOAT` columns with no logical or converted type, in
+uncompressed chunks of `PLAIN` values (with `RLE` or `BIT_PACKED` listed for levels), with no
+dictionary page or dictionary encoding, not encrypted and not stored in another file.
+`check_page` accepts a V1 data page of `PLAIN` values; a V2 page shows only in its header.
+
+| Case | Kind | At |
+|---|---|---|
+| A feature of a later milestone (optional or repeated column, nested schema, another physical type, a codec, a dictionary, another encoding, a V2 page, a logical or converted type) | `Unsupported`, naming the feature and the milestone | the schema element, chunk or page header |
+| An enum value this reader does not know (physical type, repetition, codec) | `Unsupported` | the schema element or chunk |
+| Encrypted columns, or a chunk in another file | `Unsupported` | the chunk (or the file, for `encryption_algorithm`) |
+| A chunk whose type or path is not its column's, a row group without one chunk per column, a root whose `num_children` does not match, a column with no repetition | `Malformed` | the chunk, row group or element |
+
+A column with a logical or converted type is refused, not read as its physical type: a
+`DECIMAL` would lose its scale and a `DATE` its meaning. Hardwood drops an annotation it cannot
+use, with a warning; Vinyl has no warnings yet. The parquet-testing manifest classifies
+`int32_with_uuid_logical_type.parquet` (a UUID annotation on an `INT32`, which the format does
+not allow) as unsupported for this reason.
+
+`tests/vx/support.vx` checks the four fixtures in scope and all their pages, each of the nine
+unsupported fixtures (each refused for its own feature), and hand-built footers for the
+`Malformed` cases and unknown values. Over the corpus, `check_file` accepts exactly the one file
+the manifest classifies as supported and refuses the other 210 valid files as `Unsupported`,
+none as `Malformed`.
 
 ## Testing
 
@@ -228,7 +274,10 @@ All Vx tests run through `scripts/test-vx.sh`: flat and AST code generators, and
    8) ends its metadata with a 28-byte signature, a nonce and a tag, which may follow the
    struct. Result: 211 skip exactly, 11 encrypted footers are refused, and all 35 malformed
    files skip too; their damage is outside the metadata. This covers fields we never decode,
-   such as statistics and key-value metadata, from real writers.
+   such as statistics and key-value metadata, from real writers. The walk then decodes each
+   footer with `src/metadata.vx` and compares it with its digest (test 6), and runs
+   `check_file`. All 211 match their digest. One malformed file that skips is refused by the
+   decode: `bad_data/ARROW-GH-41317.parquet` has an `encodings` list of `i16`.
 4. **Truncation and mutation**, in `tests/vx/thrift_footers.vx`, over the four generated
    fixture footers. A cut at every length must fail as `Truncated` or `BadLength`: the
    struct's stop byte is its last byte, so no prefix parses. Each byte set to 0x00, 0xFF and its
@@ -236,8 +285,36 @@ All Vx tests run through `scripts/test-vx.sh`: flat and AST code generators, and
    `ParseError` with an offset inside the metadata, and never stop the program (about 12,000
    parses: 5,664 parse, 6,329 are refused).
 5. **Speed.** `scripts/generate-wide-footer.py` writes a wide footer (1,000 columns × 100 row
-   groups) with pyarrow, and `benchmarks/thrift_footer_speed.vx` times the skip on it. See
-   [Measurements](#measurements). A full decode is timed when the struct layer exists.
+   groups) with pyarrow, and `benchmarks/thrift_footer_speed.vx` times the skip and the full
+   decode on it. See [Measurements](#measurements).
+6. **Decoded metadata against Apache Thrift and pyarrow.** `scripts/generate-metadata-reference.py`
+   decodes every generated fixture's footer, and every page header of every column chunk,
+   with Apache Thrift's `TCompactProtocol` as a generic walk by field id, and checks the
+   values against pyarrow's metadata and the page offsets in the fixture manifest. It writes
+   `tests/vx/metadata_reference.vx` (checked in; `--check`): 13 fixtures whose every decoded
+   field and page header is compared, and 2 whose metadata must fail. With the corpus present,
+   it also writes a digest of each corpus file's decoded fields to
+   `fixtures/parquet-testing/metadata.json`; the corpus walk (test 3) decodes each footer and
+   compares: all 211 match.
+7. **Decoder rules on hand-built structs**, in `tests/vx/metadata.vx`, written with Apache
+   Thrift: each missing required field is named at its struct's offset; a required field of
+   the wrong type is an error and an optional one is absent; a list of the wrong element type,
+   a union with two fields, and bytes after `FileMetaData` are refused (only the 28-byte
+   signature may follow, and only with encrypted columns).
+8. **Decode truncation and mutation**, in `tests/vx/metadata_footers.vx`, as test 4 but with
+   the full decode, over 8 fixture footers (the four in scope and four unsupported shapes): every
+   cut fails as `Truncated` or `BadLength`, and of about 22,600 mutated footers 6,817 decode and
+   15,801 are refused, with no crash and every error offset inside the metadata. A footer that
+   decodes must also skip exactly: this caught a mutation that created field 8
+   (`encryption_algorithm`), which then allowed any trailing bytes, until only the 28-byte
+   signature was allowed.
+9. **What milestone 1 reads**, in `tests/vx/support.vx`: see below.
+
+The struct layer was checked the same way: field ids swapped or off by one, a required
+field made optional, an encoding bit or a path part off by one, a list element type or a
+union count not checked. Each fails test 6 or 7. Two that first passed (an encoding bit off by
+one, checked only through the decoder's own accessor, and a missing `RowGroup.num_rows`) led to
+a direct check and a new case.
 
 Each test was checked by breaking the reader on purpose: 11 changes to `src/thrift.vx` and
 `ByteReader::read_uleb128` (each limit removed or off by one, zigzag sign dropped, the nested
@@ -257,10 +334,13 @@ Medians of 20 runs:
 | Vinyl: open the file and read the footer bytes | 0.6 ms | |
 | Vinyl: skip `FileMetaData`, sticky errors (`src/thrift.vx` now) | 14.4 ms | 490 MB/s |
 | The same skip with `Result` on every read (before) | 130 ms | 54 MB/s |
+| Vinyl: decode `FileMetaData` with `src/metadata.vx` | 19.5 ms | 360 MB/s |
+| The same decode with a `Result` per struct and two `Vec`s per column chunk (before) | 45 ms | 157 MB/s |
 
-The skip decodes nothing, so it is not comparable with pyarrow's full decode; the decode is
-timed when the struct layer exists. With `Result` on every read, the skip was 3.6 times slower
-than pyarrow's decode. The cause is
+The skip decodes nothing, so it is not comparable with pyarrow's full decode. The decode reads
+the fields in the struct table and skips the rest (statistics, encoding stats), which pyarrow
+decodes too, so it does less work than pyarrow's; it takes 19.5 ms against pyarrow's 35 ms.
+With `Result` on every read, the skip was 3.6 times slower than pyarrow's decode. The cause is
 [F13](FRICTION.md#f13-a-result-with-a-large-error-type-is-slow-when-the-call-is-not-inlined)
 ([Vx#4138](https://github.com/vx-lang/Vx/issues/4138)): Vx passes `Result<_, ParseError>`
 through memory as a byte-array union, and LLVM does not split it into registers, even when the
@@ -291,7 +371,8 @@ struct decoders exist.
 | [F1](FRICTION.md#f1-fixed-a-result-whose-error-struct-has-an-option-field-left-the-flat-code-generator) (fixed) | `Result<_, ParseError>` stays on the flat code generator. Every test checks this. |
 | [F11](FRICTION.md#f11-fixed-assertfalse--failed-the-compile-also-on-a-branch-that-may-never-run) (fixed) | `assert` now works in error branches, but bad input returns a `ParseError`; `assert` is only for the parser's own invariants. |
 | [F12](FRICTION.md#f12-fixed-no-hexadecimal-integer-literals) (fixed) | Masks and magic numbers are hex literals. Type codes stay decimal, as the spec numbers them; tests build byte sequences with `hex("..")`. |
-| [F13](FRICTION.md#f13-a-result-with-a-large-error-type-is-slow-when-the-call-is-not-inlined) `Result` cost | The protocol layer uses sticky errors and `_status` byte reads, not a `Result` per read: 14.4 ms instead of 130 ms on the wide footer. See [Measurements](#measurements). |
+| [F13](FRICTION.md#f13-a-result-with-a-large-error-type-is-slow-when-the-call-is-not-inlined) `Result` cost | The protocol layer uses sticky errors and `_status` byte reads, not a `Result` per read, and nested struct decoders return plain structs: 14.4 ms for the skip instead of 130 ms, and 19.5 ms for the decode instead of 45 ms. See [Measurements](#measurements). |
+| [F14](FRICTION.md#f14-a-const-cannot-be-private-to-its-file) private constants | Each constant has a name no other file uses. `src/support.vx` reads the enum constants of `src/metadata.vx` with no `pub`, which works only because a `const` is global. |
 
 New friction found while implementing goes into [FRICTION.md](FRICTION.md), with a reproducer.
 
@@ -320,10 +401,15 @@ This branch (protocol layer):
       ([Vx#4138](https://github.com/vx-lang/Vx/issues/4138), open).
 - [x] Tick the TODO item in [TODO.md](TODO.md) once the decision is applied.
 
-Next branch (struct layer, the following TODO item):
+Struct layer:
 
-- [ ] `src/metadata.vx`: decoders for the structs in the table, with the unknown-enum policy.
-- [ ] Lazy row groups (trick 4), if the wide-footer measurement supports it.
-- [ ] Reject what milestone 1 does not support with named reasons: encrypted columns,
-      `file_path` (external column chunks), codecs other than uncompressed, and so on.
-- [ ] Compare decoded metadata with the reference JSON for every fixture.
+- [x] `src/metadata.vx`: decoders for the structs in the table. Enums stay `i32`; what is
+      unknown or unread is refused by `src/support.vx`.
+- [x] Lazy row groups (trick 4): measured and not taken; the decode is eager.
+- [x] Reject what milestone 1 does not support with named reasons (`src/support.vx`).
+- [x] Compare decoded metadata with an independent reference for every fixture (test 6), and
+      with digests for every corpus file.
+- [x] Truncation and mutation of the full decode (test 8).
+
+Next: reading the pages that `check_page` accepts, the TODO item "Decode the supported pages
+into typed columns".

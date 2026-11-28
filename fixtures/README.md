@@ -121,8 +121,13 @@ The sole supported candidate is
 of the initial scope in the external corpus; our generated fixtures supply
 empty files, edge values, multiple pages and row groups.
 
-These classifications describe expected support, **not completed Vinyl tests**.
-The manifest's reader result is `not_run_reader_not_implemented`. Ordinary
+These classifications describe expected support. The manifest's reader result is
+`not_run_reader_not_implemented`, since Vinyl reads no values yet, but its metadata layer now
+checks them: `scripts/test-thrift-corpus.sh` decodes every footer and compares it with
+`parquet-testing/metadata.json`, a digest of each valid file's decoded metadata that
+`scripts/generate-metadata-reference.py` computes with Apache Thrift. Its milestone 1 check
+(`src/support.vx`) accepts exactly the supported file and refuses the other 210 valid files
+(the 11 with encrypted footers aside) as unsupported. Ordinary
 out-of-scope files are classified from schema and column-chunk metadata; that is
 not proof that every value/page is valid. Known invalid files are classified from
 upstream descriptions/case records and are not decoded by this tool. Evidence
