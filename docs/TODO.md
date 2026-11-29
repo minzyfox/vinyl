@@ -3,7 +3,7 @@
 ## Purpose
 
 Build the fastest practical Parquet reader across full scans, selective reads,
-small files, and CPU and GPU workloads. Vx is evolving fast. Build the language,
+small files, and CPU and GPU workloads, and add writing after it. Vx is evolving fast. Build the language,
 compiler, runtime, and standard library alongside Vinyl as the workload exposes
 missing features and performance problems.
 
@@ -424,9 +424,13 @@ and acceptance conditions before assigning them to a milestone.
 - [ ] Evaluate replacing Zstd FFI with Vx after compression support is established.
       Record the correctness and performance requirements before committing to a replacement.
 
+- [ ] Add Parquet writing after the read milestones. Define its scope (types, encodings,
+      codecs, row-group and page sizing, statistics) and check its files against the
+      reader, pyarrow, and the parquet-testing corpus.
+
 ## Out of scope for now
 
-- Writing Parquet files and encrypted files.
+- Encrypted files.
 - Remote storage (S3) and non-seekable input are outside the scheduled milestones,
   but remain tracked in the future backlog.
 - LZO and Brotli.

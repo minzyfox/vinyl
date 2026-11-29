@@ -1,7 +1,7 @@
 # Vinyl
 
-A Parquet reader written in [Vx](https://github.com/vx-lang/Vx), meant to run the same scan on the CPU and the
-Apple GPU.
+A Parquet library written in [Vx](https://github.com/vx-lang/Vx), for reading and, later, writing
+Parquet files. Reads are meant to run the same scan on the CPU and the Apple GPU.
 
 > **Status: early and incomplete.** Vinyl can parse a Parquet file's metadata, plan a scan and
 > decode the pages of a simple column chunk on the CPU. It cannot yet return a table or run on
@@ -9,7 +9,8 @@ Apple GPU.
 
 ## What Vinyl is meant to be
 
-- A fast Parquet reader for full scans, selective reads and small files, on CPU and GPU.
+- Fast Parquet reads for full scans, selective reads and small files, on CPU and GPU.
+- Parquet writing, once reading is in place.
 - A small API: choose columns, add a filter, then collect a table or stream bounded batches.
 - One scan API for every engine. Apple GPU (Metal) comes first; other GPUs come later.
 - Safe on untrusted input. Malformed files and unsupported features give clear errors, and a
@@ -50,7 +51,7 @@ selection and one numeric comparison filter.
 
 Later milestones add more types, nullable columns, dictionaries and V2 pages; then compression;
 then strings, more encodings and logical types; then statistics, page pruning and parallel
-scheduling. [docs/TODO.md](docs/TODO.md) tracks every item.
+scheduling. Writing follows reading. [docs/TODO.md](docs/TODO.md) tracks every item.
 
 ## Building
 
@@ -69,7 +70,7 @@ separately with `scripts/probe-apple-gpu.sh` and needs Apple silicon.
 
 | Path | Contents |
 |---|---|
-| `src/` | The reader: input, footer, Thrift, metadata, support checks, scan, decode |
+| `src/` | The reading code: input, footer, Thrift, metadata, support checks, scan, decode |
 | `tests/` | Vx tests, the corpus manifest and the Python fixture tests |
 | `fixtures/` | Small generated Parquet files with reference output |
 | `probes/`, `repros/` | Vx feature probes, and minimal reproductions of Vx issues |
