@@ -1,0 +1,32 @@
+// A `match` whose value is a field of the matched payload, while the other arm returns,
+// fails code generation unless the `let` names the type (docs/FRICTION.md, F16).
+//
+//   scripts/vxc --run repros/match_payload_field_type.vx
+//
+// Expected: prints 7. With `let n : i32 = match ...` it does.
+import core::option;
+
+struct Header {
+  count : i32,
+}
+
+impl Copy for Header {}
+
+fn count_of(h : Option<Header>) -> i32 {
+  let n = match h {
+    Option<Header>::Some(d) => {
+      d.count
+    }
+    Option<Header>::None() => {
+      return -1;
+    }
+  };
+  return n;
+}
+
+fn main() -> i32 {
+  println!("{}", count_of(Option<Header>::Some(Header {
+    count: 7
+  })));
+  return 0;
+}

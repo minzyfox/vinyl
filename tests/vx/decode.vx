@@ -1,0 +1,401 @@
+// Checks the chunk decoder (src/decode.vx, docs/DECODE.md step 1). Hand-built chunks, with page
+// headers written in Thrift's compact protocol, cover one page, many pages, an empty chunk, and
+// each refusal with its kind, file offset, column and page. Then every planned chunk of the four
+// fixtures in scope decodes to the values that scripts/generate-parquet-fixtures.py wrote, with
+// exact FLOAT bits. Run with scripts/test-vx.sh. It prints "decode: ok".
+import core::ptr;
+import core::convert;
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::bytes;
+import vinyl::input;
+import vinyl::metadata;
+import vinyl::decode;
+import vinyl::scan;
+
+const TRUNCATED : i32 = 2;
+const BAD_LENGTH : i32 = 4;
+const MALFORMED : i32 = 5;
+const UNSUPPORTED : i32 = 6;
+
+// The file offset of the first byte of every hand-built chunk.
+const CHUNK_BASE : u64 = 1000u64;
+
+// The file column that every hand-built chunk belongs to.
+const CHUNK_COLUMN : i32 = 3;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn text(s : *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+fn same_text(a : *const i8, b : *const i8) -> bool {
+  let mut i : u64 = 0u64;
+  loop {
+    let x = unsafe { *add(a, i as usize) } as u8;
+    let y = unsafe { *add(b, i as usize) } as u8;
+    if x != y {
+      return false;
+    }
+    if x == 0u8 {
+      return true;
+    }
+    i += 1u64;
+  }
+}
+
+// An unsigned LEB128 varint.
+fn push_varint(v : &mut Vec<u8>, value : u64) -> void {
+  let mut x = value;
+  while x >= 128u64 {
+    let _pushed = v.push(((x & 127u64) as u8) | 128u8);
+    x = x >> 7u64;
+  }
+  let _pushed = v.push(x as u8);
+}
+
+// A Thrift compact i32 field that follows the previous field by one id: a header byte, then
+// the zigzag varint.
+fn push_i32_field(v : &mut Vec<u8>, delta : u8, x : i32) -> void {
+  let _pushed = v.push((delta << 4u8) | 5u8);
+  let zz = ((x << 1) ^ (x >> 31)) as u32;
+  push_varint(v, u64::from(zz));
+}
+
+// A PageHeader: `page_type`, both sizes, and a DataPageHeader with `num_values` and `encoding`
+// (levels RLE).
+fn push_header(v : &mut Vec<u8>, page_type : i32, uncompressed : i32, compressed : i32, num_values : i32, encoding : i32) -> void {
+  push_i32_field(v, 1u8, page_type);
+  push_i32_field(v, 1u8, uncompressed);
+  push_i32_field(v, 1u8, compressed);
+  // Field 5 (two on from field 3), a struct.
+  let _struct = v.push(0x2Cu8);
+  push_i32_field(v, 1u8, num_values);
+  push_i32_field(v, 1u8, encoding);
+  push_i32_field(v, 1u8, 3);
+  push_i32_field(v, 1u8, 3);
+  let _end_data = v.push(0u8);
+  let _end_page = v.push(0u8);
+}
+
+// The 4 bytes of `w`, low byte first.
+fn push_word(v : &mut Vec<u8>, w : u32) -> void {
+  let mut k : u32 = 0u32;
+  while k < 4u32 {
+    let _pushed = v.push(((w >> (k * 8u32)) & 255u32) as u8);
+    k += 1u32;
+  }
+}
+
+// A V1 PLAIN data page of the words in `words`, with correct sizes.
+fn push_page(v : &mut Vec<u8>, words : &Vec<u32>) -> void {
+  let size = words.len() * 4;
+  push_header(v, 0, size, size, words.len(), 0);
+  let mut i : i32 = 0;
+  while i < words.len() {
+    push_word(v, words.get(i));
+    i += 1;
+  }
+}
+
+fn words2(a : u32, b : u32) -> Vec<u32> {
+  let mut v = Vec<u32>::new();
+  let _a = v.push(a);
+  let _b = v.push(b);
+  return v;
+}
+
+fn decode(v : &Vec<u8>, num_values : i64, t : i32) -> Result<ColumnValues, ParseError> {
+  return decode_chunk(unsafe { vec_reader(v, CHUNK_BASE) }, num_values, t, CHUNK_COLUMN);
+}
+
+// The values of an INT32 chunk, or a stop.
+fn ints(r : Result<ColumnValues, ParseError>) -> Vec<i32> {
+  match r {
+    Result<ColumnValues, ParseError>::Ok(c) => {
+      match c {
+        ColumnValues::Int32(v) => {
+          return v;
+        }
+        ColumnValues::Float32Bits(_v) => {
+          panic("an INT32 chunk decoded as FLOAT");
+        }
+      }
+    }
+    Result<ColumnValues, ParseError>::Err(e) => {
+      println!("kind {} at {}: {}", error_kind_code(e.kind), e.offset, text(e.reason));
+      panic("a chunk that should decode does not");
+    }
+  }
+}
+
+fn floats(r : Result<ColumnValues, ParseError>) -> Vec<u32> {
+  match r {
+    Result<ColumnValues, ParseError>::Ok(c) => {
+      match c {
+        ColumnValues::Float32Bits(v) => {
+          return v;
+        }
+        ColumnValues::Int32(_v) => {
+          panic("a FLOAT chunk decoded as INT32");
+        }
+      }
+    }
+    Result<ColumnValues, ParseError>::Err(e) => {
+      println!("kind {} at {}: {}", error_kind_code(e.kind), e.offset, text(e.reason));
+      panic("a chunk that should decode does not");
+    }
+  }
+}
+
+fn option_is(o : Option<i32>, want : i32) -> bool {
+  match o {
+    Option<i32>::Some(v) => {
+      return v == want;
+    }
+    Option<i32>::None() => {
+      return want < 0;
+    }
+  }
+}
+
+// `r` fails with kind `code` at file offset `offset`, with `reason`, in `CHUNK_COLUMN` and page
+// `page` (-1 for no page).
+fn fails(r : Result<ColumnValues, ParseError>, code : i32, offset : u64, page : i32, reason : *const i8) -> bool {
+  match r {
+    Result<ColumnValues, ParseError>::Ok(_c) => {
+      println!("decoded, but should fail: {}", text(reason));
+      return false;
+    }
+    Result<ColumnValues, ParseError>::Err(e) => {
+      let ok = error_kind_code(e.kind) == code && e.offset == offset && same_text(e.reason, reason) &&
+      option_is(e.column, CHUNK_COLUMN) && option_is(e.page, page);
+      if !ok {
+        println!("kind {} at {}: {}", error_kind_code(e.kind), e.offset, text(e.reason));
+      }
+      return ok;
+    }
+  }
+}
+
+fn decodes_hand_built_chunks() -> void {
+  // No pages and no values.
+  let empty = Vec<u8>::new();
+  check(ints(decode(&empty, 0, TYPE_INT32)).len() == 0, "an empty chunk has values");
+
+  // One INT32 page: the extremes and a negative value.
+  let mut one = Vec<u8>::new();
+  let mut w = words2(0x8000_0000u32, 0x7FFF_FFFFu32);
+  let _c = w.push(0xFFFF_FFFEu32);
+  push_page(&mut one, &w);
+  let v = ints(decode(&one, 3, TYPE_INT32));
+  check(v.len() == 3, "one page: 3 values");
+  check(v.get(0) == -2147483647 - 1 && v.get(1) == 2147483647 && v.get(2) == -2, "one page: the INT32 values");
+
+  // Two FLOAT pages: -0.0, a NaN payload, then the smallest subnormal. The bits stay exact.
+  let mut two = Vec<u8>::new();
+  push_page(&mut two, &words2(0x8000_0000u32, 0x7FC0_0001u32));
+  let mut last = Vec<u32>::new();
+  let _l = last.push(1u32);
+  push_page(&mut two, &last);
+  let f = floats(decode(&two, 3, TYPE_FLOAT));
+  check(f.len() == 3, "two pages: 3 values");
+  check(f.get(0) == 0x8000_0000u32 && f.get(1) == 0x7FC0_0001u32 && f.get(2) == 1u32, "two pages: the FLOAT bits");
+}
+
+fn refuses_bad_chunks() -> void {
+  let mut page = Vec<u8>::new();
+  push_page(&mut page, &words2(1u32, 2u32));
+  let page_len = page.len() as u64;
+  let header_len = page_len - 8u64;
+
+  check(fails(decode(&page, 2147483648, TYPE_INT32), UNSUPPORTED, CHUNK_BASE, -1,
+  "a column chunk of 2^31 values or more"), "2^31 values");
+  check(fails(decode(&page, -1, TYPE_INT32), BAD_LENGTH, CHUNK_BASE, -1,
+  "a column chunk has a negative num_values"), "negative num_values");
+  let short = Vec<u8>::new();
+  check(fails(decode(&short, 1, TYPE_INT32), BAD_LENGTH, CHUNK_BASE, -1,
+  "a column chunk is shorter than its values"), "a chunk shorter than its values");
+
+  // The page holds 2 values; the chunk declares 1, then 3.
+  check(fails(decode(&page, 1, TYPE_INT32), MALFORMED, CHUNK_BASE, 0,
+  "a page holds more values than its column chunk"), "a page with too many values");
+  check(fails(decode(&page, 3, TYPE_INT32), MALFORMED, CHUNK_BASE + page_len, -1,
+  "the pages hold fewer values than their column chunk"), "pages with too few values");
+
+  // Sizes: two different ones, a negative one, and 12 bytes for 2 values.
+  let mut sizes = Vec<u8>::new();
+  push_header(&mut sizes, 0, 8, 12, 2, 0);
+  push_word(&mut sizes, 1u32);
+  push_word(&mut sizes, 2u32);
+  check(fails(decode(&sizes, 2, TYPE_INT32), MALFORMED, CHUNK_BASE, 0,
+  "an uncompressed page has two different sizes"), "two sizes");
+  let mut negative = Vec<u8>::new();
+  push_header(&mut negative, 0, -8, -8, 2, 0);
+  push_word(&mut negative, 1u32);
+  push_word(&mut negative, 2u32);
+  check(fails(decode(&negative, 2, TYPE_INT32), BAD_LENGTH, CHUNK_BASE, 0,
+  "a page has a negative compressed_page_size"), "a negative size");
+  let mut wide = Vec<u8>::new();
+  push_header(&mut wide, 0, 12, 12, 2, 0);
+  push_word(&mut wide, 1u32);
+  push_word(&mut wide, 2u32);
+  push_word(&mut wide, 3u32);
+  check(fails(decode(&wide, 2, TYPE_INT32), MALFORMED, CHUNK_BASE, 0,
+  "a page's size is not 4 bytes for each of its values"), "12 bytes for 2 values");
+
+  // The page declares 8 bytes, and the chunk ends 4 bytes into them.
+  let mut cut = Vec<u8>::new();
+  push_header(&mut cut, 0, 8, 8, 2, 0);
+  push_word(&mut cut, 1u32);
+  check(fails(decode(&cut, 2, TYPE_INT32), TRUNCATED, CHUNK_BASE + header_len, 0,
+  "a page runs past the end of its column chunk"), "a page cut short");
+
+  // A good page, then a V2 page: the refusal names page 1, at the second header.
+  let mut v2 = Vec<u8>::new();
+  push_page(&mut v2, &words2(1u32, 2u32));
+  push_header(&mut v2, 3, 8, 8, 2, 0);
+  push_word(&mut v2, 3u32);
+  push_word(&mut v2, 4u32);
+  check(fails(decode(&v2, 4, TYPE_INT32), UNSUPPORTED, CHUNK_BASE + page_len, 1,
+  "data page V2 needs milestone 2"), "a V2 page after a V1 page");
+  // RLE (3) values in place of PLAIN.
+  let mut rle = Vec<u8>::new();
+  push_header(&mut rle, 0, 8, 8, 2, 3);
+  push_word(&mut rle, 1u32);
+  push_word(&mut rle, 2u32);
+  check(fails(decode(&rle, 2, TYPE_INT32), UNSUPPORTED, CHUNK_BASE, 0,
+  "the page uses an encoding that needs a later milestone"), "an RLE page");
+}
+
+// The values that scripts/generate-parquet-fixtures.py writes in row `i` of every fixture.
+fn fixture_id(i : i64) -> i32 {
+  let k = i % 8;
+  if k == 0 {
+    return 0;
+  }
+  if k == 1 {
+    return -1;
+  }
+  if k == 2 {
+    return 2147483647;
+  }
+  if k == 3 {
+    return -2147483647 - 1;
+  }
+  if k == 4 {
+    return 7;
+  }
+  if k == 5 {
+    return 42;
+  }
+  if k == 6 {
+    return -17;
+  }
+  return 256;
+}
+
+fn fixture_bits(i : i64) -> u32 {
+  let mut bits = Vec<u32>::new();
+  let _0 = bits.push(0u32);
+  let _1 = bits.push(0x8000_0000u32);
+  let _2 = bits.push(1u32);
+  let _3 = bits.push(0x8000_0001u32);
+  let _4 = bits.push(0x007F_FFFFu32);
+  let _5 = bits.push(0x807F_FFFFu32);
+  let _6 = bits.push(0x0080_0000u32);
+  let _7 = bits.push(0x8080_0000u32);
+  let _8 = bits.push(0x3F80_0000u32);
+  let _9 = bits.push(0xBF80_0000u32);
+  let _10 = bits.push(0x41A0_0000u32);
+  let _11 = bits.push(0x41A8_0000u32);
+  let _12 = bits.push(0x7F7F_FFFFu32);
+  let _13 = bits.push(0xFF7F_FFFFu32);
+  let _14 = bits.push(0x7F80_0000u32);
+  let _15 = bits.push(0xFF80_0000u32);
+  let _16 = bits.push(0x7FC0_0001u32);
+  let _17 = bits.push(0xFFC0_0042u32);
+  return bits.get((i % 18) as i32);
+}
+
+// Decode every planned chunk of `path` and compare each value with the generator's.
+// Returns the number of rows checked.
+fn decodes_fixture(files : &Files, path : *const i8, rows : i64) -> i64 {
+  let mut s = match scan(files, &text(path)) {
+    Result<ParquetScan, ParseError>::Ok(s) => {
+      s
+    }
+    Result<ParquetScan, ParseError>::Err(_e) => {
+      panic("a fixture does not open");
+    }
+  };
+  let p = match s.plan(Engine::Cpu) {
+    Result<ScanPlan, ParseError>::Ok(p) => {
+      p
+    }
+    Result<ScanPlan, ParseError>::Err(_e) => {
+      panic("a fixture does not plan");
+    }
+  };
+  let mut g : i32 = 0;
+  while g < p.row_groups.len() {
+    let rg = p.row_groups.get_ref(g);
+    let mut c : i32 = 0;
+    while c < p.columns.len() {
+      let pc = p.columns.get_ref(c);
+      let range = rg.chunks.get(c);
+      let bytes = match s.file.read_range(range.offset, range.len) {
+        Result<Vec<u8>, ParseError>::Ok(b) => {
+          b
+        }
+        Result<Vec<u8>, ParseError>::Err(_e) => {
+          panic("a fixture chunk does not read");
+        }
+      };
+      let decoded = decode_chunk(unsafe { vec_reader(&bytes, range.offset) }, range.num_values,
+      pc.physical_type, pc.column);
+      let mut i : i64 = 0;
+      if pc.physical_type == TYPE_INT32 {
+        let v = ints(decoded);
+        check(i64::from(v.len()) == rg.num_rows, "a fixture chunk has the wrong number of values");
+        while i < rg.num_rows {
+          check(v.get(i as i32) == fixture_id(rg.first_row + i), "a fixture INT32 value differs");
+          i += 1;
+        }
+      } else {
+        let v = floats(decoded);
+        check(i64::from(v.len()) == rg.num_rows, "a fixture chunk has the wrong number of values");
+        while i < rg.num_rows {
+          check(v.get(i as i32) == fixture_bits(rg.first_row + i), "a fixture FLOAT value differs");
+          i += 1;
+        }
+      }
+      c += 1;
+    }
+    g += 1;
+  }
+  check(p.num_rows == rows, "a fixture has the wrong number of rows");
+  return p.num_rows;
+}
+
+fn main(root : Root) -> i32 {
+  decodes_hand_built_chunks();
+  refuses_bad_chunks();
+  let files = &root.files;
+  check(decodes_fixture(files, "fixtures/generated/empty.parquet", 0) == 0, "empty");
+  check(decodes_fixture(files, "fixtures/generated/single.parquet", 1) == 1, "single");
+  check(decodes_fixture(files, "fixtures/generated/edges.parquet", 36) == 36, "edges");
+  check(decodes_fixture(files, "fixtures/generated/multi_page_groups.parquet", 1025) == 1025,
+  "multi_page_groups");
+  println!("decode: ok");
+  return 0;
+}
