@@ -1,0 +1,19 @@
+// A tensor moved from GPU memory to CPU memory stops the program when it is dropped outside the
+// scope that moved it: here a function returns it (docs/FRICTION.md, F18). A struct field that
+// holds it fails the same way. Kept in the scope that moved it, it is fine. With VX_METAL=0 it is
+// fine too.
+//
+//   scripts/vxc --host default --machine .vx/fleet/m4-uma.vx --run repros/transferred_tensor_leaves_its_scope.vx
+//
+// Expected: prints "first 0" and exits 0. Actual: prints it, then SIGABRT, on both code
+// generators.
+fn back(n : i32) -> Tensor<i32, [?]> {
+  let d = Tensor<i32, [?], Memory::HBM>::new([n]);
+  return transfer(d, Memory::CPU_DRAM);
+}
+
+fn main() -> i32 {
+  let h = back(1000);
+  println!("first {}", h[0]);
+  return 0;
+}

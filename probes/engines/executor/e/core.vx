@@ -1,0 +1,26 @@
+// The core: the element function, the trait every driver implements, and a generic entry point.
+// It names no topology and no device memory, so a build without a machine file compiles it.
+
+// The little-endian word at value `i` of `src`, in any memory.
+pub fn word_at<M : Memory>(src : &Tensor<u8, [?], Memory::M>, i : i32) on Topology::Any -> i32
+ensures reads_only(src)
+{
+  let b0 = src[i * 4] as u32;
+  let b1 = src[i * 4 + 1] as u32;
+  let b2 = src[i * 4 + 2] as u32;
+  let b3 = src[i * 4 + 3] as u32;
+  return (b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)) as i32;
+}
+
+trait Executor {
+  type Output;
+  // A number for the engine, as `plan` and `explain` would use it.
+  fn engine_id(self : &Self) -> i32;
+  // Decode `n` words of `bytes`, which are in CPU memory.
+  fn decode(self : &mut Self, bytes : Tensor<u8, [?]>, n : i32) -> Self::Output;
+}
+
+// The scan core calls a driver through the trait only.
+pub fn collect<E : Executor>(e : &mut E, bytes : Tensor<u8, [?]>, n : i32) -> E::Output {
+  return e.decode(bytes, n);
+}

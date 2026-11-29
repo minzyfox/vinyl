@@ -33,6 +33,7 @@ in [FIXED](#fixed).
 | F15: Imported names that clash | Two imported modules that declare one top-level name make it unusable in the importer, and no syntax picks one: no qualified path, no `import ... as`. The standard library's `core::iter` `Scan` reaches every file that imports `std::vec`. Worked around by naming the type `ParquetScan`. The related Vx#3992 (private functions) is fixed. Vx#1468, Vx#781. |
 | F16: A `match` value from a binding's field | A `let n = match o { Some(d) => { d.count } None => { return -1; } }` fails code generation on both code generators. Worked around with `let n : i32 = match`. Related to Vx#2814. |
 | F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). No Vx issue. |
+| F18: A tensor from GPU memory dropped outside its scope | A tensor moved from GPU memory to CPU memory with `transfer` stops the program (SIGABRT) when it is dropped after its function returns it, or from a struct field. Worked around by copying it into a host tensor in the same scope. No Vx issue. |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices, and has no `reserve` or `set_len`
 
@@ -477,6 +478,30 @@ in [FIXED](#fixed).
 - **Issue:** none found. [Vx#429](https://github.com/vx-lang/Vx/issues/429) and
   [Vx#424](https://github.com/vx-lang/Vx/issues/424) put placement in the tensor type; neither
   covers a struct's memory parameter.
+
+### F18. A tensor moved from GPU memory to CPU memory stops the program when dropped outside its scope
+
+- **Revision / hardware:** `b7c41ef05dfb`, Apple M4 Pro with `fleet/m4-uma.vx`, found while
+  trying the `Executor` trait (ENGINES.md, E2).
+- **Reproducer:** `repros/transferred_tensor_leaves_its_scope.vx`:
+
+  ```sh
+  scripts/vxc --host default --machine .vx/fleet/m4-uma.vx --run repros/transferred_tensor_leaves_its_scope.vx
+  ```
+
+- **Expected:** prints `first 0` and exits 0.
+- **Actual:** prints `first 0`, then SIGABRT, on both code generators. Two other forms fail in
+  the same way: a struct field that holds the tensor (`HostColumn { values: transfer(..) }`),
+  and a function that returns a struct holding it. The same program with `VX_METAL=0` exits 0,
+  and so does one that keeps the transferred tensor in the scope that made it. With
+  `VX_DISPATCH_VERBOSE=1`, the transfer to CPU memory makes a Metal buffer ("made a buffer of N
+  bytes of GPU memory"), so the abort is likely a host free of memory the Metal runtime owns.
+  This has not been traced.
+- **Workaround:** keep each transferred tensor in the function that transferred it, and copy
+  it into a tensor made on the CPU before it leaves. `DeviceColumn::to_host` in
+  `probes/engines/executor/e/gpu.vx` does this. It costs a copy of the column.
+- **Issue:** none found. [Vx#3200](https://github.com/vx-lang/Vx/issues/3200) (a tensor field of a
+  struct cannot be used from a device region) is related, but is a check error, not an abort.
 
 ## Verification notes
 

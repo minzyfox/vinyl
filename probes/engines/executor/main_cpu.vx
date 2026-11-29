@@ -1,0 +1,22 @@
+// E2, CPU-only build: compiles and runs with no machine file.
+//
+//   scripts/vxc --package e=probes/engines/executor/e --run probes/engines/executor/main_cpu.vx
+import e::core;
+import e::cpu;
+
+fn bytes_of(n : i32) -> Tensor<u8, [?]> {
+  let mut b = Tensor<u8, [?]>::new([n * 4]);
+  for i in 0..n {
+    b[i * 4] = (i % 251) as u8;
+  }
+  b[7] = 255u8;
+  return b;
+}
+
+fn main() -> i32 {
+  let n = 1000;
+  let mut cpu = CpuExecutor {};
+  let c = collect(&mut cpu, bytes_of(n), n);
+  println!("engine {}: {} values, [0]={} [1]={} [999]={}", cpu.engine_id(), c.len, c.values[0], c.values[1], c.values[999]);
+  return 0;
+}

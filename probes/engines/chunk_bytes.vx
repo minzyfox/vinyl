@@ -1,0 +1,181 @@
+// E1 (docs/ENGINES.md): how a chunk's bytes reach each engine, and what each way costs.
+//
+// It writes a 64 MiB file, then decodes all of its words as INT32 in four ways:
+//   cpu view   the CPU decodes from a tensor view of the bytes read into a Vec
+//   heap       that view is transferred to the GPU, which decodes it
+//   map 0      a view of the mapped file that starts on a page, transferred to the GPU
+//   map 100    a view of the mapped file that starts 100 bytes in, transferred to the GPU
+// A GPU time runs from the transfer to the decoded words in CPU memory. One small run first
+// compiles the kernel, so no time below includes that. Each time is the median of 5 runs, and
+// every run must decode the same words as the CPU. VX_DISPATCH_VERBOSE=1 shows which transfers
+// copy: "made a buffer of N bytes of GPU memory" is a copy, and "made a buffer of N bytes for a
+// batch" wraps the tensor's own pages.
+//
+// No tensor transferred from GPU memory leaves the function that transferred it: such a tensor
+// stops the program when it is dropped elsewhere (docs/FRICTION.md, F18).
+//
+//   scripts/vxc -O3 --host default --machine .vx/fleet/m4-uma.vx --run probes/engines/chunk_bytes.vx
+import core::ptr;
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::time;
+import std::vec;
+
+const WORDS : i32 = 16777216;
+
+fn word_at<M : Memory>(src : &Tensor<u8, [?], Memory::M>, i : i32) on Topology::Any -> i32
+ensures reads_only(src)
+{
+  let b0 = src[i * 4] as u32;
+  let b1 = src[i * 4 + 1] as u32;
+  let b2 = src[i * 4 + 2] as u32;
+  let b3 = src[i * 4 + 3] as u32;
+  return (b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)) as i32;
+}
+
+struct Run {
+  ms : u64,
+  same : bool,
+}
+
+// Decode `n` words of `src` on the GPU, bring them to CPU memory, and compare them with `want`.
+// The time stops before the comparison.
+fn gpu_run(src : Tensor<u8, [?], Memory::HBM>, want : &Tensor<i32, [?]>, n : i32, t : Instant) -> Run {
+  let mut out = Tensor<i32, [?], Memory::HBM>::new([n]);
+  let blocks = (n + 255) / 256;
+  spawn on(Topology::Device) {
+    for g in 0..blocks across blocks {
+      for l in 0..256 across lanes(256) {
+        let i = g * 256 + l;
+        if i < n {
+          out[i] = word_at(&src, i);
+        }
+      }
+    }
+  }
+  let host = transfer(out, Memory::CPU_DRAM);
+  let took = ms(t);
+  for i in 0..n {
+    if host[i] != want[i] {
+      return Run {
+        ms: took, same: false
+      };
+    }
+  }
+  return Run {
+    ms: took, same: true
+  };
+}
+
+fn ms(t : Instant) -> u64 {
+  return t.elapsed().as_nanos() / 1000000u64;
+}
+
+// The median of 5 times, and whether every run decoded the right words.
+fn median(t : &mut Vec<u64>) -> u64 {
+  let mut i : i32 = 0;
+  while i < 5 {
+    let mut j : i32 = i + 1;
+    while j < 5 {
+      if t.get(j) < t.get(i) {
+        let x = t.get(i);
+        t.set(i, t.get(j));
+        t.set(j, x);
+      }
+      j += 1;
+    }
+    i += 1;
+  }
+  return t.get(2);
+}
+
+fn main(root : Root) -> i32 {
+  let bytes = WORDS * 4;
+  let path = String::from_bytes("chunk_bytes_probe.bin", 21).unwrap();
+  let mut data = unsafe { Vec<u8>::zeroed(bytes + 100) };
+  for i in 0..(bytes + 100) {
+    data[i] = ((i * 7) % 251) as u8;
+  }
+  match File::open(&root.files, &path, OpenMode::ReadWriteCreate()) {
+    Result<File, FileError>::Ok(f) => {
+      let mut f = f;
+      let _w = f.write(&data);
+    }
+    Result<File, FileError>::Err(_e) => {
+      panic("cannot write the probe file");
+    }
+  }
+
+  let heap = unsafe { tensor_view_1d(data.as_mut_ptr() as *const u8, bytes) };
+  let shifted = unsafe {
+    tensor_view_1d(add(data.as_mut_ptr() as *const u8, 100), bytes)
+  };
+  let mut want = Tensor<i32, [?]>::new([WORDS]);
+  let mut want100 = Tensor<i32, [?]>::new([WORDS]);
+  for i in 0..WORDS {
+    want100[i] = word_at(&shifted, i);
+  }
+
+  let file = match File::open(&root.files, &path, OpenMode::Read()) {
+    Result<File, FileError>::Ok(f) => {
+      f
+    }
+    Result<File, FileError>::Err(_e) => {
+      panic("cannot open the probe file");
+    }
+  };
+  let mapping = match file.map() {
+    Result<Mapping, FileError>::Ok(m) => {
+      m
+    }
+    Result<Mapping, FileError>::Err(_e) => {
+      panic("cannot map the probe file");
+    }
+  };
+
+  // Compile the kernel once, on 256 words.
+  let small = unsafe { tensor_view_1d(data.as_mut_ptr() as *const u8, 1024) };
+  let mut small_want = Tensor<i32, [?]>::new([256]);
+  for i in 0..256 {
+    small_want[i] = word_at(&small, i);
+  }
+  let warm = gpu_run(transfer(&small, Memory::HBM), &small_want, 256, Instant::now());
+  assert(warm.same, "the warm-up decoded wrong words");
+
+  let mut cpu_t = Vec<u64>::new();
+  let mut heap_t = Vec<u64>::new();
+  let mut map0_t = Vec<u64>::new();
+  let mut map100_t = Vec<u64>::new();
+  let mut all_same = true;
+  for _run in 0..5 {
+    let t0 = Instant::now();
+    for i in 0..WORDS {
+      want[i] = word_at(&heap, i);
+    }
+    let _c = cpu_t.push(ms(t0));
+
+    let t1 = Instant::now();
+    let r1 = gpu_run(transfer(&heap, Memory::HBM), &want, WORDS, t1);
+    let _h = heap_t.push(r1.ms);
+
+    let t2 = Instant::now();
+    let at0 = unsafe { tensor_view_1d(mapping.as_ptr(), bytes) };
+    let r2 = gpu_run(transfer(&at0, Memory::HBM), &want, WORDS, t2);
+    let _m0 = map0_t.push(r2.ms);
+
+    let t3 = Instant::now();
+    let at100 = unsafe { tensor_view_1d(add(mapping.as_ptr(), 100), bytes) };
+    let r3 = gpu_run(transfer(&at100, Memory::HBM), &want100, WORDS, t3);
+    let _m100 = map100_t.push(r3.ms);
+    all_same = all_same && r1.same && r2.same && r3.same;
+  }
+  println!("cpu view  {} ms", median(&mut cpu_t));
+  println!("heap      {} ms", median(&mut heap_t));
+  println!("map 0     {} ms", median(&mut map0_t));
+  println!("map 100   {} ms", median(&mut map100_t));
+  println!("every run decoded the CPU's words: {}", all_same);
+  let _removed = remove_file(&root.files, &path);
+  return 0;
+}

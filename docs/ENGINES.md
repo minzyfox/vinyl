@@ -95,12 +95,12 @@ trait Executor {
 | | CPU driver (`exec_cpu`) | GPU driver (`exec_gpu`) |
 |---|---|---|
 | Built in | every build | builds with a machine file that declares the device (`--machine`) |
-| Bytes in | the chunk buffer, as a host tensor | the chunk buffer in device memory (a `transfer`, or a mapped file with no copy: experiment E1) |
+| Bytes in | a tensor view (`tensor_view_1d`) of the chunk's `Vec`, with no copy | one page-aligned view of the whole mapped file, transferred once with no copy; kernels read each span at its file offset (E1) |
 | Decode | `for` over the values of each span | one lane for each value: `spawn on(Topology::Device)`, `across blocks`, `across lanes` |
 | Filter | a mask, then the selected row numbers | a mask, then a prefix sum to the selected row numbers |
 | Gather | each output column at the selected rows | one lane for each selected row |
 | Parallel | one thread, then `tasks` across chunks | the grid |
-| Output | host Arrow arrays | device Arrow arrays; `to_host()` is a `transfer` |
+| Output | host Arrow arrays | device Arrow arrays; `to_host()` is a `transfer`, then a copy into a host tensor while F18 stands |
 | Checked | the reference tests | the reference tests, with Metal dispatch confirmed and with `VX_METAL=0` |
 
 A driver for another GPU kind reuses `exec_gpu`'s source when the machine file names its
@@ -144,19 +144,53 @@ built it. If it is built, `Auto` can use it instead of its own policy.
 | GPU code needs a machine file | the probe without `--machine` | E6002: "no hardware path exists" to `HBM` |
 | A struct cannot be generic over memory | [repros/struct_generic_over_memory.vx](../repros/struct_generic_over_memory.vx) | E6025 on both code generators (F17) |
 | Tensors of a run-time size in any memory | `Tensor<i32, [?], Memory::HBM>::new([n])` in the probe | works |
+| A core trait with drivers in separate modules, one of them GPU-only (E2) | [probes/engines/executor/](../probes/engines/executor/) | works: the CPU-only program compiles with no machine file; the GPU program runs both drivers through one generic `collect<E : Executor>` and they agree on 1,000 words (flat, AST, `-O3`, `VX_METAL=0`) |
+| A tensor moved from GPU to CPU memory can leave its scope | [repros/transferred_tensor_leaves_its_scope.vx](../repros/transferred_tensor_leaves_its_scope.vx) | no: SIGABRT when it is dropped, on both code generators (F18). `to_host()` copies into a host tensor instead |
+| Chunk bytes to each engine with no copy (E1) | [probes/engines/chunk_bytes.vx](../probes/engines/chunk_bytes.vx) | see E1 below |
 
-## Open experiments
+## Experiments
 
-| # | Question | Decides |
+| # | Question | Result |
 |---|---|---|
-| E1 | How do the chunk's bytes become a tensor with no copy: read into a tensor, wrap the read `Vec`, or map the file? Vx gives a GPU tensor of a page-aligned view of a read-only mapped file with no copy. | the "bytes in" row of both drivers |
-| E2 | Does an `Executor` trait with an associated `Output` type, implemented in a module that only GPU builds import, compile and dispatch? | R4 |
-| E3 | GPU against CPU time for decode and filter, by chunk size, with first-use compilation apart | where `Auto` starts |
+| E1 | How do the chunk's bytes become a tensor with no copy? | Done, below. |
+| E2 | Does an `Executor` trait with an associated `Output` type, implemented in a module that only GPU builds import, compile and dispatch? | Yes (evidence table). R4 stands. |
+| E3 | GPU against CPU time for decode and filter, by chunk size, with first-use compilation apart | Open. E1 gives the first point. |
+
+### E1: chunk bytes to each engine
+
+`probes/engines/chunk_bytes.vx`, `-O3`, Apple M4 Pro, 64 MiB (16,777,216 INT32 words). The
+kernel was compiled before timing. Each time is the median of 5 runs. Every run decoded the
+CPU's words.
+
+| Way | Time | Copies (`VX_DISPATCH_VERBOSE=1`) |
+|---|---|---|
+| CPU, from `tensor_view_1d` of the `Vec`, into a tensor made before | 1 ms | none |
+| GPU, `transfer` of the `Vec`'s view | 19 ms | the input, and the output back to CPU memory |
+| GPU, `transfer` of a view of the mapped file at a page | 18 ms | the output only, the first time; later views of the same bytes are copied ("two tensors of the same bytes need two copies") |
+| GPU, `transfer` of a view of the mapped file 100 bytes in | 19 ms | the input (it does not start on a page), and the output |
+
+The kernel itself takes 0.9 to 1.3 ms of each GPU time. The rest is making 64 MiB buffers and
+copying the output to CPU memory.
+
+What this decides:
+
+- **CPU driver:** a `tensor_view_1d` of the chunk's `Vec` gives layer 2 its tensor with no copy.
+  The 1 ms here, against 7 ms for `decode_chunk` (`benchmarks/decode_speed.vx`), suggests that
+  `decode_chunk`'s time is mostly allocating its output, not decoding. Measure that before
+  tuning the decoder.
+- **GPU driver:** Parquet chunks do not start on pages, and neighbours share pages, so one view
+  per chunk would copy. Instead, map the file once and transfer one page-aligned view of all of
+  it, with no copy. Kernels then read each span at its file offset. Tensor indices are 32-bit,
+  so a file of 2 GiB or more needs several page-aligned windows that do not overlap (R8).
+- **Choosing the engine:** on this unified-memory Mac, a plain INT32 decode that ends in CPU
+  memory is about 18 times faster on the CPU. The GPU pays off only when the work per byte is
+  larger (filters with compaction, decompression, dictionaries) or the result stays on the GPU
+  for a GPU consumer. `Auto` must measure this per workload (E3), not assume it.
 
 ## Order of work
 
 1. Layer 1 and 2 refactor: split `decode_chunk` into `pages_of` (layer 1) and element functions
-   (layer 2). The same tests pass. E1 and E2 run first.
+   (layer 2). The same tests pass. E1 and E2 are done.
 2. `arrow` with host arrays, and `exec_cpu`: decode, select and gather. `collect` on CPU matches
    every reference ([DECODE.md](DECODE.md) steps 2 and 3).
 3. `exec_gpu` and device arrays: the same tests on Metal and with `VX_METAL=0`.
