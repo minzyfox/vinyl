@@ -1,0 +1,81 @@
+# Vinyl
+
+A Parquet reader written in [Vx](https://github.com/vx-lang/Vx), meant to run the same scan on the CPU and the
+Apple GPU.
+
+> **Status: early and incomplete.** Vinyl can parse a Parquet file's metadata, plan a scan and
+> decode the pages of a simple column chunk on the CPU. It cannot yet return a table or run on
+> the GPU. Nothing here is ready for use.
+
+## What Vinyl is meant to be
+
+- A fast Parquet reader for full scans, selective reads and small files, on CPU and GPU.
+- A small API: choose columns, add a filter, then collect a table or stream bounded batches.
+- One scan API for every engine. Apple GPU (Metal) comes first; other GPUs come later.
+- Safe on untrusted input. Malformed files and unsupported features give clear errors, and a
+  forced GPU scan reports what it cannot do instead of quietly falling back to the CPU.
+- A workload that drives Vx. When Vinyl finds a gap in the language, compiler or standard
+  library, the gap is fixed in Vx or logged in [docs/FRICTION.md](docs/FRICTION.md), rather than
+  hidden in foreign code.
+
+The intended API (the syntax is not settled):
+
+```text
+scan = parquet.scan("measurements.parquet")
+    .select(["sensor_id", "temperature"])
+    .filter(col("temperature") > 20.0)
+
+scan.schema()                    // column names and types
+scan.explain(engine = apple_gpu) // the planned work
+scan.collect(engine = cpu)       // a host table
+scan.batches(engine = apple_gpu, memory_budget = budget)
+```
+
+## Current state
+
+The first milestone reads local files with required, flat `INT32` and `FLOAT` columns, `PLAIN`
+encoding, uncompressed V1 data pages, and any number of pages and row groups, with column
+selection and one numeric comparison filter.
+
+| Area | State |
+|---|---|
+| File input, footer, Thrift compact protocol | Done |
+| Schema, row group, column chunk and page metadata | Done |
+| `scan`, `select`, `filter`, `schema()`, `plan`, `explain()` | Done |
+| Refusing unsupported columns that a scan reads | Done |
+| Decoding a column chunk's `PLAIN` pages on CPU | Done |
+| Row selection, `collect`, `batches`, Arrow-compatible columns | Not started |
+| Apple GPU execution | Probed and designed ([docs/ENGINES.md](docs/ENGINES.md)); not built |
+| Benchmarks and published timings | Not started |
+
+Later milestones add more types, nullable columns, dictionaries and V2 pages; then compression;
+then strings, more encodings and logical types; then statistics, page pruning and parallel
+scheduling. [docs/TODO.md](docs/TODO.md) tracks every item.
+
+## Building
+
+Vinyl is built with a pinned revision of the Vx compiler (`vx-revision.txt`).
+
+```sh
+scripts/build-vx.sh        # clone and build the pinned Vx into .vx/ (from $VX_REPO, default ~/dev/vx)
+scripts/test-all.sh        # Vx tests, the parquet-testing corpus walk, and Python fixture tests
+scripts/test-all.sh --fast # the flat code generator only
+```
+
+The Python tests need pyarrow 26.0.1, through `uv` or `$VINYL_PYTHON`. The Apple GPU probe runs
+separately with `scripts/probe-apple-gpu.sh` and needs Apple silicon.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `src/` | The reader: input, footer, Thrift, metadata, support checks, scan, decode |
+| `tests/` | Vx tests, the corpus manifest and the Python fixture tests |
+| `fixtures/` | Small generated Parquet files with reference output |
+| `probes/`, `repros/` | Vx feature probes, and minimal reproductions of Vx issues |
+| `benchmarks/` | Micro-benchmarks for footer parsing and decoding |
+| `docs/` | [Architecture](docs/ARCHITECTURE.md), [engines](docs/ENGINES.md), [decode](docs/DECODE.md), [Thrift](docs/THRIFT.md), [plan](docs/TODO.md), [friction log](docs/FRICTION.md) |
+
+## License
+
+Vinyl is licensed under the [Apache License, Version 2.0](LICENSE).
