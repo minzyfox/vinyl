@@ -364,7 +364,7 @@ struct decoders exist.
 
 | Entry | Effect here |
 |---|---|
-| [F8](FRICTION.md#f8-byte-slices-do-not-carry-a-checked-length) no byte slices | Binary values are `ByteReader`s over the footer buffer, with a documented owner (trick 1). |
+| [F8](FRICTION.md#f8-partly-addressed-slicet-is-a-checked-view-of-part-of-a-vec-u8-does-not-parse) no `&[u8]` | Binary values are `ByteReader`s over the footer buffer, with a documented owner (trick 1). A `Slice` cannot be kept next to the footer it borrows. |
 | [F3](FRICTION.md#f3-partly-addressed-vec-uses-i32-for-lengths-and-indices-and-has-no-reserve-or-set_len) `i32` `Vec` lengths | List sizes above `i32::MAX` are refused. Lists use `with_capacity` once (trick 5). |
 | [F2](FRICTION.md#f2-fixed-vecget-and-vecset-were-much-slower-than-a-raw-pointer-at--o3) (fixed) | The varint fast path reads through the raw pointer, not a `Vec` (trick 2). `ByteReader` is a pointer view over its owner (F8), so it reads that way regardless; only code indexing a `Vec` directly benefits. |
 | [F5](FRICTION.md#f5-still-present-for-i-in-0n-over-i32-keeps-checks-that-a-while-loop-removes-and-does-not-vectorize) `for` over `i32` | Byte loops use `while` with `u64` counters, as `ByteReader` does. |
