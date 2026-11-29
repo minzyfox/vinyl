@@ -154,9 +154,9 @@ struct ScanPlan {
 }
 
 // A scan of one local file. It owns the file and the footer. `meta` borrows the footer's bytes.
-// Not called `Scan`: `core::iter` declares one, and a file that imports both could not use it
-// (docs/FRICTION.md, F15).
-struct ParquetScan {
+// `core::iter` also declares a `Scan`. A file that imports `vinyl::scan` sees this one, because a
+// direct import wins (docs/FRICTION.md, F15). A file that also imports `core::iter` cannot use it.
+struct Scan {
   file : LocalFile,
   footer : Footer,
   meta : FileMetaData,
@@ -167,17 +167,17 @@ struct ParquetScan {
 }
 
 // Open `path`, read its footer and decode the metadata. No column chunk is read.
-pub fn scan(files : &Files, path : &String) -> Result<ParquetScan, ParseError> {
+pub fn scan(files : &Files, path : &String) -> Result<Scan, ParseError> {
   let file = open_local(files, path)?;
   return scan_file(file);
 }
 
 // A scan of a file that is already open.
-pub fn scan_file(file : LocalFile) -> Result<ParquetScan, ParseError> {
+pub fn scan_file(file : LocalFile) -> Result<Scan, ParseError> {
   let mut f = file;
   let footer = read_footer(&mut f)?;
   let meta = read_file_meta_data(&footer)?;
-  return Result<ParquetScan, ParseError>::Ok(ParquetScan {
+  return Result<Scan, ParseError>::Ok(Scan {
     file: f, footer: footer, meta: meta, selected: false, names: Vec<String>::new(),
     filters: Vec<Comparison>::new()
   });
@@ -341,26 +341,26 @@ fn constant_text(value : Constant) -> String {
   }
 }
 
-impl ParquetScan {
+impl Scan {
   // Output these columns, in this order. A later call replaces the list.
-  pub fn select(self : &mut ParquetScan, names : Vec<String>) -> void {
+  pub fn select(self : &mut Scan, names : Vec<String>) -> void {
     self.selected = true;
     self.names = names;
   }
 
   // Keep the rows where `c` holds. Milestone 1 plans one comparison.
-  pub fn filter(self : &mut ParquetScan, c : Comparison) -> void {
+  pub fn filter(self : &mut Scan, c : Comparison) -> void {
     let _pushed = self.filters.push(c);
   }
 
-  pub fn num_rows(self : &ParquetScan) -> i64 {
+  pub fn num_rows(self : &Scan) -> i64 {
     return self.meta.num_rows;
   }
 
   // The leaf columns of a flat schema, from the footer alone. It works for files that `plan`
   // refuses, such as one with INT64 or optional columns, so they can still be inspected. A
   // nested schema is `Unsupported`.
-  pub fn schema(self : &ParquetScan) -> Result<Schema, ParseError> {
+  pub fn schema(self : &Scan) -> Result<Schema, ParseError> {
     let n = self.meta.schema.len();
     if n == 0 {
       return Result<Schema, ParseError>::Err(
@@ -427,7 +427,7 @@ impl ParquetScan {
   }
 
   // The index of the file column called `name`, or -1.
-  fn find_column(self : &ParquetScan, name : &String) -> i32 {
+  fn find_column(self : &Scan, name : &String) -> i32 {
     let bytes = name.to_bytes();
     // `bytes` outlives `wanted`, and nothing changes it.
     let wanted = unsafe { vec_reader(&bytes, 0u64) };
@@ -442,7 +442,7 @@ impl ParquetScan {
   }
 
   // The file columns to output, in output order.
-  fn output_columns(self : &ParquetScan) -> Result<Vec<i32>, ParseError> {
+  fn output_columns(self : &Scan) -> Result<Vec<i32>, ParseError> {
     let mut out = Vec<i32>::new();
     if !self.selected {
       let mut c : i32 = 0;
@@ -477,7 +477,7 @@ impl ParquetScan {
   // Check the request, the file and the engine, and plan the work. Reads no page. Only the
   // columns the scan reads must be ones milestone 1 reads; a file-wide refusal (encryption, a
   // nested schema) or a contradiction in the metadata refuses every scan.
-  pub fn plan(self : &ParquetScan, engine : Engine) -> Result<ScanPlan, ParseError> {
+  pub fn plan(self : &Scan, engine : Engine) -> Result<ScanPlan, ParseError> {
     let m = &self.meta;
     let _shape = check_file_shape(m)?;
     let outputs = self.output_columns()?;
@@ -643,7 +643,7 @@ impl ParquetScan {
   // The plan as text, for a person. A file or request that milestone 1 cannot read gives the
   // reason as text, not an error: reporting what is unsupported is what `explain` is for. Other
   // errors (I/O, malformed metadata, a wrong request) are returned.
-  pub fn explain(self : &ParquetScan, engine : Engine) -> Result<String, ParseError> {
+  pub fn explain(self : &Scan, engine : Engine) -> Result<String, ParseError> {
     let mut s = text("engine: ");
     s.push_str(&text(engine_name(engine)));
     s.push_ascii(10u8);

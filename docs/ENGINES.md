@@ -120,8 +120,8 @@ validity bitmap (milestone 2) and offsets (milestone 4).
 | Device arrays: `DeviceInt32Array`, ..., `DeviceBatch` | `exec_gpu` | `Tensor<_, [?], Memory::HBM>`; `to_host()` gives a `HostBatch` |
 | Export to other programs | `arrow_c` (later) | the Arrow C Data Interface for host arrays, and the C Device Data Interface (`ArrowDeviceArray`, device type Metal) for device arrays |
 
-Names carry a prefix (`Host`, `Device`, `Arrow`) because one name in two imported modules is
-unusable (F15). The scan already has a `Schema`.
+Names carry a prefix (`Host`, `Device`, `Arrow`) because a name that two directly imported
+modules declare is unusable (F15). The scan already has a `Schema`.
 
 ## Choosing the engine
 

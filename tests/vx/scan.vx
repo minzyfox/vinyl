@@ -47,12 +47,12 @@ fn same_text(a : *const i8, b : *const i8) -> bool {
   }
 }
 
-fn open(files : &Files, path : *const i8) -> ParquetScan {
+fn open(files : &Files, path : *const i8) -> Scan {
   match scan(files, &text(path)) {
-    Result<ParquetScan, ParseError>::Ok(s) => {
+    Result<Scan, ParseError>::Ok(s) => {
       return s;
     }
-    Result<ParquetScan, ParseError>::Err(e) => {
+    Result<Scan, ParseError>::Err(e) => {
       println!("{}: kind {} at {}", text(path), error_kind_code(e.kind), e.offset);
       panic("a fixture does not open as a scan");
     }
@@ -71,7 +71,7 @@ fn names2(a : *const i8, b : *const i8) -> Vec<String> {
   return v;
 }
 
-fn planned(s : &ParquetScan, engine : Engine) -> ScanPlan {
+fn planned(s : &Scan, engine : Engine) -> ScanPlan {
   match s.plan(engine) {
     Result<ScanPlan, ParseError>::Ok(p) => {
       return p;
@@ -84,7 +84,7 @@ fn planned(s : &ParquetScan, engine : Engine) -> ScanPlan {
 }
 
 // The plan of `s` fails with kind `code` and this reason.
-fn plan_fails(s : &ParquetScan, code : i32, reason : *const i8) -> void {
+fn plan_fails(s : &Scan, code : i32, reason : *const i8) -> void {
   match s.plan(Engine::Cpu) {
     Result<ScanPlan, ParseError>::Ok(_p) => {
       panic("a scan that should fail planned");
@@ -122,7 +122,7 @@ fn check_column(p : &ScanPlan, i : i32, name : *const i8, column : i32, t : i32,
   check(is_role(c.role, role), "a planned column has the wrong role");
 }
 
-fn check_schema_columns(s : &ParquetScan) -> void {
+fn check_schema_columns(s : &Scan) -> void {
   match s.schema() {
     Result<Schema, ParseError>::Ok(schema) => {
       check(schema.columns.len() == 2, "the fixtures have two columns");
@@ -156,7 +156,7 @@ fn check_row_group(p : &ScanPlan, g : i32, first_row : i64, rows : i64, offset0 
 
 // In a plan of every column, the chunks tile the file's data: each ends where the next one in
 // the file starts, and the last ends where the metadata starts.
-fn check_chunks_tile(s : &ParquetScan, p : &ScanPlan) -> void {
+fn check_chunks_tile(s : &Scan, p : &ScanPlan) -> void {
   let mut next : u64 = 4u64;
   let mut g : i32 = 0;
   let mut sum : u64 = 0u64;
@@ -414,7 +414,7 @@ fn short_chunks(files : &Files) -> void {
 }
 
 // The byte range of file column `c` in row group 0, from the metadata.
-fn chunk_of(s : &ParquetScan, c : i32) -> ColumnMetaData {
+fn chunk_of(s : &Scan, c : i32) -> ColumnMetaData {
   match s.meta.row_groups.get_ref(0).columns.get_ref(c).meta_data {
     Option<ColumnMetaData>::Some(m) => {
       return m;

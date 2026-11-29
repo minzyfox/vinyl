@@ -5,7 +5,7 @@
 // the region.
 //
 // It is not a `core::slice::Slice<u8>`: a slice borrows its owner, and the decoded metadata keeps
-// readers into the footer that the same `ParquetScan` owns. A slice length is also an `i32`
+// readers into the footer that the same `Scan` owns. A slice length is also an `i32`
 // (docs/FRICTION.md, F3 and F8). So the owner of the bytes must outlive every reader over them,
 // and the compiler does not check it.
 import core::ptr;
