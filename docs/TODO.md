@@ -204,8 +204,9 @@ tests (pinned pyarrow), and the GPU and file-input probes. No test reads page da
 - [x] Implement `parquet.scan`, `select`, and `filter` without eager value decoding.
       `src/scan.vx`: `scan(&Files, &String)` opens the file, reads the footer and decodes the
       metadata. No column chunk is read. `select` and `filter` record the request, and `plan`
-      checks it. The struct is `ParquetScan`, because `Scan` is a name in Vx's `core::iter`
-      ([F15](FRICTION.md#f15-two-imported-modules-that-declare-one-name-the-importer-cannot-choose-one)).
+      checks it. The struct is `Scan`. It was `ParquetScan` until Vx `8b955de6`, because Vx's
+      `core::iter` declares a `Scan` too
+      ([F15](FRICTION.md#f15-fixed-a-direct-import-did-not-win-over-a-name-seen-through-another-import)).
       A wrong request (unknown or repeated column, empty `select`, a constant of the wrong
       type) is the new `ErrorKind::InvalidRequest`.
 - [x] Implement `schema()` without decoding column values. It lists the leaf columns of any
@@ -213,7 +214,7 @@ tests (pinned pyarrow), and the GPU and file-input probes. No test reads page da
       columns) can still be inspected. A nested schema is `Unsupported`.
 - [x] Build one shared scan plan. Resolve projected columns and filter-only columns,
       check engine capabilities, and retain explicit row selection.
-      `ParquetScan::plan(engine)` gives a `ScanPlan`: the columns in decode order (the filter
+      `Scan::plan(engine)` gives a `ScanPlan`: the columns in decode order (the filter
       column first, marked output, filter only, or both), the output order, the predicate,
       and each row group as a row range with the byte range of each planned chunk. Chunks are
       checked against the file's data region and the row counts, so the two malformed

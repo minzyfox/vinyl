@@ -15,9 +15,9 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 
 ## Open items
 
-Rechecked at Vx `b7c41ef05dfb` (2026-11-28). No entry is fixed at this revision. F8 is
-partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd8ad` and are
-in [FIXED](#fixed).
+Rechecked at Vx `8b955de6e2e5` (2026-11-29). F15 is fixed at this revision (Vx PR #4286) and is
+in [FIXED](#fixed); the struct `ParquetScan` is `Scan` again. No other entry changed. F8 is
+partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd8ad`.
 
 | Entry | Status at the pinned revision |
 |---|---|
@@ -30,7 +30,6 @@ in [FIXED](#fixed).
 | F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator, and so does a program that declares a bridge call `std::fs` now declares. `std::fs` added three more bridge calls at this revision. Vx#3547. |
 | F13: `Result` with a large error type | A non-inlined call returning a `Result` with a 40-byte error costs about 11x a plain return (Rust: 3x, the same as a small `Result`); worked around in Vinyl with sticky errors (the Thrift skip went from 130 ms to 14.4 ms, the metadata decode from 45 ms to 19.5 ms). A `Box`ed error costs the same as a small one (41 ms against 136 ms). Vx#4138. |
 | F14: Private constants | A `const` is visible in every file, and `pub const` does not parse: two files cannot each have a private constant of one name (E6012). No Vx issue for constants. |
-| F15: Imported names that clash | Two imported modules that declare one top-level name make it unusable in the importer, and no syntax picks one: no qualified path, no `import ... as`. The standard library's `core::iter` `Scan` reaches every file that imports `std::vec`. Worked around by naming the type `ParquetScan`. The related Vx#3992 (private functions) is fixed. Vx#1468, Vx#781. |
 | F16: A `match` value from a binding's field | A `let n = match o { Some(d) => { d.count } None => { return -1; } }` fails code generation on both code generators. Worked around with `let n : i32 = match`. Related to Vx#2814. |
 | F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). No Vx issue. |
 | F18: A tensor from GPU memory dropped outside its scope | A tensor moved from GPU memory to CPU memory with `transfer` stops the program (SIGABRT) when it is dropped after its function returns it, or from a struct field. Worked around by copying it into a host tensor in the same scope. No Vx issue. |
@@ -38,6 +37,7 @@ in [FIXED](#fixed).
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices, and has no `reserve` or `set_len`
 
 - **Original revision:** `df51035d`
+- **Rechecked at `8b955de6e2e5`:** unchanged; no commit touches `std/vec.vx`.
 - **Rechecked at `b7c41ef05dfb`:** unchanged. `Vec::slice` (F8) and the new `Slice<T>` also use
   `i32` lengths.
 - **Rechecked at `c1c1398dd8ad`:** source inspection; `std/vec.vx` adds no sizing methods
@@ -69,6 +69,9 @@ in [FIXED](#fixed).
 ### F5. Still present: `for i in 0..n` over `i32` keeps checks that a `while` loop removes, and does not vectorize
 
 - **Original revision:** `df51035d`
+- **Rechecked at `8b955de6e2e5`:** the table below is unchanged: only `for_i32` keeps its `abort` and has
+  no vector code. Vx PRs #4288 and #4291 change how a `for` over a range is lowered, but on the
+  legacy (AST) code generator only; the probe uses the default flat one.
 - **Rechecked at `b7c41ef05dfb`:** the four rows below are unchanged. The probe now also has
   `for_slice` and `while_slice`, which sum a `core::slice::Slice<i64>` through `s[i]`; `s[i]`
   checks the index itself. Both lose that check and vectorize, also the `for` over an `i32`
@@ -115,7 +118,7 @@ in [FIXED](#fixed).
 ### F6. Native Metal FLOAT comparisons flush subnormal inputs
 
 - **Revision / hardware:** `76d68d306ed4`, Apple M4 Pro, actual Metal dispatch;
-  rechecked unchanged at `c1c1398dd8ad` and `b7c41ef05dfb` (still prints
+  rechecked unchanged at `c1c1398dd8ad`, `b7c41ef05dfb` and `8b955de6e2e5` (still prints
   `positive subnormal > 0: 0` on actual Metal).
 - **Reproducer:** `repros/apple_gpu_subnormal_compare.vx`:
 
@@ -191,6 +194,7 @@ in [FIXED](#fixed).
   `create_folder` and the variant `FileError::AlreadyExists`. A `match` that named every
   variant no longer compiles (E3020). `open_error` in `src/input.vx` and the probe now name it.
   `seek` and `read` are unchanged.
+- **Rechecked at `8b955de6e2e5`:** unchanged; no commit touches `std/fs.vx`.
 - **Still missing:**
   - `seek` still gives -1 on failure, with no error code. [Vx PR
     #3613](https://github.com/vx-lang/Vx/pull/3613) (`OpenOptions`, `seek_to`) is open.
@@ -226,9 +230,10 @@ in [FIXED](#fixed).
   the values with no check. `Slice::from_raw_parts(ptr, len)` is `unsafe`. Its only other
   methods are `len`, `is_empty` and `slice`: no `as_ptr`, no copy out, no iterator. `File::read`
   still takes a `&mut Vec<u8>`, and `Mapping` has no `as_slice`.
+- **Rechecked at `8b955de6e2e5`:** unchanged.
 - **Reproducer:** `repros/byte_slice_parameter.vx`. `&[u8]` still fails parsing with
   `Expected type identifier`, on both code generators and with `-O3`.
-- **Why Vinyl keeps `ByteReader`:** a `Slice` borrows its owner. `ParquetScan` owns the footer
+- **Why Vinyl keeps `ByteReader`:** a `Slice` borrows its owner. `Scan` owns the footer
   bytes, and the decoded `FileMetaData` beside it keeps readers into them. A struct cannot hold
   a borrow of its own field, in Rust as well, so these readers cannot be `Slice`s. A `Slice` is
   also limited to 2^31 values (F3). `ByteReader` stays a pointer, a `u64` length and a position.
@@ -244,8 +249,8 @@ in [FIXED](#fixed).
 
 ### F9. Partly addressed: `File::map` checks its own failure; raw `mmap` has no `MAP_FAILED` helper
 
-- **Revision / host:** `a488cc3d976e`, 64-bit macOS; rechecked at `c1c1398dd8ad` and
-  `b7c41ef05dfb` (source and probe unchanged; the Vx#714 comments are still in `std/mmap.vx` and
+- **Revision / host:** `a488cc3d976e`, 64-bit macOS; rechecked at `c1c1398dd8ad`,
+  `b7c41ef05dfb` and `8b955de6e2e5` (source and probe unchanged; the Vx#714 comments are still in `std/mmap.vx` and
   `std/fs.vx`).
 - **New at `f6870935d3d7`:** [Vx PR #4007](https://github.com/vx-lang/Vx/pull/4007)
   adds `File::map(&self) -> Result<Mapping, FileError>`, which maps the whole file
@@ -284,6 +289,7 @@ in [FIXED](#fixed).
   adds three bridge calls to `std::fs` (`vx_file_try_modified_time`,
   `vx_file_try_set_modified_time`, `vx_file_try_create_folder`), so a program that declared one
   of them itself now fails in the same way.
+  Rechecked at `8b955de6e2e5`: both reproducers still fail on the AST generator and run on the flat one.
 - **Reproducers:**
   - `repros/mmap_duplicate_imports.vx` imports `std::fs` and `std::mmap`, then calls
     `mmap`.
@@ -316,6 +322,8 @@ in [FIXED](#fixed).
   | `Result<u64, i32>` | 41 |
   | `Result<u64, BigError>` | 136 |
 
+- **Rechecked at `8b955de6e2e5`:** unchanged: 12, 42, 138 and 41 ms (`Box`), medians of 5 runs.
+  Vx PR #4292 lets LLVM inline `Box::new`; the boxed case stays at the cost of a small error.
 - **Rechecked at `b7c41ef05dfb`:** unchanged: 13, 41 and 136 ms. The probe now also returns
   `Result<u64, Box<BigError>>`, the same error behind a pointer: 41 ms, the cost of a small
   error. Medians of 5 runs; all four sums agree on both code generators. Vx PR #4220
@@ -382,7 +390,7 @@ in [FIXED](#fixed).
 ### F14. A `const` cannot be private to its file
 
 - **Revision:** `c1c1398dd8ad`, found while writing `src/metadata.vx`; rechecked unchanged at
-  `b7c41ef05dfb` (E6012 on both code generators).
+  `b7c41ef05dfb` and `8b955de6e2e5` (E6012 on both code generators).
 - **Reproducer:** `repros/const_name_clash.vx` with `repros/const_name_clash/a.vx` and `b.vx`:
 
   ```sh
@@ -405,43 +413,10 @@ in [FIXED](#fixed).
 - **Suggested change:** make a `const` private to its file unless it is `pub` or `pkg`, as
   for functions.
 
-### F15. Two imported modules that declare one name: the importer cannot choose one
-
-- **Revision:** `c1c1398dd8ad`, found while writing `src/scan.vx`; rechecked unchanged at
-  `b7c41ef05dfb`.
-- **Reproducer:** `repros/import_name_clash.vx` with `repros/import_name_clash/reader.vx`:
-
-  ```sh
-  scripts/vxc --package p=repros/import_name_clash --run repros/import_name_clash.vx
-  ```
-
-- **Expected:** a way to name the package's `Scan`, such as `p::reader::Scan` or
-  `import p::reader as r`. The program prints `3`.
-- **Actual:** "`Scan` is declared by both `core::iter::adapters` and `p::reader`, and this
-  module sees both through its imports", on both code generators. Every top-level name shares
-  one namespace. The compiler renames all copies but one (`src/name_clashes.rs`). A module
-  sees its own copy first, so `src/scan.vx` compiles. But a module that imports two copies
-  cannot use the name. `std::vec` imports `core::iter`, so the standard library's
-  `struct Scan<I, St, F>` reaches every file that imports `std::vec`. `p::reader::Scan` parses
-  as a type but does not resolve (E3029). `import p::reader as r` does not parse (E1001), and
-  `import` takes no list of names. Only the internal name `p_reader__Scan` would work.
-- **Workaround:** give public types names the standard library does not use. The scan struct
-  is `ParquetScan`. Other common names (`Schema`, `Column`, `Batch`) can clash the same way
-  when Vx or a later package declares them.
-- **Issue:** [Vx#1468](https://github.com/vx-lang/Vx/issues/1468), open: "Two imported modules
-  that declare the same name: a program cannot choose one". It waits for a language decision
-  between `import a::b as x` and path-qualified names. Path-qualified calls, `use` and inline
-  `mod` are [Vx#781](https://github.com/vx-lang/Vx/issues/781), open. Related:
-  [Vx#3992](https://github.com/vx-lang/Vx/issues/3992), closed by Vx PR #4213 at
-  `b7c41ef05dfb`: a function that the importer cannot call no longer takes part in the clash
-  check. It covers functions only, so a `struct` such as `Scan` still clashes.
-- **Suggested change:** resolve a qualified type path such as `p::reader::Scan` to the copy
-  that `src/name_clashes.rs` already renamed. The type path parses today. Then `import ... as`
-  can follow.
-
 ### F16. A `match` that gives a field of its binding fails code generation without a type
 
-- **Revision:** `b7c41ef05dfb`, found while writing `src/decode.vx`.
+- **Revision:** `b7c41ef05dfb`, found while writing `src/decode.vx`; rechecked unchanged at
+  `8b955de6e2e5` on both code generators.
 - **Reproducer:** `repros/match_payload_field_type.vx`:
 
   ```sh
@@ -460,7 +435,8 @@ in [FIXED](#fixed).
 
 ### F17. A struct cannot be generic over the memory of a tensor field
 
-- **Revision:** `b7c41ef05dfb`, found while designing the engine layers ([ENGINES.md](ENGINES.md)).
+- **Revision:** `b7c41ef05dfb`, found while designing the engine layers ([ENGINES.md](ENGINES.md));
+  rechecked unchanged at `8b955de6e2e5` (the same three errors).
 - **Reproducer:** `repros/struct_generic_over_memory.vx`:
 
   ```sh
@@ -482,7 +458,7 @@ in [FIXED](#fixed).
 ### F18. A tensor moved from GPU memory to CPU memory stops the program when dropped outside its scope
 
 - **Revision / hardware:** `b7c41ef05dfb`, Apple M4 Pro with `fleet/m4-uma.vx`, found while
-  trying the `Executor` trait (ENGINES.md, E2).
+  trying the `Executor` trait (ENGINES.md, E2); rechecked unchanged at `8b955de6e2e5` (SIGABRT).
 - **Reproducer:** `repros/transferred_tensor_leaves_its_scope.vx`:
 
   ```sh
@@ -504,6 +480,13 @@ in [FIXED](#fixed).
   struct cannot be used from a device region) is related, but is a check error, not an abort.
 
 ## Verification notes
+
+Built the pinned compiler (`8b955de6e2e5`, 2026-11-29, 21 commits after `b7c41ef05dfb`) with
+`scripts/build-vx.sh`. `scripts/test-vx.sh` and the corpus walk of `scripts/test-thrift-corpus.sh`
+(39 runs, no failures), `scripts/probe.sh`, `scripts/probe-file-input.sh`,
+`scripts/probe-apple-gpu.sh` and every reproducer ran. The Python fixture tests did not run: no
+Python with pyarrow 26.0.1 on this machine. The only change in Vinyl is the F15 rename:
+`ParquetScan` is `Scan` again.
 
 Built the pinned compiler (`b7c41ef05dfb`, 2026-11-28, 17 commits after `c1c1398dd8ad`) with
 `scripts/build-vx.sh`. `scripts/test-vx.sh` (11 tests, 33 runs), `scripts/probe.sh`,
@@ -711,3 +694,35 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
   `0b1010_1010u8` and `1_000_000` parse. A prefixed literal is an integer: a fraction, a
   float suffix or a digit outside its base is a parse error. An out-of-range literal is
   E3045 at its line and column, named as written (`0x1FF`).
+
+### F15. Fixed: a direct import did not win over a name seen through another import
+
+- **Original revision:** `c1c1398dd8ad`, found while writing `src/scan.vx`; unchanged at
+  `b7c41ef05dfb`.
+- **Verified fixed at `8b955de6e2e5`:** `repros/import_name_clash.vx` prints `3` on both code
+  generators. The struct `ParquetScan` is `Scan` again, and `tests/vx/scan.vx` and
+  `tests/vx/decode.vx`, which import `vinyl::scan` and `std::vec`, pass in every mode.
+- **Reproducer:** `repros/import_name_clash.vx` with `repros/import_name_clash/reader.vx`:
+
+  ```sh
+  scripts/vxc --package p=repros/import_name_clash --run repros/import_name_clash.vx
+  ```
+
+- **Expected:** the program prints `3`: it imports `p::reader`, which declares `Scan`.
+- **Original behavior:** "`Scan` is declared by both `core::iter::adapters` and `p::reader`,
+  and this module sees both through its imports", on both code generators. A module saw every
+  name that its imports saw, at any depth, and a direct import did not win. `std::vec` imports
+  `core::iter`, so the standard library's `struct Scan<I, St, F>` reached every file that
+  imports `std::vec`.
+- **Former workaround (replaced):** the scan struct was `ParquetScan`.
+- **Fix:** [#4286](https://github.com/vx-lang/Vx/pull/4286) (`8f86ea95`, issue
+  [Vx#4284](https://github.com/vx-lang/Vx/issues/4284)). A module that does not declare a name
+  looks at the declarations of its direct imports first, and only when none declares it, at
+  what those imports see. This is how a glob import works in Rust.
+- **Still open:** two modules that a file imports directly and that both declare one name still
+  make it unusable there, and nothing picks one: `p::reader::Scan` does not resolve (E3029) and
+  `import p::reader as r` does not parse. So a file that imports both `vinyl::scan` and
+  `core::iter` cannot use `Scan`, and the `Host`, `Device` and `Arrow` prefixes of
+  [ENGINES.md](ENGINES.md) stay. [Vx#1468](https://github.com/vx-lang/Vx/issues/1468) (choosing
+  one) and [Vx#781](https://github.com/vx-lang/Vx/issues/781) (path-qualified names, `use`) are
+  open.

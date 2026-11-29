@@ -331,10 +331,10 @@ fn fixture_bits(i : i64) -> u32 {
 // Returns the number of rows checked.
 fn decodes_fixture(files : &Files, path : *const i8, rows : i64) -> i64 {
   let mut s = match scan(files, &text(path)) {
-    Result<ParquetScan, ParseError>::Ok(s) => {
+    Result<Scan, ParseError>::Ok(s) => {
       s
     }
-    Result<ParquetScan, ParseError>::Err(_e) => {
+    Result<Scan, ParseError>::Err(_e) => {
       panic("a fixture does not open");
     }
   };
