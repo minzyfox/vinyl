@@ -8,10 +8,21 @@ import std::vec;
 // A number for each FileError, so the checks can compare it. Os also prints its code.
 fn kind(e : FileError) -> i32 {
   match e {
-    FileError::BadPath() => { return 1; },
-    FileError::NotFound() => { return 2; },
-    FileError::PermissionDenied() => { return 3; },
-    FileError::NotInFolder() => { return 4; },
+    FileError::BadPath() => {
+      return 1;
+    },
+    FileError::NotFound() => {
+      return 2;
+    },
+    FileError::PermissionDenied() => {
+      return 3;
+    },
+    FileError::NotInFolder() => {
+      return 4;
+    },
+    FileError::AlreadyExists() => {
+      return 6;
+    },
     FileError::Os(code) => {
       if code == 0 {
         panic("Os error without a native code");
@@ -43,7 +54,9 @@ fn main(root : Root) -> i32 {
 
   match File::open(&root.files, &text("fixtures/generated/vinyl-probe-missing-file"),
   OpenMode::Read()) {
-    Result::Ok(_f) => { panic("a missing file opened"); },
+    Result::Ok(_f) => {
+      panic("a missing file opened");
+    },
     Result::Err(e) => {
       if kind(e) != 2 {
         panic("a missing file is not NotFound");
@@ -54,7 +67,9 @@ fn main(root : Root) -> i32 {
   // A read through a write-only handle fails. EBADF has no FileError variant of its own.
   let mut write_only = File::open(&root.files, &text("/dev/null"), OpenMode::Write()).unwrap();
   match write_only.read(&mut buf) {
-    Result::Ok(_c) => { panic("a write-only read succeeded"); },
+    Result::Ok(_c) => {
+      panic("a write-only read succeeded");
+    },
     Result::Err(e) => {
       if kind(e) != 5 {
         panic("a write-only read is not Os");
@@ -68,7 +83,9 @@ fn main(root : Root) -> i32 {
     panic("folder read failed");
   }
   match folder.open_file(&text("../generated/single.parquet")) {
-    Result::Ok(_f) => { panic("a name outside the folder opened"); },
+    Result::Ok(_f) => {
+      panic("a name outside the folder opened");
+    },
     Result::Err(e) => {
       if kind(e) != 4 {
         panic("a name outside the folder is not NotInFolder");

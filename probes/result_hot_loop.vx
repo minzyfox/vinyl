@@ -2,15 +2,17 @@
 //   - the value (u64),
 //   - Result<u64, i32>, a small error,
 //   - Result<u64, BigError>, with the same 40-byte shape as Vinyl's BigError,
+//   - Result<u64, Box<BigError>>, the same error behind a pointer, as Rust code often keeps it,
 // each called through `?` from a function that returns a Result too, and each recursive so
 // that it is not inlined. The input is 20 million bytes. Run it at -O3:
 //
 //   scripts/vxc -O3 --run probes/result_hot_loop.vx
 //
-// All three sums must agree. See F13 in docs/FRICTION.md.
+// All four sums must agree. See F13 in docs/FRICTION.md.
 import core::ptr;
 import core::option;
 import core::result;
+import std::box;
 import std::time;
 import std::vec;
 
@@ -77,6 +79,20 @@ impl Cursor {
   }
 }
 
+impl Cursor {
+  fn boxed(self : &mut Cursor, depth : u32) -> Result<u64, Box<BigError>> {
+    if self.pos >= self.len {
+      return Result<u64, Box<BigError>>::Err(Box<BigError>::new(big_error(self.pos, "end")));
+    }
+    let b = unsafe { *add(self.data, self.pos as usize) };
+    self.pos = self.pos + 1;
+    if b == 250u8 && depth < 4u32 {
+      return Result<u64, Box<BigError>>::Ok(1u64 + self.boxed(depth + 1u32)?);
+    }
+    return Result<u64, Box<BigError>>::Ok(b as u64);
+  }
+}
+
 fn sum_plain(c : &mut Cursor) -> u64 {
   let mut s : u64 = 0;
   while c.pos < c.len {
@@ -101,6 +117,14 @@ fn sum_full(c : &mut Cursor) -> Result<u64, BigError> {
   return Result<u64, BigError>::Ok(s);
 }
 
+fn sum_boxed(c : &mut Cursor) -> Result<u64, Box<BigError>> {
+  let mut s : u64 = 0;
+  while c.pos < c.len {
+    s = s + c.boxed(0u32)?;
+  }
+  return Result<u64, Box<BigError>>::Ok(s);
+}
+
 fn ms(t : Instant) -> u64 {
   return t.elapsed().as_nanos() / 1000000u64;
 }
@@ -115,33 +139,63 @@ fn main() -> i32 {
   }
   let data = p as *const u8;
 
-  let mut a = Cursor { data: data, len: N as u64, pos: 0u64 };
+  let mut a = Cursor {
+    data: data, len: N as u64, pos: 0u64
+  };
   let t1 = Instant::now();
   let s1 = sum_plain(&mut a);
   let m1 = ms(t1);
 
-  let mut b = Cursor { data: data, len: N as u64, pos: 0u64 };
+  let mut b = Cursor {
+    data: data, len: N as u64, pos: 0u64
+  };
   let t2 = Instant::now();
   let mut s2 : u64 = 0;
   match sum_small(&mut b) {
-    Result<u64, i32>::Ok(s) => { s2 = s; }
-    Result<u64, i32>::Err(_e) => { panic("small"); }
+    Result<u64, i32>::Ok(s) => {
+      s2 = s;
+    }
+    Result<u64, i32>::Err(_e) => {
+      panic("small");
+    }
   }
   let m2 = ms(t2);
 
-  let mut c = Cursor { data: data, len: N as u64, pos: 0u64 };
+  let mut c = Cursor {
+    data: data, len: N as u64, pos: 0u64
+  };
   let t3 = Instant::now();
   let mut s3 : u64 = 0;
   match sum_full(&mut c) {
-    Result<u64, BigError>::Ok(s) => { s3 = s; }
-    Result<u64, BigError>::Err(_e) => { panic("full"); }
+    Result<u64, BigError>::Ok(s) => {
+      s3 = s;
+    }
+    Result<u64, BigError>::Err(_e) => {
+      panic("full");
+    }
   }
   let m3 = ms(t3);
 
+  let mut d = Cursor {
+    data: data, len: N as u64, pos: 0u64
+  };
+  let t4 = Instant::now();
+  let mut s4 : u64 = 0;
+  match sum_boxed(&mut d) {
+    Result<u64, Box<BigError>>::Ok(s) => {
+      s4 = s;
+    }
+    Result<u64, Box<BigError>>::Err(_e) => {
+      panic("boxed");
+    }
+  }
+  let m4 = ms(t4);
+
   println!("value                   {} ms", m1);
   println!("Result<u64, i32>        {} ms", m2);
-  println!("Result<u64, BigError> {} ms", m3);
-  if s1 == s2 && s2 == s3 {
+  println!("Result<u64, BigError>   {} ms", m3);
+  println!("Result<u64, Box<..>>    {} ms", m4);
+  if s1 == s2 && s2 == s3 && s3 == s4 {
     println!("sums agree");
   } else {
     println!("SUMS DIFFER");

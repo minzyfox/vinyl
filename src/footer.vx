@@ -80,11 +80,10 @@ struct Footer {
 }
 
 impl Footer {
-  // A reader over the metadata. Its errors report file offsets. It borrows the bytes of this
-  // `Footer`, which must outlive it.
+  // A reader over the metadata. Its errors report file offsets. It reads the bytes of this
+  // `Footer`, which must outlive it: the compiler does not check this (see `vec_reader`).
   pub fn reader(self : &Footer) -> ByteReader {
-    return byte_reader(self.metadata.as_mut_ptr() as *const u8, self.metadata.len() as u64,
-    self.offset);
+    return unsafe { vec_reader(&self.metadata, self.offset) };
   }
 
   pub fn len(self : &Footer) -> u64 {
@@ -102,9 +101,9 @@ pub fn read_footer(file : &mut LocalFile) -> Result<Footer, ParseError> {
   }
   let head = file.read_range(0, 4)?;
   let tail = file.read_range(size - 8, 8)?;
-  let range = metadata_range(size,
-  byte_reader(head.as_mut_ptr() as *const u8, 4, 0),
-  byte_reader(tail.as_mut_ptr() as *const u8, 8, size - 8))?;
+  // `read_range` gives exactly the bytes asked for, and both `Vec`s outlive the call.
+  let range = metadata_range(size, unsafe { vec_reader(&head, 0) },
+  unsafe { vec_reader(&tail, size - 8) })?;
   let metadata = file.read_range(range.offset, range.len)?;
   return Result<Footer, ParseError>::Ok(Footer {
     metadata: metadata, offset: range.offset

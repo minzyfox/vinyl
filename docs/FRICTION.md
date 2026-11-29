@@ -15,25 +15,28 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 
 ## Open items
 
-Rechecked at Vx `c1c1398dd8ad` (2026-11-27). F2 and F12 are fixed at this revision and
-moved to [FIXED](#fixed).
+Rechecked at Vx `b7c41ef05dfb` (2026-11-28). No entry is fixed at this revision. F8 is
+partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd8ad` and are
+in [FIXED](#fixed).
 
 | Entry | Status at the pinned revision |
 |---|---|
 | F3: `Vec` sizes and buffer methods | Partly addressed: `Vec::zeroed` and `Vec::extend_from_raw` size and fill a buffer in one step. Lengths are still `i32`; `reserve`, `set_len` and `resize` are absent. |
-| F5: `i32` range-loop optimization | Still present: the `i32` `for` retains its assertion and does not vectorize. |
+| F5: `i32` range-loop optimization | Still present: the `i32` `for` retains its assertion and does not vectorize. A `for` over `0..s.len()` of a `Slice` loses its index check and vectorizes. |
 | F6: Metal subnormal FLOAT comparisons | Native comparisons flush subnormal inputs on Metal; all six bit-based IEEE predicates are implemented and verified. |
-| F7: File open/read errors | Mostly addressed: `File::open`, `read` and `write` return `Result<_, FileError>`. `seek` still gives -1 with no error code; most failure categories become `Os(code)`. Vx#1341. |
-| F8: Bounded byte slices | `&[u8]` does not parse; `Vec::as_slice` carries no length. |
+| F7: File open/read errors | Mostly addressed: `File::open`, `read` and `write` return `Result<_, FileError>`. `seek` still gives -1 with no error code; most failure categories become `Os(code)`. `FileError` gained `AlreadyExists`, so a full `match` needs a new arm. Vx#1341. |
+| F8: Bounded byte slices | Partly addressed: `core::slice::Slice<T>` and `Vec::slice` give a checked, borrowing view with an `i32` length. `&[u8]` still does not parse. A struct cannot keep a `Slice` into bytes that its own owner holds, so `ByteReader` stays. Vx#534. |
 | F9: Shared `MAP_FAILED` helper | Partly addressed: `File::map` maps a whole file, returns `Result<Mapping, FileError>` and unmaps on drop. Raw `mmap` still has no failure helper, and the Vx#714 comments are stale. Vx#3547. |
-| F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator, and so does a program that declares a bridge call `std::fs` now declares. Vx#3547. |
-| F13: `Result` with a large error type | A non-inlined call returning a `Result` with a 40-byte error costs about 11x a plain return (Rust: 3x, the same as a small `Result`); worked around in Vinyl with sticky errors (the Thrift skip went from 130 ms to 14.4 ms, the metadata decode from 45 ms to 19.5 ms). Vx#4138. |
+| F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator, and so does a program that declares a bridge call `std::fs` now declares. `std::fs` added three more bridge calls at this revision. Vx#3547. |
+| F13: `Result` with a large error type | A non-inlined call returning a `Result` with a 40-byte error costs about 11x a plain return (Rust: 3x, the same as a small `Result`); worked around in Vinyl with sticky errors (the Thrift skip went from 130 ms to 14.4 ms, the metadata decode from 45 ms to 19.5 ms). A `Box`ed error costs the same as a small one (41 ms against 136 ms). Vx#4138. |
 | F14: Private constants | A `const` is visible in every file, and `pub const` does not parse: two files cannot each have a private constant of one name (E6012). No Vx issue for constants. |
-| F15: Imported names that clash | Two imported modules that declare one top-level name make it unusable in the importer, and no syntax picks one: no qualified path, no `import ... as`. The standard library's `core::iter` `Scan` reaches every file that imports `std::vec`. Worked around by naming the type `ParquetScan`. Vx#1468, Vx#781. |
+| F15: Imported names that clash | Two imported modules that declare one top-level name make it unusable in the importer, and no syntax picks one: no qualified path, no `import ... as`. The standard library's `core::iter` `Scan` reaches every file that imports `std::vec`. Worked around by naming the type `ParquetScan`. The related Vx#3992 (private functions) is fixed. Vx#1468, Vx#781. |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices, and has no `reserve` or `set_len`
 
 - **Original revision:** `df51035d`
+- **Rechecked at `b7c41ef05dfb`:** unchanged. `Vec::slice` (F8) and the new `Slice<T>` also use
+  `i32` lengths.
 - **Rechecked at `c1c1398dd8ad`:** source inspection; `std/vec.vx` adds no sizing methods
   and no wider lengths since `a488cc3d976e`. Since `f6870935d3d7` it adds `IndexMut`
   (`v[i].n = x`, Vx PR #4170), `PartialEq`/`Eq`/`Hash` for `Vec<T>`, and the out-of-line
@@ -63,6 +66,12 @@ moved to [FIXED](#fixed).
 ### F5. Still present: `for i in 0..n` over `i32` keeps checks that a `while` loop removes, and does not vectorize
 
 - **Original revision:** `df51035d`
+- **Rechecked at `b7c41ef05dfb`:** the four rows below are unchanged. The probe now also has
+  `for_slice` and `while_slice`, which sum a `core::slice::Slice<i64>` through `s[i]`; `s[i]`
+  checks the index itself. Both lose that check and vectorize, also the `for` over an `i32`
+  range (the last two rows). Why `for_slice` optimizes and `for_i32` does not has not been
+  traced: the check in `for_i32` is an `assert` against a parameter, and in `for_slice` it is
+  in an inlined `index` against the slice's length.
 - **Rechecked at `c1c1398dd8ad`:** the table below still holds with LLVM 22,
   targeting `arm64-apple-macosx` / `apple-m1`. All four functions return `523776`
   with both code generators and with `-O3`; correctness alone does not expose this gap.
@@ -76,8 +85,8 @@ moved to [FIXED](#fixed).
     -S /tmp/range.ll -o /tmp/range-opt.ll
   ```
 
-  Inspect `for_i32`, `while_i32`, `for_i64` and `while_i64` in the output.
-  Only `for_i32` retains a call to `abort`; the other three contain vector loads.
+  Inspect `for_i32`, `while_i32`, `for_i64`, `while_i64`, `for_slice` and `while_slice` in the
+  output. Only `for_i32` retains a call to `abort`; the other five contain vector loads.
 
   | Loop | Check removed | Vectorized |
   |---|---|---|
@@ -85,6 +94,8 @@ moved to [FIXED](#fixed).
   | `while i < n`, `i32` | yes | yes |
   | `for i in 0..n`, `i64` | yes | yes |
   | `while i < n`, `i64` | yes | yes |
+  | `for i in 0..s.len()`, `Slice`, `i32` | yes | yes |
+  | `while i < s.len()`, `Slice`, `i32` | yes | yes |
 
 - **Expected:** the `for` loop optimizes as well as the `while` loop. `i < n` is always true
   in `0..n`, so LLVM removes the check.
@@ -92,7 +103,8 @@ moved to [FIXED](#fixed).
   `i32` at each use, inside an extra inner loop of one pass. After the truncation, LLVM
   cannot prove `i < n`. The check stays, and a possible `abort` in the loop stops the
   vectorizer.
-- **Workaround:** use `while` loops or `i64` indices in hot loops.
+- **Workaround:** use `while` loops or `i64` indices in hot loops. A loop over a `Slice` needs
+  neither.
 - **Issue:** [Vx#3269](https://github.com/vx-lang/Vx/issues/3269)
 - **Suggested change:** lower a `for` over an `i32` range with an `i32` counter (or add the
   range facts that LLVM needs), and with one loop, not two.
@@ -100,8 +112,8 @@ moved to [FIXED](#fixed).
 ### F6. Native Metal FLOAT comparisons flush subnormal inputs
 
 - **Revision / hardware:** `76d68d306ed4`, Apple M4 Pro, actual Metal dispatch;
-  rechecked unchanged at `c1c1398dd8ad` (still prints `positive subnormal > 0: 0` on
-  actual Metal).
+  rechecked unchanged at `c1c1398dd8ad` and `b7c41ef05dfb` (still prints
+  `positive subnormal > 0: 0` on actual Metal).
 - **Reproducer:** `repros/apple_gpu_subnormal_compare.vx`:
 
   ```sh
@@ -172,6 +184,10 @@ moved to [FIXED](#fixed).
   `&mut File` in place of `*mut File` since Vx PR #3894, so it needs no raw pointer; its
   result is unchanged. `file_error` is unchanged. New since `f6870935d3d7`: `remove_file`,
   `file_kind` and `PendingFile` (Vx PR #4156), which also return `FileError`.
+- **Rechecked at `b7c41ef05dfb`:** Vx PR #4251 adds `modified_time`, `set_modified_time`,
+  `create_folder` and the variant `FileError::AlreadyExists`. A `match` that named every
+  variant no longer compiles (E3020). `open_error` in `src/input.vx` and the probe now name it.
+  `seek` and `read` are unchanged.
 - **Still missing:**
   - `seek` still gives -1 on failure, with no error code. [Vx PR
     #3613](https://github.com/vx-lang/Vx/pull/3613) (`OpenOptions`, `seek_to`) is open.
@@ -196,26 +212,37 @@ moved to [FIXED](#fixed).
 - **Issue:** [Vx#1341](https://github.com/vx-lang/Vx/issues/1341), open. It asks for
   structured errors from open, read and write. It does not mention `seek`.
 
-### F8. Byte slices do not carry a checked length
+### F8. Partly addressed: `Slice<T>` is a checked view of part of a `Vec`; `&[u8]` does not parse
 
-- **Revision:** `a488cc3d976e`; rechecked unchanged at `c1c1398dd8ad`.
-- **Reproducer:** `repros/byte_slice_parameter.vx`. `&[u8]` fails parsing with
+- **Original revision:** `a488cc3d976e`. There Vx had no slice type. `Vec::as_slice()` returned
+  `&T`, a pointer to the first element without a length.
+- **New at `b7c41ef05dfb`:** [Vx PR #4262](https://github.com/vx-lang/Vx/pull/4262) adds
+  `core::slice::Slice<T>`, a pointer and an `i32` length. A `PhantomData<&T>` field makes it
+  borrow its owner, so the owner cannot change while the slice is in use. `v.slice(from, to)`
+  checks the range once, `s[i]` checks the index against the slice, and `==` and `Hash` read
+  the values with no check. `Slice::from_raw_parts(ptr, len)` is `unsafe`. Its only other
+  methods are `len`, `is_empty` and `slice`: no `as_ptr`, no copy out, no iterator. `File::read`
+  still takes a `&mut Vec<u8>`, and `Mapping` has no `as_slice`.
+- **Reproducer:** `repros/byte_slice_parameter.vx`. `&[u8]` still fails parsing with
   `Expected type identifier`, on both code generators and with `-O3`.
-- **Source check:** no `core::slice` module or library `Slice` implementation is
-  shipped. `Vec::as_slice()` returns `&T`, pointing at the first element without
-  a length; it is not a bounded borrowed view.
-- **Workaround:** an explicitly borrowed pointer-plus-length byte view with
-  checked indexing and subranges, retaining its backing owner. Check ranges with
-  subtraction after validating the offset, rather than overflowing offset+length.
-  This ownership/lifetime contract still needs implementation and verification.
-- **Issue:** [Vx#534](https://github.com/vx-lang/Vx/issues/534), open at the recheck.
-  The safe `File::read` (F7) takes a `&mut Vec<u8>` for its bounded buffer instead.
-  [PR #1709](https://github.com/vx-lang/Vx/pull/1709) (fat slice references) is still a draft.
+- **Why Vinyl keeps `ByteReader`:** a `Slice` borrows its owner. `ParquetScan` owns the footer
+  bytes, and the decoded `FileMetaData` beside it keeps readers into them. A struct cannot hold
+  a borrow of its own field, in Rust as well, so these readers cannot be `Slice`s. A `Slice` is
+  also limited to 2^31 values (F3). `ByteReader` stays a pointer, a `u64` length and a position.
+  The owner of the bytes must outlive every reader, and the compiler does not check this.
+- **Workaround (applied in `src/bytes.vx`):** `byte_reader(ptr, len, base)` is `unsafe`, and
+  `unsafe fn vec_reader(&Vec<u8>, base)` takes the length from the `Vec`. Every read checks the
+  remaining length. Ranges are checked with subtraction after the offset is checked, so
+  `offset + length` never overflows. `same_bytes` compares two readers with
+  `core::ptr::compare_bytes`.
+- **Issue:** [Vx#534](https://github.com/vx-lang/Vx/issues/534), open: PR #4262 cites it
+  without closing it. [PR #1709](https://github.com/vx-lang/Vx/pull/1709) (fat slice references)
+  is still a draft.
 
 ### F9. Partly addressed: `File::map` checks its own failure; raw `mmap` has no `MAP_FAILED` helper
 
-- **Revision / host:** `a488cc3d976e`, 64-bit macOS; rechecked at `c1c1398dd8ad`
-  (source and probe unchanged; the Vx#714 comments are still in `std/mmap.vx` and
+- **Revision / host:** `a488cc3d976e`, 64-bit macOS; rechecked at `c1c1398dd8ad` and
+  `b7c41ef05dfb` (source and probe unchanged; the Vx#714 comments are still in `std/mmap.vx` and
   `std/fs.vx`).
 - **New at `f6870935d3d7`:** [Vx PR #4007](https://github.com/vx-lang/Vx/pull/4007)
   adds `File::map(&self) -> Result<Mapping, FileError>`, which maps the whole file
@@ -250,6 +277,10 @@ moved to [FIXED](#fixed).
   the duplicate declarations is visible, but the AST generator still emits each one.
   Vx PR #4187 (`f6503337`) only adds E3072 for two declarations of one C function with
   different types; identical declarations, as in both reproducers, still fail.
+  Rechecked at `b7c41ef05dfb`: both reproducers fail on the AST generator as before. Vx PR #4251
+  adds three bridge calls to `std::fs` (`vx_file_try_modified_time`,
+  `vx_file_try_set_modified_time`, `vx_file_try_create_folder`), so a program that declared one
+  of them itself now fails in the same way.
 - **Reproducers:**
   - `repros/mmap_duplicate_imports.vx` imports `std::fs` and `std::mmap`, then calls
     `mmap`.
@@ -282,6 +313,10 @@ moved to [FIXED](#fixed).
   | `Result<u64, i32>` | 41 |
   | `Result<u64, BigError>` | 136 |
 
+- **Rechecked at `b7c41ef05dfb`:** unchanged: 13, 41 and 136 ms. The probe now also returns
+  `Result<u64, Box<BigError>>`, the same error behind a pointer: 41 ms, the cost of a small
+  error. Medians of 5 runs; all four sums agree on both code generators. Vx PR #4220
+  (`Box::get`, `get_mut` and `into_inner`) lets code read a boxed error with no `unsafe`.
 - **Rechecked at `c1c1398dd8ad`:** unchanged. Medians of 5 runs: 12, 40 and 133 ms, the
   same as `f6870935d3d7` measured side by side. The reader measurements below are with
   `Result` on every read; the reader now uses the workaround.
@@ -304,7 +339,7 @@ moved to [FIXED](#fixed).
   | `u64` | 12 | 12 |
   | `Result<u64, i32>` | 40 | 41 |
   | `Result<u64, BigError>` (40 bytes in both) | 40 | 136 |
-  | `Result<u64, Box<BigError>>` | 40 | — |
+  | `Result<u64, Box<BigError>>` | 40 | 41 (at `b7c41ef05dfb`) |
 
   A small `Result` costs the same in both, about 3x a plain return: the caller checks the tag
   after every call. Only the large error is slower in Vx; in Rust its size does not change the
@@ -322,6 +357,10 @@ moved to [FIXED](#fixed).
 - **Expected:** a `Result` lowered as Rust lowers it: the success path writes only the tag and
   the value, so a large error type costs nothing until an error happens, and `?` costs a
   compare and a branch.
+- **Boxing the error in Vinyl:** a `Box<ParseError>` would make each failed read allocate,
+  and the success path would still check the tag after every call. The sticky reader stays
+  faster (14.4 ms). `Box` is an option for the struct-level decoders, which still return a
+  `Result`; this has not been measured in the reader.
 - **What a fix gives Vinyl:** the probe's large-error case would drop from 136 ms to about
   40 ms. The per-call tag check remains, in Rust as well, so the sticky-error reader (14.4 ms
   on the wide footer) stays faster than per-value `Result` either way.
@@ -339,7 +378,8 @@ moved to [FIXED](#fixed).
 
 ### F14. A `const` cannot be private to its file
 
-- **Revision:** `c1c1398dd8ad`, found while writing `src/metadata.vx`.
+- **Revision:** `c1c1398dd8ad`, found while writing `src/metadata.vx`; rechecked unchanged at
+  `b7c41ef05dfb` (E6012 on both code generators).
 - **Reproducer:** `repros/const_name_clash.vx` with `repros/const_name_clash/a.vx` and `b.vx`:
 
   ```sh
@@ -364,7 +404,8 @@ moved to [FIXED](#fixed).
 
 ### F15. Two imported modules that declare one name: the importer cannot choose one
 
-- **Revision:** `c1c1398dd8ad`, found while writing `src/scan.vx`.
+- **Revision:** `c1c1398dd8ad`, found while writing `src/scan.vx`; rechecked unchanged at
+  `b7c41ef05dfb`.
 - **Reproducer:** `repros/import_name_clash.vx` with `repros/import_name_clash/reader.vx`:
 
   ```sh
@@ -388,15 +429,28 @@ moved to [FIXED](#fixed).
   that declare the same name: a program cannot choose one". It waits for a language decision
   between `import a::b as x` and path-qualified names. Path-qualified calls, `use` and inline
   `mod` are [Vx#781](https://github.com/vx-lang/Vx/issues/781), open. Related:
-  [Vx#3992](https://github.com/vx-lang/Vx/issues/3992), open (a private function of an
-  imported file still takes part in the clash check).
+  [Vx#3992](https://github.com/vx-lang/Vx/issues/3992), closed by Vx PR #4213 at
+  `b7c41ef05dfb`: a function that the importer cannot call no longer takes part in the clash
+  check. It covers functions only, so a `struct` such as `Scan` still clashes.
 - **Suggested change:** resolve a qualified type path such as `p::reader::Scan` to the copy
   that `src/name_clashes.rs` already renamed. The type path parses today. Then `import ... as`
   can follow.
 
 ## Verification notes
 
-Built the pinned compiler (`c1c1398dd8ad`, 2026-11-27, LLVM 22 from Homebrew `llvm@22`)
+Built the pinned compiler (`b7c41ef05dfb`, 2026-11-28, 17 commits after `c1c1398dd8ad`) with
+`scripts/build-vx.sh`. `scripts/test-vx.sh` (11 tests, 33 runs), `scripts/probe.sh`,
+`scripts/probe-file-input.sh`, `scripts/probe-apple-gpu.sh`, the flat corpus walk of
+`scripts/test-thrift-corpus.sh` (no failures) and every reproducer ran. Each reproducer
+reports what its entry says. `benchmarks/thrift_footer_speed.vx` compiles; it did not run,
+because the wide footer needs pyarrow to generate.
+
+Two changes were needed. `FileError::AlreadyExists` (F7) needed an arm in `src/input.vx` and in
+`probes/file_input/safe_api.vx`. `ByteReader` now uses `core::ptr::compare_bytes` and
+`String::from_bytes` instead of loops that read one byte at a time. `explain` uses
+`append_to` and `push_ascii`. See the git log.
+
+Earlier, built the pinned compiler (`c1c1398dd8ad`, 2026-11-27, LLVM 22 from Homebrew `llvm@22`)
 with `scripts/build-vx.sh` and reran all probes with the flat and AST generators and
 with flat `-O3`, plus `scripts/probe-file-input.sh`, `scripts/probe-apple-gpu.sh`,
 `scripts/test-vx.sh` (18 of 18 pass) and every reproducer. The result/error probe prints the same
@@ -429,12 +483,12 @@ GPU code now needs a declared machine: without `--host default --machine
 .vx/fleet/m4-uma.vx`, `Memory::HBM` and `across blocks` are rejected (E6025, E6032).
 The F6 command and `scripts/probe-apple-gpu.sh` already pass these flags.
 
-## Apple GPU feasibility check (2026-11-16, rechecked 2026-11-27)
+## Apple GPU feasibility check (2026-11-16, rechecked 2026-11-28)
 
 Checked Vx `7fb49be57b0e` on this Mac's **Apple M4 Pro, 20 GPU cores** using
 `.vx/fleet/m4-uma.vx` for Apple GPU placement (its performance model describes
 an M4, so no performance conclusions are drawn from that model). Rechecked at
-`a488cc3d976e`, `76d68d306ed4`, `f6870935d3d7` and `c1c1398dd8ad`: the scan cases and the 2,320 comparison pairs pass in every
+`a488cc3d976e`, `76d68d306ed4`, `f6870935d3d7`, `c1c1398dd8ad` and `b7c41ef05dfb`: the scan cases and the 2,320 comparison pairs pass in every
 configuration below.
 
 Run `scripts/probe-apple-gpu.sh` with access to the Metal device. It fails if

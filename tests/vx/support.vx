@@ -93,7 +93,7 @@ fn load(files : &Files, path : *const i8) -> Fixture {
 
 // The first refusal from `check_page` among the pages of every column chunk, or `Ok`.
 fn check_pages(f : &Fixture) -> Result<u32, ParseError> {
-  let whole = byte_reader(f.data.as_mut_ptr() as *const u8, f.data.len() as u64, 0u64);
+  let whole = unsafe { vec_reader(&f.data, 0u64) };
   let mut g : i32 = 0;
   while g < f.meta.row_groups.len() {
     let rg = f.meta.row_groups.get_ref(g);
@@ -207,7 +207,7 @@ fn hex(s : *const i8) -> Vec<u8> {
 // offset and reason it must fail with.
 fn hand_built(s : *const i8, code : i32, offset : u64, reason : *const i8) -> bool {
   let v = hex(s);
-  let mut r = compact_reader(byte_reader(v.as_mut_ptr() as *const u8, v.len() as u64, 0u64));
+  let mut r = compact_reader(unsafe { vec_reader(&v, 0u64) });
   let m = match decode_file_meta_data(&mut r) {
     Result<FileMetaData, ParseError>::Ok(m) => {
       m
