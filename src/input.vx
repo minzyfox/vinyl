@@ -49,6 +49,9 @@ fn open_error(e : FileError) -> ParseError {
     FileError::PermissionDenied() => {
       return parse_error(ErrorKind::Io, 0, "the system does not allow reading the file");
     }
+    FileError::AlreadyExists() => {
+      return parse_error(ErrorKind::Io, 0, "the system reported that the file already exists");
+    }
     FileError::NotInFolder() => {
       return parse_error(ErrorKind::Io, 0, "the name does not lie inside the folder");
     }
