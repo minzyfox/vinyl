@@ -5,7 +5,7 @@ Proposed direction. The API examples describe intent, not settled Vx syntax.
 ## Goals
 
 - Build the fastest practical Parquet reader, measured across full scans, selective
-  reads, small files, and CPU and GPU workloads.
+  reads, small files, and CPU and GPU workloads. Add writing once reading is in place.
 - Provide a small, predictable API with column selection, filters, streaming
   batches, clear errors, and explicit control over execution.
 - Support CPU and Apple GPU execution in the first milestone. Add other GPU
