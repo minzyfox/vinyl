@@ -219,7 +219,7 @@ fn constant_fits(value : Constant, t : i32) -> bool {
 }
 
 // True when `engine` decodes and filters columns of physical type `t`. Milestone 1 gives both
-// engines the same scope: required INT32 and FLOAT, PLAIN, uncompressed V1 pages. `check_file`
+// engines the same scope: required INT32 and FLOAT, PLAIN, uncompressed V1 pages. `check_column`
 // and `check_page` refuse the rest for every engine. This table is where the engines will
 // differ, for example on DOUBLE.
 fn engine_reads(engine : Engine, t : i32) -> bool {
@@ -474,10 +474,12 @@ impl ParquetScan {
     return Result<Vec<i32>, ParseError>::Ok(out);
   }
 
-  // Check the request, the file and the engine, and plan the work. Reads no page.
+  // Check the request, the file and the engine, and plan the work. Reads no page. Only the
+  // columns the scan reads must be ones milestone 1 reads; a file-wide refusal (encryption, a
+  // nested schema) or a contradiction in the metadata refuses every scan.
   pub fn plan(self : &ParquetScan, engine : Engine) -> Result<ScanPlan, ParseError> {
     let m = &self.meta;
-    let _supported = check_file(m)?;
+    let _shape = check_file_shape(m)?;
     let outputs = self.output_columns()?;
     if self.filters.len() > 1 {
       return Result<ScanPlan, ParseError>::Err(
@@ -495,6 +497,8 @@ impl ParquetScan {
       if filter_column < 0 {
         return Result<ScanPlan, ParseError>::Err(invalid("filter names a column the file does not have"));
       }
+      // Refuse an unsupported column before its constant: a constant cannot fit an INT64 column.
+      let _readable = check_column(m, filter_column)?;
       let t = match m.schema.get(filter_column + 1).physical_type {
         Option<i32>::Some(t) => {
           t
@@ -523,6 +527,7 @@ impl ParquetScan {
     let mut i : i32 = 0;
     while i < file_columns.len() {
       let c = file_columns.get(i);
+      let _readable = check_column(m, c)?;
       let e = m.schema.get(c + 1);
       let t = match e.physical_type {
         Option<i32>::Some(t) => {

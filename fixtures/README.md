@@ -60,7 +60,7 @@ The same generator also writes these deterministic cases:
 
 | Directory | Cases | Expected Vinyl behavior |
 |---|---|---|
-| `unsupported/` | Nullable columns, dictionaries, Snappy, V2 pages, INT64, DOUBLE, BOOLEAN, BYTE_ARRAY, nested lists | Return an unsupported-feature error with a named reason for milestone 1. |
+| `unsupported/` | Nullable columns, dictionaries, Snappy, V2 pages, INT64, DOUBLE, BOOLEAN, BYTE_ARRAY, nested lists, and `mixed` | Return an unsupported-feature error with a named reason for milestone 1. `mixed` has required `id` (INT32) and `value` (FLOAT) between `big` (INT64), `note` (optional INT32) and `packed` (Snappy INT32): a scan of only `id` and `value` reads it. |
 | `malformed/` | Zero-byte file, short magic, corrupted opening/closing magic, truncated trailer, oversized/zero footer length, truncated metadata, truncated page header, truncated payload | Return a malformed-input error at the recorded framing, metadata or page stage. |
 
 `cases.manifest.json` records each case's category, reason code, explanation,
@@ -69,9 +69,10 @@ and source-value references; malformed files record the original file's hash
 and explain the mutation. Reason codes are fixture expectations, not a settled
 reader error API. No production Vinyl pass/fail results are claimed.
 
-All nine unsupported files fully read back with pyarrow and match their source
+All ten unsupported files fully read back with pyarrow and match their source
 values. The generator additionally verifies that dictionary, Snappy and V2
-settings produced those features. These files are valid Parquet and must not be
+settings produced those features, and that only `packed` in `mixed` is compressed and only
+`note` is optional. These files are valid Parquet and must not be
 classified as malformed merely because the initial reader cannot decode them.
 
 All ten malformed files violate the recorded condition. Pyarrow rejects nine on

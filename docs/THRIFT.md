@@ -229,9 +229,11 @@ use, with a warning; Vinyl has no warnings yet. The parquet-testing manifest cla
 `int32_with_uuid_logical_type.parquet` (a UUID annotation on an `INT32`, which the format does
 not allow) as unsupported for this reason.
 
-`tests/vx/support.vx` checks the four fixtures in scope and all their pages, each of the nine
+`tests/vx/support.vx` checks the four fixtures in scope and all their pages, each of the ten
 unsupported fixtures (each refused for its own feature), and hand-built footers for the
-`Malformed` cases and unknown values. Over the corpus, `check_file` accepts exactly the one file
+`Malformed` cases and unknown values. `check_file` is `check_file_shape` (file-wide features and
+contradictions) and `check_column` for each column; a scan runs `check_column` only on the columns
+it decodes. Over the corpus, `check_file` accepts exactly the one file
 the manifest classifies as supported and refuses the other 210 valid files as `Unsupported`,
 none as `Malformed`.
 

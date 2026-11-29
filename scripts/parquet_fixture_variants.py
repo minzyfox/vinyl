@@ -22,6 +22,23 @@ def generate_variants(output, settings):
         ('snappy', 'compression_snappy', 'Snappy requires milestone 3.', basic, {'compression': 'SNAPPY'}),
         ('page_v2', 'data_page_v2', 'Data page V2 requires milestone 2.', basic, {'data_page_version': '2.0'}),
     ]
+    # Required INT32 and FLOAT columns that milestone 1 reads, between and before columns it
+    # does not: INT64, optional, and Snappy-compressed. A scan of only `id` and `value` reads it.
+    mixed_schema = pa.schema([pa.field('id', pa.int32(), nullable=False),
+                              pa.field('big', pa.int64(), nullable=False),
+                              pa.field('value', pa.float32(), nullable=False),
+                              pa.field('note', pa.int32(), nullable=True),
+                              pa.field('packed', pa.int32(), nullable=False)])
+    mixed = pa.Table.from_arrays([pa.array([0, -1, 7, 42], type=pa.int32()),
+                                  pa.array([-9223372036854775808, 0, 1, 9223372036854775807], type=pa.int64()),
+                                  pa.array([0, 1, 20, 21], type=pa.float32()),
+                                  pa.array([1, None, 3, None], type=pa.int32()),
+                                  pa.array([5, 6, 7, 8], type=pa.int32())], schema=mixed_schema)
+    variants.append(('mixed', 'type_int64',
+                     'Columns big (INT64), note (optional) and packed (Snappy) are outside the initial '
+                     'scope; id and value are inside it, so a scan of only those reads the file.',
+                     mixed, {'compression': {'id': 'NONE', 'big': 'NONE', 'value': 'NONE',
+                                             'note': 'NONE', 'packed': 'SNAPPY'}}))
     for name, dtype, values in [
         ('int64', pa.int64(), [-9223372036854775808, 9223372036854775807]),
         ('double', pa.float64(), [-1.5, 1.5]),
@@ -47,6 +64,13 @@ def generate_variants(output, settings):
             raise ValueError('dictionary fixture did not write a dictionary')
         if name == 'snappy' and file.metadata.row_group(0).column(0).compression != 'SNAPPY':
             raise ValueError('Snappy fixture was not compressed')
+        if name == 'mixed':
+            rg = file.metadata.row_group(0)
+            codecs = [rg.column(c).compression for c in range(rg.num_columns)]
+            if codecs != ['UNCOMPRESSED'] * 4 + ['SNAPPY']:
+                raise ValueError(f'mixed fixture has codecs {codecs}')
+            if [file.schema.column(c).max_definition_level for c in range(5)] != [0, 0, 0, 1, 0]:
+                raise ValueError('mixed fixture: only note may be optional')
         if name == 'page_v2':
             data = path.read_bytes()
             start = file.metadata.row_group(0).column(0).data_page_offset

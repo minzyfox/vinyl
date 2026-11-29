@@ -1,9 +1,10 @@
 // Checks what milestone 1 accepts and refuses (src/support.vx) on the generated fixtures: the
 // four in scope pass `check_file`, and every page of theirs passes `check_page`; each
 // unsupported case in fixtures/generated/cases.manifest.json is refused as Unsupported with
-// the reason for its feature. Hand-built footers, written with Apache Thrift's
+// the reason for its feature. In the mixed fixture, `check_column` accepts the two columns in
+// scope and refuses each of the other three. Hand-built footers, written with Apache Thrift's
 // TCompactProtocol, cover metadata that contradicts itself and enum values this reader does
-// not know. Run with scripts/test-vx.sh. It prints "support: ok".
+// not know. A contradiction must fail `check_file_shape` too; an unsupported column must not. Run with scripts/test-vx.sh. It prints "support: ok".
 import core::ptr;
 import core::option;
 import core::result;
@@ -203,8 +204,25 @@ fn hex(s : *const i8) -> Vec<u8> {
   return v;
 }
 
+// True when `r` is Ok and `code` is 0, or `r` fails with kind `code` at `offset` with `reason`.
+fn gives(r : Result<u32, ParseError>, code : i32, offset : u64, reason : *const i8) -> bool {
+  match r {
+    Result<u32, ParseError>::Ok(_n) => {
+      return code == 0;
+    }
+    Result<u32, ParseError>::Err(e) => {
+      if error_kind_code(e.kind) != code || e.offset != offset || !same_text(e.reason, reason) {
+        println!("kind {} at {}: {}", error_kind_code(e.kind), e.offset, text(e.reason));
+        return false;
+      }
+      return true;
+    }
+  }
+}
+
 // `check_file` on the FileMetaData in `s`, at file offset 0: `code` 0 for Ok, else the kind,
-// offset and reason it must fail with.
+// offset and reason it must fail with. `check_file_shape` must fail in the same way when the
+// metadata is `Malformed`, and accept it otherwise: an unsupported column is `check_column`'s.
 fn hand_built(s : *const i8, code : i32, offset : u64, reason : *const i8) -> bool {
   let v = hex(s);
   let mut r = compact_reader(unsafe { vec_reader(&v, 0u64) });
@@ -216,18 +234,31 @@ fn hand_built(s : *const i8, code : i32, offset : u64, reason : *const i8) -> bo
       panic("a hand-built footer does not decode");
     }
   };
-  match check_file(&m) {
-    Result<u32, ParseError>::Ok(_n) => {
-      return code == 0;
-    }
-    Result<u32, ParseError>::Err(e) => {
-      if error_kind_code(e.kind) != code || e.offset != offset || !same_text(e.reason, reason) {
-        println!("kind {} at {}", error_kind_code(e.kind), e.offset);
-        return false;
-      }
-      return true;
-    }
+  if !gives(check_file(&m), code, offset, reason) {
+    return false;
   }
+  if code == MALFORMED {
+    return gives(check_file_shape(&m), code, offset, reason);
+  }
+  return gives(check_file_shape(&m), 0, 0u64, "");
+}
+
+// The mixed fixture: columns id (INT32), big (INT64), value (FLOAT), note (optional INT32) and
+// packed (Snappy INT32). Its shape is fine, so a scan of only id and value can read it.
+fn mixed_columns(files : &Files) -> void {
+  let f = load(files, "fixtures/generated/unsupported/mixed.parquet");
+  let m = &f.meta;
+  check(m.schema.len() == 6, "the mixed fixture has five columns");
+  check(gives(check_file_shape(m), 0, 0u64, ""), "the shape of the mixed fixture is refused");
+  let chunk = m.row_groups.get_ref(0).columns.get_ref(4).offset;
+  check(gives(check_column(m, 0), 0, 0u64, ""), "id is refused");
+  check(gives(check_column(m, 1), UNSUPPORTED, m.schema.get_ref(2).offset, "INT64 columns need milestone 2"),
+  "big is not refused as INT64");
+  check(gives(check_column(m, 2), 0, 0u64, ""), "value is refused");
+  check(gives(check_column(m, 3), UNSUPPORTED, m.schema.get_ref(4).offset,
+  "optional columns need definition levels (milestone 2)"), "note is not refused as optional");
+  check(gives(check_column(m, 4), UNSUPPORTED, chunk, "SNAPPY compression needs milestone 3"),
+  "packed is not refused as Snappy");
 }
 
 // One required INT32 column "id" in one row group, and variations of it. The root element is
@@ -277,6 +308,8 @@ fn main(root : Root) -> i32 {
   refused(files, "fixtures/generated/unsupported/byte_array.parquet",
   "BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY columns need milestone 4");
   refused(files, "fixtures/generated/unsupported/nested_list.parquet", "nested columns need a later milestone");
+  refused(files, "fixtures/generated/unsupported/mixed.parquet", "INT64 columns need milestone 2");
+  mixed_columns(files);
   println!("support: ok");
   return 0;
 }

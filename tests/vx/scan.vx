@@ -1,8 +1,9 @@
 // Checks the scan API (src/scan.vx) on the generated fixtures: `schema`, `plan` and `explain`.
 // The expected chunk offsets and row counts come from fixtures/generated/manifest.json, which
 // the fixture generator wrote by reading the pages itself. It also checks that a wrong request
-// is `InvalidRequest`, that unsupported files still show their schema, and that chunks cut short
-// are refused before any page is read. Run with scripts/test-vx.sh. It prints "scan: ok".
+// is `InvalidRequest`, that unsupported files still show their schema, that a scan of only the
+// supported columns of a file plans, and that chunks cut short are refused before any page is
+// read. Run with scripts/test-vx.sh. It prints "scan: ok".
 import core::ptr;
 import core::option;
 import core::result;
@@ -412,12 +413,69 @@ fn short_chunks(files : &Files) -> void {
   return;
 }
 
+// The byte range of file column `c` in row group 0, from the metadata.
+fn chunk_of(s : &ParquetScan, c : i32) -> ColumnMetaData {
+  match s.meta.row_groups.get_ref(0).columns.get_ref(c).meta_data {
+    Option<ColumnMetaData>::Some(m) => {
+      return m;
+    }
+    Option<ColumnMetaData>::None() => {
+      panic("a mixed fixture chunk has no meta_data");
+    }
+  }
+}
+
+// The mixed fixture has columns id (INT32), big (INT64), value (FLOAT), note (optional INT32) and
+// packed (Snappy INT32). A scan that reads only id and value plans. A scan that reads any other
+// column is refused for that column's feature.
+fn mixed_file(files : &Files) -> void {
+  let path = "fixtures/generated/unsupported/mixed.parquet";
+  let mut s = open(files, path);
+  s.select(names2("id", "value"));
+  s.filter(compare(text("value"), CompareOp::Gt, float32_bits(0x41a0_0000u32)));
+  let p = planned(&s, Engine::Cpu);
+  check(p.columns.len() == 2, "the mixed scan decodes two columns");
+  check_column(&p, 0, "value", 2, TYPE_FLOAT, 2);
+  check_column(&p, 1, "id", 0, TYPE_INT32, 0);
+  check(p.output.len() == 2 && p.output.get(0) == 1 && p.output.get(1) == 0, "the mixed scan outputs id, value");
+  check(p.num_rows == 4 && p.row_groups.len() == 1, "the mixed scan has 4 rows in one row group");
+  let value = chunk_of(&s, 2);
+  let id = chunk_of(&s, 0);
+  let chunks = &p.row_groups.get_ref(0).chunks;
+  check(chunks.len() == 2, "the mixed scan reads two chunks");
+  check(chunks.get(0).offset == value.data_page_offset as u64, "the first chunk is value's");
+  check(chunks.get(1).offset == id.data_page_offset as u64, "the second chunk is id's");
+  check(p.read_bytes == (value.total_compressed_size + id.total_compressed_size) as u64,
+  "the mixed scan reads only the bytes of id and value");
+
+  // Every column, as when nothing is selected: big is the first one milestone 1 does not read.
+  let all = open(files, path);
+  plan_fails(&all, UNSUPPORTED, "INT64 columns need milestone 2");
+  let mut big = open(files, path);
+  big.select(names1("big"));
+  plan_fails(&big, UNSUPPORTED, "INT64 columns need milestone 2");
+  let mut packed = open(files, path);
+  packed.select(names2("id", "packed"));
+  plan_fails(&packed, UNSUPPORTED, "SNAPPY compression needs milestone 3");
+  // A filter column is checked too, also when it is not output.
+  let mut note = open(files, path);
+  note.select(names1("id"));
+  note.filter(compare(text("note"), CompareOp::Gt, int32(1)));
+  plan_fails(&note, UNSUPPORTED, "optional columns need definition levels (milestone 2)");
+  // An unsupported filter column is refused as such, before its constant's type is compared.
+  let mut big_filter = open(files, path);
+  big_filter.select(names1("id"));
+  big_filter.filter(compare(text("big"), CompareOp::Gt, int32(1)));
+  plan_fails(&big_filter, UNSUPPORTED, "INT64 columns need milestone 2");
+}
+
 fn main(root : Root) -> i32 {
   let files = &root.files;
   whole_file_plans(files);
   filtered_plans(files);
   wrong_requests(files);
   unsupported_files(files);
+  mixed_file(files);
   explain_text(files);
   short_chunks(files);
   println!("scan: ok");

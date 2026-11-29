@@ -126,6 +126,42 @@
       "classification": "unsupported",
       "expected": {
         "category": "unsupported",
+        "reason": "Columns big (INT64), note (optional) and packed (Snappy) are outside the initial scope; id and value are inside it, so a scan of only those reads the file.",
+        "reason_code": "type_int64"
+      },
+      "file": "unsupported/mixed.parquet",
+      "reference": "unsupported/mixed.reference.json",
+      "reference_sha256": "14770087c4cf33afec9869e6d62d1d1f915278a25b8da61790ee57584c7924a7",
+      "sha256": "e2521296edad210ca6cccf27675a35db362f6bf787d2db3bc72eb02689bf8b41",
+      "validation": {
+        "pyarrow_read": "accepted",
+        "values_match_source": true
+      },
+      "writer_settings": {
+        "column_encoding": "PLAIN",
+        "compression": {
+          "big": "NONE",
+          "id": "NONE",
+          "note": "NONE",
+          "packed": "SNAPPY",
+          "value": "NONE"
+        },
+        "data_page_size": 128,
+        "data_page_version": "1.0",
+        "store_schema": false,
+        "use_byte_stream_split": false,
+        "use_dictionary": false,
+        "version": "1.0",
+        "write_batch_size": 16,
+        "write_page_checksum": false,
+        "write_page_index": false,
+        "write_statistics": true
+      }
+    },
+    {
+      "classification": "unsupported",
+      "expected": {
+        "category": "unsupported",
         "reason": "int64 is outside required flat INT32/FLOAT scope.",
         "reason_code": "type_int64"
       },
