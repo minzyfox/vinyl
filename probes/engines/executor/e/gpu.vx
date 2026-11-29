@@ -1,0 +1,54 @@
+// The Apple GPU driver: the same element function in a kernel. Only builds with a machine file
+// that declares `Device` and `HBM` import this module.
+import e::core;
+import e::cpu;
+
+struct DeviceColumn {
+  values : Tensor<i32, [?], Memory::HBM>,
+  len : i32,
+}
+
+impl DeviceColumn {
+  // The values in CPU memory. They are copied into a tensor made on the CPU: a transferred
+  // tensor in a struct field stops the program when the struct is dropped (FRICTION F18).
+  pub fn to_host(self : DeviceColumn) -> HostColumn {
+    let n = self.len;
+    let moved = transfer(self.values, Memory::CPU_DRAM);
+    let mut values = Tensor<i32, [?]>::new([n]);
+    for i in 0..n {
+      values[i] = moved[i];
+    }
+    return HostColumn {
+      values: values, len: n
+    };
+  }
+}
+
+struct GpuExecutor {}
+
+impl Executor for GpuExecutor {
+  type Output = DeviceColumn;
+
+  fn engine_id(self : &GpuExecutor) -> i32 {
+    return 2;
+  }
+
+  fn decode(self : &mut GpuExecutor, bytes : Tensor<u8, [?]>, n : i32) -> DeviceColumn {
+    let src = transfer(bytes, Memory::HBM);
+    let mut out = Tensor<i32, [?], Memory::HBM>::new([n]);
+    let blocks = (n + 255) / 256;
+    spawn on(Topology::Device) {
+      for g in 0..blocks across blocks {
+        for l in 0..256 across lanes(256) {
+          let i = g * 256 + l;
+          if i < n {
+            out[i] = word_at(&src, i);
+          }
+        }
+      }
+    }
+    return DeviceColumn {
+      values: out, len: n
+    };
+  }
+}

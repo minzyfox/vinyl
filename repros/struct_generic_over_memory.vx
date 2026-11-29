@@ -1,0 +1,23 @@
+// A struct cannot be generic over the memory of a tensor field (docs/FRICTION.md, F17).
+//
+//   scripts/vxc --run repros/struct_generic_over_memory.vx
+//
+// Expected: prints 7. A function can take `Tensor<i32, [?], Memory::M>`; a struct cannot hold one.
+struct Column<M : Memory> {
+  values : Tensor<i32, [?], Memory::M>,
+  len : i32,
+}
+
+fn first<M : Memory>(c : &Column<M>) -> i32 {
+  return c.values[0];
+}
+
+fn main() -> i32 {
+  let mut v = Tensor<i32, [?]>::new([4]);
+  v[0] = 7;
+  let c = Column<CPU_DRAM> {
+    values: v, len: 4
+  };
+  println!("{}", first(&c));
+  return 0;
+}

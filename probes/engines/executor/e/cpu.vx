@@ -1,0 +1,27 @@
+// The CPU driver: a loop over the core's element function.
+import e::core;
+
+struct HostColumn {
+  values : Tensor<i32, [?]>,
+  len : i32,
+}
+
+struct CpuExecutor {}
+
+impl Executor for CpuExecutor {
+  type Output = HostColumn;
+
+  fn engine_id(self : &CpuExecutor) -> i32 {
+    return 1;
+  }
+
+  fn decode(self : &mut CpuExecutor, bytes : Tensor<u8, [?]>, n : i32) -> HostColumn {
+    let mut out = Tensor<i32, [?]>::new([n]);
+    for i in 0..n {
+      out[i] = word_at(&bytes, i);
+    }
+    return HostColumn {
+      values: out, len: n
+    };
+  }
+}

@@ -1,0 +1,29 @@
+// E2, GPU build: the same core, both drivers, one program. Needs the machine file.
+//
+//   scripts/vxc --host default --machine .vx/fleet/m4-uma.vx \
+//     --package e=probes/engines/executor/e --run probes/engines/executor/main_gpu.vx
+import e::core;
+import e::cpu;
+import e::gpu;
+
+fn bytes_of(n : i32) -> Tensor<u8, [?]> {
+  let mut b = Tensor<u8, [?]>::new([n * 4]);
+  for i in 0..n {
+    b[i * 4] = (i % 251) as u8;
+  }
+  b[7] = 255u8;
+  return b;
+}
+
+fn main() -> i32 {
+  let n = 1000;
+  let mut cpu = CpuExecutor {};
+  let mut gpu = GpuExecutor {};
+  let c = collect(&mut cpu, bytes_of(n), n);
+  let g = collect(&mut gpu, bytes_of(n), n).to_host();
+  for i in 0..n {
+    assert(c.values[i] == g.values[i], "the engines decoded different words");
+  }
+  println!("engines {} and {} agree on {} values, [1]={}", cpu.engine_id(), gpu.engine_id(), n, g.values[1]);
+  return 0;
+}
