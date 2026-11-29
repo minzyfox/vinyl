@@ -268,7 +268,11 @@ tests (pinned pyarrow), and the GPU and file-input probes. No test reads page da
         checks each one against the chunk, and writes the values into one `Vec<i32>` or
         `Vec<u32>` (FLOAT bits). `tests/vx/decode.vx` checks each refusal and every chunk of
         the four fixtures in scope.
-  - [ ] CPU: the filter's row selection, and `collect` (DECODE.md, steps 2 and 3).
+  - [ ] Split `decode_chunk` into the page walk (layer 1) and element functions (layer 2), as
+        [ENGINES.md](ENGINES.md) describes. Run its experiments E1 (chunk bytes as a tensor
+        with no copy) and E2 (an `Executor` trait implemented in a GPU-only module) first.
+  - [ ] CPU: the filter's row selection, and `collect` (DECODE.md, steps 2 and 3), with host
+        Arrow arrays (`arrow`) and the CPU driver (`exec_cpu`).
   - [ ] Apple GPU.
 - [ ] Evaluate the comparison on the selected engine. Apply one consistent row
       selection across columns, including when page boundaries differ.

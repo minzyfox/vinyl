@@ -32,6 +32,7 @@ in [FIXED](#fixed).
 | F14: Private constants | A `const` is visible in every file, and `pub const` does not parse: two files cannot each have a private constant of one name (E6012). No Vx issue for constants. |
 | F15: Imported names that clash | Two imported modules that declare one top-level name make it unusable in the importer, and no syntax picks one: no qualified path, no `import ... as`. The standard library's `core::iter` `Scan` reaches every file that imports `std::vec`. Worked around by naming the type `ParquetScan`. The related Vx#3992 (private functions) is fixed. Vx#1468, Vx#781. |
 | F16: A `match` value from a binding's field | A `let n = match o { Some(d) => { d.count } None => { return -1; } }` fails code generation on both code generators. Worked around with `let n : i32 = match`. Related to Vx#2814. |
+| F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). No Vx issue. |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices, and has no `reserve` or `set_len`
 
@@ -455,6 +456,27 @@ in [FIXED](#fixed).
 - **Issue:** related to [Vx#2814](https://github.com/vx-lang/Vx/issues/2814), open: "A match
   that gives a value fails to compile when its arms compute from their bindings". Its four
   cases are arithmetic, literals and an untyped pattern. A field of a binding is not among them.
+
+### F17. A struct cannot be generic over the memory of a tensor field
+
+- **Revision:** `b7c41ef05dfb`, found while designing the engine layers ([ENGINES.md](ENGINES.md)).
+- **Reproducer:** `repros/struct_generic_over_memory.vx`:
+
+  ```sh
+  scripts/vxc --run repros/struct_generic_over_memory.vx
+  ```
+
+- **Expected:** prints `7`. A function may take `&Tensor<i32, [?], Memory::M>` for any memory
+  `M` (`std::bulk_hash` and `std::nn` do), so a struct may hold one, and a `Column<CPU_DRAM>` and
+  a `Column<HBM>` share their code.
+- **Actual:** E6025 on both code generators: "`Memory::M` in field 'values' of struct 'Column'
+  names no location: no declared topology holds `Memory::M`". The struct initialization then
+  reports `Tensor<i32, [?], Memory::M>` against `Tensor<i32, [?]>`.
+- **Workaround:** write the layout once as functions generic over `M`, and declare one thin
+  holder struct for each memory kind: host arrays in `arrow`, device arrays in the GPU driver.
+- **Issue:** none found. [Vx#429](https://github.com/vx-lang/Vx/issues/429) and
+  [Vx#424](https://github.com/vx-lang/Vx/issues/424) put placement in the tensor type; neither
+  covers a struct's memory parameter.
 
 ## Verification notes
 

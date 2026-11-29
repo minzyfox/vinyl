@@ -72,7 +72,9 @@ measurements of the explicit CPU and GPU paths.
 | Diagnostics | Explain execution choices and report errors, work skipped, timing, and memory use. |
 
 Keep planning separate from execution. Both engines consume the same validated
-plan and produce the same logical columns. Pages are decoding units, while the
+plan and produce the same logical columns. [ENGINES.md](ENGINES.md) gives the layers that make
+this hold: host planning, element logic shared by every device, one driver for each kind of
+hardware, and Arrow columns. Pages are decoding units, while the
 executor can group pages into larger batches. A slow consumer limits production
 instead of allowing queued batches to grow without bound.
 

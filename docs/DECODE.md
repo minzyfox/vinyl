@@ -3,6 +3,9 @@
 How a planned scan becomes values: read each planned column chunk, walk its pages, copy the
 values into one array per column, select rows with the filter, and collect them in row order.
 
+[ENGINES.md](ENGINES.md) splits this work into layers, so that the GPU and later devices reuse
+it: the page walk below becomes layer 1, and the word decode and comparisons become layer 2.
+
 Status: step 1 (chunk decode) is done: `decode_chunk` in [src/decode.vx](../src/decode.vx),
 tested by [tests/vx/decode.vx](../tests/vx/decode.vx). Steps 2 and 3 are planned. The Apple GPU path
 comes after them.

@@ -1,0 +1,54 @@
+// One element function serves a CPU loop and an Apple GPU kernel (docs/ENGINES.md, layer 2).
+// `word_at` runs where it is called (`on Topology::Any`) and reads a tensor in any memory
+// (`M : Memory`). Both paths must print the same words: 7 and -1.
+//
+//   scripts/vxc --host default --machine .vx/fleet/m4-uma.vx --run probes/engines/element_on_any.vx
+//
+// With VX_DISPATCH_VERBOSE=1 the GPU path reports its Metal launch. Without a machine file the
+// program does not compile: no path leads to `Memory::HBM` (E6002).
+
+// The little-endian word at value `i` of `src`.
+fn word_at<M : Memory>(src : &Tensor<u8, [?], Memory::M>, i : i32) on Topology::Any -> i32
+ensures reads_only(src)
+{
+  let b0 = src[i * 4] as u32;
+  let b1 = src[i * 4 + 1] as u32;
+  let b2 = src[i * 4 + 2] as u32;
+  let b3 = src[i * 4 + 3] as u32;
+  return (b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)) as i32;
+}
+
+fn main() -> i32 {
+  let n = 16;
+  let mut bytes = Tensor<u8, [?]>::new([n * 4]);
+  bytes[0] = 7u8;
+  bytes[4] = 255u8;
+  bytes[5] = 255u8;
+  bytes[6] = 255u8;
+  bytes[7] = 255u8;
+
+  // The CPU: a plain loop.
+  let mut cpu_out = Tensor<i32, [?]>::new([n]);
+  for i in 0..n {
+    cpu_out[i] = word_at(&bytes, i);
+  }
+
+  // The GPU: the same function in a kernel, on tensors in GPU memory.
+  let src = transfer(bytes, Memory::HBM);
+  let mut gpu_out = Tensor<i32, [?], Memory::HBM>::new([n]);
+  spawn on(Topology::Device) {
+    for g in 0..1 across blocks {
+      for l in 0..16 across lanes(16) {
+        gpu_out[g * 16 + l] = word_at(&src, g * 16 + l);
+      }
+    }
+  }
+  let host = transfer(gpu_out, Memory::CPU_DRAM);
+
+  println!("cpu {} {}", cpu_out[0], cpu_out[1]);
+  println!("gpu {} {}", host[0], host[1]);
+  for i in 0..n {
+    assert(cpu_out[i] == host[i], "the CPU and the GPU decoded different words");
+  }
+  return 0;
+}
