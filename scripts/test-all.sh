@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Runs every test suite that needs no GPU, and fails if any suite fails.
+#
+#   scripts/test-all.sh           # every code generator mode: run this before a pull request
+#   scripts/test-all.sh --fast    # the flat code generator only, for edits
+#
+# The suites, in order:
+#   1. the Vx tests in tests/vx/ (scripts/test-vx.sh)
+#   2. the walk of the parquet-testing corpus (scripts/test-thrift-corpus.sh). The pinned
+#      corpus is fetched first when it is not there.
+#   3. the Python fixture and corpus tests, with pyarrow 26.0.1
+#
+# The Python tests use $VINYL_PYTHON when it is set: a Python that has pyarrow 26.0.1.
+# Otherwise they use `uv run --with pyarrow==26.0.1 python`. Without either, suite 3 fails.
+# The Apple GPU and file-input probes are not part of this script. Run them by themselves
+# (scripts/probe-apple-gpu.sh, scripts/probe-file-input.sh).
+set -uo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+fast=()
+corpus_modes=()
+if [ "${1:-}" = --fast ]; then
+  fast=(--fast)
+  corpus_modes=(flat)
+  shift
+fi
+if [ $# -ne 0 ]; then
+  echo "usage: scripts/test-all.sh [--fast]" >&2
+  exit 2
+fi
+
+failed=()
+
+echo "== Vx tests"
+if ! scripts/test-vx.sh "${fast[@]+"${fast[@]}"}"; then
+  failed+=("Vx tests")
+fi
+
+echo "== parquet-testing corpus walk"
+corpus=${PARQUET_TESTING_DIR:-$root/.parquet-testing}
+if [ ! -d "$corpus/.git" ] && ! scripts/fetch-parquet-testing.sh; then
+  failed+=("corpus fetch")
+elif ! scripts/test-thrift-corpus.sh "${corpus_modes[@]+"${corpus_modes[@]}"}"; then
+  failed+=("corpus walk")
+fi
+
+echo "== Python fixture and corpus tests"
+if [ -n "${VINYL_PYTHON:-}" ]; then
+  python=("$VINYL_PYTHON")
+elif command -v uv >/dev/null; then
+  python=(uv run --with pyarrow==26.0.1 python)
+else
+  python=()
+  echo "error: set VINYL_PYTHON to a Python with pyarrow 26.0.1, or install uv" >&2
+  failed+=("Python tests (no Python with pyarrow)")
+fi
+if [ ${#python[@]} -ne 0 ]; then
+  for test in tests/test_parquet_fixtures.py tests/test_parquet_corpus.py; do
+    if ! "${python[@]}" "$test"; then
+      failed+=("$test")
+    fi
+  done
+fi
+
+if [ ${#failed[@]} -ne 0 ]; then
+  echo "== FAILED:"
+  printf '  %s\n' "${failed[@]}"
+  exit 1
+fi
+echo "== all suites passed"
