@@ -1,0 +1,64 @@
+// The element functions of src/plain.vx in a Metal kernel give the CPU's words (docs/ENGINES.md,
+// layer 2). 600 words start at byte 3 of the bytes, so the reads are not 4-byte aligned, and the
+// words cross a 256-lane block boundary and end in a partial block. Every byte value appears, so
+// each word differs from its neighbours. scripts/probe-apple-gpu.sh runs it on Metal and with
+// VX_METAL=0, and checks the last line:
+//
+//   scripts/vxc --package vinyl=src --host default --machine "$(scripts/vx-dir.sh)/fleet/m4-uma.vx" \
+//     --run probes/apple_gpu/plain_values.vx
+import vinyl::plain;
+
+const WORDS : i32 = 600;
+const AT : i64 = 3;
+
+fn main() -> i32 {
+  let mut bytes = Tensor<u8, [?]>::new([WORDS * 4 + 4]);
+  for b in 0..(WORDS * 4 + 4) {
+    bytes[b] = ((b * 151 + 7) % 256) as u8;
+  }
+
+  // The CPU: a plain loop.
+  let mut cpu_i = Tensor<i32, [?]>::new([WORDS]);
+  let mut cpu_u = Tensor<u32, [?]>::new([WORDS]);
+  let mut i : i32 = 0;
+  while i < WORDS {
+    cpu_i[i] = plain_i32_at(&bytes, AT, i as i64);
+    cpu_u[i] = plain_u32_at(&bytes, AT, i as i64);
+    i += 1;
+  }
+
+  // The GPU: the same functions in one kernel, on tensors in GPU memory.
+  let src = transfer(bytes, Memory::HBM);
+  let mut gpu_i = Tensor<i32, [?], Memory::HBM>::new([WORDS]);
+  let mut gpu_u = Tensor<u32, [?], Memory::HBM>::new([WORDS]);
+  let blocks = (WORDS + 255) / 256;
+  spawn on(Topology::Device) {
+    for g in 0..blocks across blocks {
+      for l in 0..256 across lanes(256) {
+        let w = g * 256 + l;
+        if w < WORDS {
+          gpu_i[w] = plain_i32_at(&src, AT, w as i64);
+          gpu_u[w] = plain_u32_at(&src, AT, w as i64);
+        }
+      }
+    }
+  }
+  let host_i = transfer(gpu_i, Memory::CPU_DRAM);
+  let host_u = transfer(gpu_u, Memory::CPU_DRAM);
+
+  let mut k : i32 = 0;
+  while k < WORDS {
+    assert(cpu_i[k] == host_i[k], "the CPU and the GPU read a different INT32 word");
+    assert(cpu_u[k] == host_u[k], "the CPU and the GPU read a different word");
+    assert(cpu_i[k] == cpu_u[k] as i32, "plain_i32_at is not plain_u32_at as an i32");
+    k += 1;
+  }
+  // The first word is bytes 3 to 6, least significant first.
+  let b3 = ((3 * 151 + 7) % 256) as u32;
+  let b4 = ((4 * 151 + 7) % 256) as u32;
+  let b5 = ((5 * 151 + 7) % 256) as u32;
+  let b6 = ((6 * 151 + 7) % 256) as u32;
+  assert(cpu_u[0] == (b3 | (b4 << 8u32) | (b5 << 16u32) | (b6 << 24u32)), "the first word is wrong");
+  println!("plain values: {} words, CPU and GPU agree", WORDS);
+  return 0;
+}

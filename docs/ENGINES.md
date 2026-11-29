@@ -45,8 +45,9 @@ flowchart TB
 
 ## Layer 1: the work list
 
-The page walk of `decode_chunk` ([src/decode.vx](../src/decode.vx)) moves here, unchanged in its
-checks ([DECODE.md](DECODE.md#step-1-decode-one-chunk)). It gives data, and decodes nothing:
+The page walk of `decode_chunk` ([src/decode.vx](../src/decode.vx)) is here, unchanged in its
+checks ([DECODE.md](DECODE.md#step-1-decode-one-chunk)). It gives data, and decodes nothing.
+`PageSpan` exists; the types above it come with the drivers:
 
 ```text
 PageSpan      { body_offset: u64,  // in the chunk's bytes
@@ -57,7 +58,8 @@ RowGroupWork  { row_group: i32, first_row: i64, num_rows: i64, columns: Vec<Colu
 WorkList      { row_groups: Vec<RowGroupWork>, predicate: Option<Predicate>, output: Vec<i32> }
 ```
 
-`pages_of(chunk_bytes, chunk) -> Result<Vec<PageSpan>, ParseError>` does the walk.
+`pages_of(chunk : ByteReader, num_values : i64, column : i32) -> Result<Vec<PageSpan>, ParseError>`
+does the walk, including the checks of the chunk as a whole.
 A driver gets the chunk's bytes and its spans. Every span lies inside the bytes and holds exactly
 `num_values * 4` bytes, so a driver needs no bound check of its own.
 
@@ -77,9 +79,13 @@ Each one is the single definition of a meaning. A driver calls it for value `i`.
 Shape of each one:
 
 ```vx
-pub fn plain_i32_at<M : Memory>(bytes : &Tensor<u8, [?], Memory::M>, at : i32, i : i32) on Topology::Any -> i32
+pub fn plain_i32_at<M : Memory>(bytes : &Tensor<u8, [?], Memory::M>, at : i64, i : i64) on Topology::Any -> i32
 ensures reads_only(bytes)
 ```
+
+`at` and `i` are `i64`, so a chunk of 2 GiB or more needs no other function on the CPU, and a
+loop over them keeps its checks out (FRICTION F5). A Metal kernel takes them too
+(`probes/apple_gpu/plain_values.vx`); device tensors still hold fewer than 2^31 elements (R8).
 
 ## Layer 3: drivers
 
@@ -189,8 +195,9 @@ What this decides:
 
 ## Order of work
 
-1. Layer 1 and 2 refactor: split `decode_chunk` into `pages_of` (layer 1) and element functions
-   (layer 2). The same tests pass. E1 and E2 are done.
+1. Done: layer 1 and 2 refactor. `decode_chunk` is `pages_of` (layer 1) and the element
+   functions of `src/plain.vx` (layer 2). The same tests pass, the speed is unchanged, and the
+   same functions run in a Metal kernel.
 2. `arrow` with host arrays, and `exec_cpu`: decode, select and gather. `collect` on CPU matches
    every reference ([DECODE.md](DECODE.md) steps 2 and 3).
 3. `exec_gpu` and device arrays: the same tests on Metal and with `VX_METAL=0`.

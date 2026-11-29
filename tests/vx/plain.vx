@@ -1,0 +1,63 @@
+// Checks the element functions of src/plain.vx on CPU. A page body starts at byte 3 of a tensor,
+// so a read that ignores `at`, or that needs 4-byte alignment, fails. The words cover zero, one,
+// both signed limits, all bits set and a word with four different bytes, so a wrong byte order or
+// a wrong sign shows. probes/apple_gpu/plain_values.vx calls the same functions in a Metal
+// kernel. Run with scripts/test-vx.sh. It prints "plain: ok".
+import core::ptr;
+import std::vec;
+import vinyl::plain;
+
+// The byte before the page body, at which no read may start.
+const PLAIN_TEST_AT : i64 = 3;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn push_word(v : &mut Vec<u8>, w : u32) -> void {
+  let _b0 = v.push(w as u8);
+  let _b1 = v.push((w >> 8u32) as u8);
+  let _b2 = v.push((w >> 16u32) as u8);
+  let _b3 = v.push((w >> 24u32) as u8);
+}
+
+fn main() -> i32 {
+  let mut words = Vec<u32>::new();
+  let _w0 = words.push(0u32);
+  let _w1 = words.push(1u32);
+  let _w2 = words.push(0x7FFF_FFFFu32);
+  let _w3 = words.push(0x8000_0000u32);
+  let _w4 = words.push(0xFFFF_FFFFu32);
+  let _w5 = words.push(0x1234_5678u32);
+
+  // Three bytes that are not part of the page, then the body, then one more byte.
+  let mut v = Vec<u8>::new();
+  let _p0 = v.push(0xAAu8);
+  let _p1 = v.push(0xBBu8);
+  let _p2 = v.push(0xCCu8);
+  let mut k : i32 = 0;
+  while k < words.len() {
+    push_word(&mut v, words.get(k));
+    k += 1;
+  }
+  let _end = v.push(0xDDu8);
+  let bytes = unsafe {
+    tensor_view_1d(v.as_mut_ptr() as *const u8, v.len() as i64)
+  };
+
+  let mut i : i32 = 0;
+  while i < words.len() {
+    check(plain_u32_at(&bytes, PLAIN_TEST_AT, i as i64) == words.get(i), "plain_u32_at read a wrong word");
+    check(plain_i32_at(&bytes, PLAIN_TEST_AT, i as i64) == words.get(i) as i32, "plain_i32_at read a wrong word");
+    i += 1;
+  }
+  check(plain_i32_at(&bytes, PLAIN_TEST_AT, 3i64) == -2147483648, "INT32 MIN is not negative");
+  check(plain_i32_at(&bytes, PLAIN_TEST_AT, 4i64) == -1, "all bits set is not -1");
+  check(plain_u32_at(&bytes, PLAIN_TEST_AT, 5i64) == 0x1234_5678u32, "the bytes are in the wrong order");
+  // From byte 0 the first word holds the three bytes before the body and the body's first byte.
+  check(plain_u32_at(&bytes, 0i64, 0i64) == 0x00CC_BBAAu32, "`at` is not where the word starts");
+  println!("plain: ok");
+  return 0;
+}
