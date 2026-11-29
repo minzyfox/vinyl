@@ -181,7 +181,7 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
 
 ### Test harness
 
-The suites are `scripts/test-vx.sh` (11 files, each flat, AST and `-O3`),
+The suites are `scripts/test-vx.sh` (12 files, each flat, AST and `-O3`),
 `scripts/test-thrift-corpus.sh` (needs the fetched corpus), the Python fixture and corpus
 tests (pinned pyarrow), and the GPU and file-input probes. No test reads page data yet.
 
@@ -263,6 +263,13 @@ tests (pinned pyarrow), and the GPU and file-input probes. No test reads page da
       the revision read, and record what carries over to Metal.
 - [ ] Decode the supported pages into typed columns on CPU and Apple GPU.
       CPU metadata parsing is shared. GPU value decoding must actually use Metal.
+      The plan is in [DECODE.md](DECODE.md).
+  - [x] CPU: decode one column chunk. `decode_chunk` in `src/decode.vx` walks the pages,
+        checks each one against the chunk, and writes the values into one `Vec<i32>` or
+        `Vec<u32>` (FLOAT bits). `tests/vx/decode.vx` checks each refusal and every chunk of
+        the four fixtures in scope.
+  - [ ] CPU: the filter's row selection, and `collect` (DECODE.md, steps 2 and 3).
+  - [ ] Apple GPU.
 - [ ] Evaluate the comparison on the selected engine. Apply one consistent row
       selection across columns, including when page boundaries differ.
 - [ ] Preserve row order across pages, row groups, and scheduled work.

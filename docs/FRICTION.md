@@ -31,6 +31,7 @@ in [FIXED](#fixed).
 | F13: `Result` with a large error type | A non-inlined call returning a `Result` with a 40-byte error costs about 11x a plain return (Rust: 3x, the same as a small `Result`); worked around in Vinyl with sticky errors (the Thrift skip went from 130 ms to 14.4 ms, the metadata decode from 45 ms to 19.5 ms). A `Box`ed error costs the same as a small one (41 ms against 136 ms). Vx#4138. |
 | F14: Private constants | A `const` is visible in every file, and `pub const` does not parse: two files cannot each have a private constant of one name (E6012). No Vx issue for constants. |
 | F15: Imported names that clash | Two imported modules that declare one top-level name make it unusable in the importer, and no syntax picks one: no qualified path, no `import ... as`. The standard library's `core::iter` `Scan` reaches every file that imports `std::vec`. Worked around by naming the type `ParquetScan`. The related Vx#3992 (private functions) is fixed. Vx#1468, Vx#781. |
+| F16: A `match` value from a binding's field | A `let n = match o { Some(d) => { d.count } None => { return -1; } }` fails code generation on both code generators. Worked around with `let n : i32 = match`. Related to Vx#2814. |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices, and has no `reserve` or `set_len`
 
@@ -435,6 +436,25 @@ in [FIXED](#fixed).
 - **Suggested change:** resolve a qualified type path such as `p::reader::Scan` to the copy
   that `src/name_clashes.rs` already renamed. The type path parses today. Then `import ... as`
   can follow.
+
+### F16. A `match` that gives a field of its binding fails code generation without a type
+
+- **Revision:** `b7c41ef05dfb`, found while writing `src/decode.vx`.
+- **Reproducer:** `repros/match_payload_field_type.vx`:
+
+  ```sh
+  scripts/vxc --run repros/match_payload_field_type.vx
+  ```
+
+- **Expected:** prints `7`. The checker accepts the program.
+- **Actual:** `Codegen Error: ParseType("cannot find the type of the value that this `match`
+  gives")`, with the flat and the AST code generator. The `let` has no type, one arm gives
+  `d.count` (a field of the arm's binding), and the other arm returns from the function.
+- **Workaround:** name the type: `let n : i32 = match ...`. `page_bodies` in `src/decode.vx`
+  does this.
+- **Issue:** related to [Vx#2814](https://github.com/vx-lang/Vx/issues/2814), open: "A match
+  that gives a value fails to compile when its arms compute from their bindings". Its four
+  cases are arithmetic, literals and an untyped pattern. A field of a binding is not among them.
 
 ## Verification notes
 

@@ -1,0 +1,171 @@
+// Decode the values of one column chunk on CPU (docs/DECODE.md, step 1).
+//
+// Milestone 1 reads required INT32 and FLOAT columns with PLAIN values in uncompressed V1 data
+// pages. A required column has no level bytes, so a page's data is its values as 4-byte
+// little-endian words, back to back. The pages of a chunk are decoded into one output array. A
+// FLOAT keeps its bits: it is never converted to a float.
+//
+// The decoder checks that every page lies inside the chunk, that each page holds exactly as
+// many bytes as its values need, and that the pages hold exactly the chunk's values. An error
+// inside the page walk names the column and the page.
+import core::ptr;
+import core::option;
+import core::result;
+import std::vec;
+import vinyl::error;
+import vinyl::bytes;
+import vinyl::thrift;
+import vinyl::metadata;
+import vinyl::support;
+
+// The most values that one chunk may hold: a `Vec` has `i32` lengths (docs/FRICTION.md, F3).
+const DECODE_MAX_VALUES : u64 = 0x7FFF_FFFF;
+
+// The bytes of one INT32 or FLOAT value.
+const DECODE_WORD_BYTES : u64 = 4;
+
+// The values of one column chunk. A FLOAT column keeps the bits of each value.
+enum ColumnValues {
+  Int32(Vec<i32>),
+  Float32Bits(Vec<u32>),
+}
+
+// `e`, with the column and the page where it happened.
+fn in_page(e : ParseError, column : i32, page : i32) -> ParseError {
+  let mut e = e;
+  e.column = Option<i32>::Some(column);
+  e.page = Option<i32>::Some(page);
+  return e;
+}
+
+fn in_column(e : ParseError, column : i32) -> ParseError {
+  let mut e = e;
+  e.column = Option<i32>::Some(column);
+  return e;
+}
+
+fn page_error(kind : ErrorKind, offset : u64, reason : *const i8, column : i32, page : i32) -> ParseError {
+  return in_page(parse_error(kind, offset, reason), column, page);
+}
+
+// Walk the pages in `chunk`, which holds `num_values` values, and check each one. Returns the
+// data of each page, in order; each is 4 bytes for each of its values.
+fn page_bodies(chunk : ByteReader, num_values : u64, column : i32) -> Result<Vec<ByteReader>, ParseError> {
+  let mut bodies = Vec<ByteReader>::new();
+  let mut r = chunk;
+  let mut filled : u64 = 0;
+  let mut page : i32 = 0;
+  while r.remaining() > 0 {
+    let at = r.file_offset();
+    // The header is read from a copy of the reader, which ends where the chunk ends.
+    let mut hr = compact_reader(r);
+    let h = match decode_page_header(&mut hr) {
+      Result<PageHeader, ParseError>::Ok(h) => {
+        h
+      }
+      Result<PageHeader, ParseError>::Err(e) => {
+        return Result<Vec<ByteReader>, ParseError>::Err(in_page(e, column, page));
+      }
+    };
+    match check_page(&h, at) {
+      Result<u32, ParseError>::Ok(_n) => {}
+      Result<u32, ParseError>::Err(e) => {
+        return Result<Vec<ByteReader>, ParseError>::Err(in_page(e, column, page));
+      }
+    }
+    if h.compressed_page_size < 0 {
+      return Result<Vec<ByteReader>, ParseError>::Err(
+      page_error(ErrorKind::BadLength, at, "a page has a negative compressed_page_size", column, page)
+      );
+    }
+    if h.compressed_page_size != h.uncompressed_page_size {
+      return Result<Vec<ByteReader>, ParseError>::Err(
+      page_error(ErrorKind::Malformed, at, "an uncompressed page has two different sizes", column, page)
+      );
+    }
+    let n : i32 = match h.data_page_header {
+      Option<DataPageHeader>::Some(d) => {
+        d.num_values
+      }
+      Option<DataPageHeader>::None() => {
+        return Result<Vec<ByteReader>, ParseError>::Err(
+        page_error(ErrorKind::Malformed, at, "a data page has no data_page_header", column, page)
+        );
+      }
+    };
+    if n < 0 || (n as u64) > num_values - filled {
+      return Result<Vec<ByteReader>, ParseError>::Err(
+      page_error(ErrorKind::Malformed, at, "a page holds more values than its column chunk", column, page)
+      );
+    }
+    let size = h.compressed_page_size as u64;
+    if size != (n as u64) * DECODE_WORD_BYTES {
+      return Result<Vec<ByteReader>, ParseError>::Err(
+      page_error(ErrorKind::Malformed, at, "a page's size is not 4 bytes for each of its values", column, page)
+      );
+    }
+    // `decode_page_header` read `header_len` bytes of the copy, so `r` has them.
+    let mut skipped : u32 = 0u32;
+    r.skip_status(h.header_len, &mut skipped);
+    if size > r.remaining() {
+      return Result<Vec<ByteReader>, ParseError>::Err(
+      page_error(ErrorKind::Truncated, r.file_offset(), "a page runs past the end of its column chunk", column, page)
+      );
+    }
+    let _pushed = bodies.push(r.take_or_empty(size));
+    filled += n as u64;
+    page += 1;
+  }
+  if filled != num_values {
+    return Result<Vec<ByteReader>, ParseError>::Err(in_column(
+    parse_error(ErrorKind::Malformed, r.file_offset(), "the pages hold fewer values than their column chunk"),
+    column
+    ));
+  }
+  return Result<Vec<ByteReader>, ParseError>::Ok(bodies);
+}
+
+// Decode a column chunk of `num_values` values of physical type `t` (INT32 or FLOAT).
+// `chunk` holds the chunk's bytes, from its first page header to its end, at their file
+// offsets. `column` is the file column, for errors.
+pub fn decode_chunk(chunk : ByteReader, num_values : i64, t : i32, column : i32) -> Result<ColumnValues, ParseError> {
+  let at = chunk.file_offset();
+  if num_values < 0 {
+    return Result<ColumnValues, ParseError>::Err(in_column(
+    parse_error(ErrorKind::BadLength, at, "a column chunk has a negative num_values"), column));
+  }
+  let n = num_values as u64;
+  if n > DECODE_MAX_VALUES {
+    return Result<ColumnValues, ParseError>::Err(in_column(
+    parse_error(ErrorKind::Unsupported, at, "a column chunk of 2^31 values or more"), column));
+  }
+  if n * DECODE_WORD_BYTES > chunk.remaining() {
+    return Result<ColumnValues, ParseError>::Err(in_column(
+    parse_error(ErrorKind::BadLength, at, "a column chunk is shorter than its values"), column));
+  }
+  assert(t == TYPE_INT32 || t == TYPE_FLOAT, "decode_chunk: the plan admitted another type");
+  let bodies = page_bodies(chunk, n, column)?;
+  // `page_bodies` checked that the pages hold `n` words in all, so each fits in `out`.
+  if t == TYPE_INT32 {
+    let mut out = unsafe { Vec<i32>::zeroed(n as i32) };
+    let mut at : u64 = 0;
+    let mut k : i32 = 0;
+    while k < bodies.len() {
+      let b = bodies.get_ref(k);
+      unsafe { b.words_to_i32(add_mut(out.as_mut_ptr(), at as usize)); }
+      at += b.remaining() / DECODE_WORD_BYTES;
+      k += 1;
+    }
+    return Result<ColumnValues, ParseError>::Ok(ColumnValues::Int32(out));
+  }
+  let mut out = unsafe { Vec<u32>::zeroed(n as i32) };
+  let mut at : u64 = 0;
+  let mut k : i32 = 0;
+  while k < bodies.len() {
+    let b = bodies.get_ref(k);
+    unsafe { b.words_to_u32(add_mut(out.as_mut_ptr(), at as usize)); }
+    at += b.remaining() / DECODE_WORD_BYTES;
+    k += 1;
+  }
+  return Result<ColumnValues, ParseError>::Ok(ColumnValues::Float32Bits(out));
+}

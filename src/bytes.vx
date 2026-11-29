@@ -80,6 +80,42 @@ impl ByteReader {
     return unsafe { compare_bytes(a, b, n as usize) } == 0;
   }
 
+  // The little-endian 4-byte word at unread byte `i`. The caller checks that `i + 4` bytes remain.
+  fn word_at(self : &ByteReader, i : u64) -> u32 {
+    let p = add(self.data, (self.pos + i) as usize);
+    let b0 = unsafe { *p } as u32;
+    let b1 = unsafe { *add(p, 1) } as u32;
+    let b2 = unsafe { *add(p, 2) } as u32;
+    let b3 = unsafe { *add(p, 3) } as u32;
+    return b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
+  }
+
+  // Write the unread bytes to `dst` as little-endian 4-byte words, one word for each 4 bytes.
+  // The position does not move. It works on a host of either byte order.
+  //
+  // Unsafe because `dst` must have room for `remaining() / 4` words. `remaining()` must be a
+  // multiple of 4.
+  pub unsafe fn words_to_u32(self : &ByteReader, dst : *mut u32) -> void {
+    assert(self.remaining() % 4 == 0, "words_to_u32: a length that is not a multiple of 4");
+    let n = self.remaining() / 4;
+    let mut i : u64 = 0;
+    while i < n {
+      unsafe { *add_mut(dst, i as usize) = self.word_at(i * 4); }
+      i += 1;
+    }
+  }
+
+  // `words_to_u32`, with each word as a two's complement `i32`.
+  pub unsafe fn words_to_i32(self : &ByteReader, dst : *mut i32) -> void {
+    assert(self.remaining() % 4 == 0, "words_to_i32: a length that is not a multiple of 4");
+    let n = self.remaining() / 4;
+    let mut i : u64 = 0;
+    while i < n {
+      unsafe { *add_mut(dst, i as usize) = self.word_at(i * 4) as i32; }
+      i += 1;
+    }
+  }
+
   // The unread bytes as a new `String`, or `None` when they are not UTF-8. The position does not
   // move. A `String` holds fewer than 2^31 bytes, so a longer reader stops the program.
   pub fn to_utf8_string(self : &ByteReader) -> Option<String> {

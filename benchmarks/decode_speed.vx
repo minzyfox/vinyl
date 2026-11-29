@@ -1,0 +1,119 @@
+// The speed of decode_chunk (src/decode.vx) on one chunk of 16,777,216 INT32 values in 64 PLAIN
+// pages (64 MiB), next to a plain copy of the same bytes. Run it at -O3:
+//
+//   scripts/vxc -O3 --package vinyl=src --run benchmarks/decode_speed.vx
+//
+// Each time is the median of 5 runs. The last line prints values from both results, so the
+// optimizer keeps them.
+import core::ptr;
+import core::option;
+import core::result;
+import std::time;
+import std::vec;
+import vinyl::error;
+import vinyl::bytes;
+import vinyl::metadata;
+import vinyl::decode;
+
+const PAGES : i32 = 64;
+const PAGE_VALUES : i32 = 262144;
+
+fn push_varint(v : &mut Vec<u8>, value : u64) -> void {
+  let mut x = value;
+  while x >= 128u64 {
+    let _pushed = v.push(((x & 127u64) as u8) | 128u8);
+    x = x >> 7u64;
+  }
+  let _pushed = v.push(x as u8);
+}
+
+fn push_i32_field(v : &mut Vec<u8>, x : i32) -> void {
+  let _pushed = v.push(0x15u8);
+  push_varint(v, ((x << 1) ^ (x >> 31)) as u32 as u64);
+}
+
+fn ms(t : Instant) -> u64 {
+  return t.elapsed().as_nanos() / 1000000u64;
+}
+
+fn median5(a : &mut Vec<u64>) -> u64 {
+  // Sort 5 values in place.
+  let mut i : i32 = 0;
+  while i < 5 {
+    let mut j : i32 = i + 1;
+    while j < 5 {
+      if a.get(j) < a.get(i) {
+        let t = a.get(i);
+        a.set(i, a.get(j));
+        a.set(j, t);
+      }
+      j += 1;
+    }
+    i += 1;
+  }
+  return a.get(2);
+}
+
+fn main() -> i32 {
+  let n : i64 = (PAGES as i64) * (PAGE_VALUES as i64);
+  let mut chunk = Vec<u8>::new();
+  let mut p : i32 = 0;
+  while p < PAGES {
+    let size = PAGE_VALUES * 4;
+    push_i32_field(&mut chunk, 0);
+    push_i32_field(&mut chunk, size);
+    push_i32_field(&mut chunk, size);
+    let _s = chunk.push(0x2Cu8);
+    push_i32_field(&mut chunk, PAGE_VALUES);
+    push_i32_field(&mut chunk, 0);
+    push_i32_field(&mut chunk, 3);
+    push_i32_field(&mut chunk, 3);
+    let _e1 = chunk.push(0u8);
+    let _e2 = chunk.push(0u8);
+    let mut i : i32 = 0;
+    while i < size {
+      let _b = chunk.push((i * 7) as u8);
+      i += 1;
+    }
+    p += 1;
+  }
+
+  let mut decode_ms = Vec<u64>::new();
+  let mut copy_ms = Vec<u64>::new();
+  let mut sum_decode : i64 = 0;
+  let mut sum_copy : i64 = 0;
+  let mut run : i32 = 0;
+  while run < 5 {
+    let t1 = Instant::now();
+    let r = decode_chunk(unsafe { vec_reader(&chunk, 0u64) }, n, TYPE_INT32, 0);
+    let _d = decode_ms.push(ms(t1));
+    match r {
+      Result<ColumnValues, ParseError>::Ok(c) => {
+        match c {
+          ColumnValues::Int32(v) => {
+            sum_decode = (v.get(0) as i64) + (v.get((n - 1) as i32) as i64);
+          }
+          ColumnValues::Float32Bits(_v) => {
+            panic("wrong type");
+          }
+        }
+      }
+      Result<ColumnValues, ParseError>::Err(_e) => {
+        panic("decode failed");
+      }
+    }
+
+    let t2 = Instant::now();
+    let mut out = unsafe { Vec<u8>::zeroed(chunk.len()) };
+    unsafe {
+      copy_nonoverlapping(chunk.as_mut_ptr() as *const u8, out.as_mut_ptr(), chunk.len() as usize);
+    }
+    let _c = copy_ms.push(ms(t2));
+    sum_copy = sum_copy + (out.get(0) as i64);
+    run += 1;
+  }
+  println!("decode_chunk  {} ms  ({} MiB)", median5(&mut decode_ms), n * 4 / 1048576);
+  println!("memcpy        {} ms", median5(&mut copy_ms));
+  println!("check {} {}", sum_decode, sum_copy);
+  return 0;
+}

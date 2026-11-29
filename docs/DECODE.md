@@ -1,0 +1,153 @@
+# Page decode on CPU (milestone 1)
+
+How a planned scan becomes values: read each planned column chunk, walk its pages, copy the
+values into one array per column, select rows with the filter, and collect them in row order.
+
+Status: step 1 (chunk decode) is done: `decode_chunk` in [src/decode.vx](../src/decode.vx),
+tested by [tests/vx/decode.vx](../tests/vx/decode.vx). Steps 2 and 3 are planned. The Apple GPU path
+comes after them.
+
+## Scope
+
+| In | Out (refused before any page is read) |
+|---|---|
+| Required flat `INT32` and `FLOAT` columns | Optional and repeated columns, other types |
+| `PLAIN` values in V1 data pages | Dictionary pages, V2 pages, other encodings |
+| `UNCOMPRESSED` chunks | Every codec |
+| Many pages per chunk, many row groups | Nested schemas, encryption |
+| Zero or one comparison | Combined predicates |
+
+`check_file_shape` and `check_column` ([src/support.vx](../src/support.vx)) refuse the right-hand
+column at plan time. `check_page` refuses each page that is not a V1 `PLAIN` data page.
+
+## Pipeline
+
+```mermaid
+flowchart LR
+  P[ScanPlan] --> RG{{for each row group}}
+  RG --> C{{for each planned column}}
+  C --> R["read_range(chunk)<br/>one read per chunk"]
+  R --> W["walk pages<br/>header, check, copy"]
+  W --> V["ColumnValues<br/>Int32 or Float32Bits"]
+  V --> F["filter column:<br/>selection = rows where op holds"]
+  F --> G["gather output columns<br/>at the selected rows"]
+  G --> T["append to Table<br/>row groups in file order"]
+```
+
+A required column has no levels, so row `i` of a row group is value `i` of every chunk in it.
+The filter column's row numbers select rows in all the other columns.
+
+## Types
+
+```text
+ColumnValues  = Int32(Vec<i32>) | Float32Bits(Vec<u32>)   // FLOAT keeps its bits
+Selection     = Vec<i32>          // row numbers inside one row group, ascending
+TableColumn   = { name: String, values: ColumnValues }
+Table         = { columns: Vec<TableColumn> (in output order), num_rows: i64 }
+```
+
+## Step 1: decode one chunk
+
+Input: a `ByteReader` over the chunk's bytes (`base` = the chunk's file offset), the chunk's
+`num_values`, the physical type and the file column (for error context).
+
+```text
+decode_chunk(r, num_values, type, column):
+  require num_values <= MAX_VALUES              else Unsupported
+  require num_values * 4 <= r.remaining()       else BadLength
+  out    = zeroed(num_values) words
+  filled = 0, page = 0
+  while r.remaining() > 0:
+    at = r.file_offset()
+    h  = decode_page_header(reader over the rest of the chunk)
+    check_page(h, at)                           // V1 data page, PLAIN
+    require h.compressed == h.uncompressed      else Malformed
+    require 0 <= h.compressed                   else BadLength
+    skip h.header_len
+    body = take(h.compressed)                   else Truncated
+    n = h.data_page_header.num_values
+    require 0 <= n <= num_values - filled       else Malformed
+    require body.len == n * 4                   else Malformed
+    bodies.push(body)
+    filled += n, page += 1
+  require filled == num_values                  else Malformed
+  out = zeroed(num_values), then each body's words in order -> out
+  return out
+```
+
+Every error from inside the loop carries `column` and `page` in its `ParseError`, and the file
+offset of the byte that failed.
+
+| Condition | Kind | Offset |
+|---|---|---|
+| `num_values >= 2^31` | `Unsupported` | chunk |
+| The chunk is shorter than `num_values * 4` bytes | `BadLength` | chunk |
+| The page header does not decode, or ends early | `Malformed` / `Truncated` | the header's field |
+| V2, dictionary, index page, or not `PLAIN` | `Unsupported` | page header |
+| `compressed_page_size != uncompressed_page_size` | `Malformed` | page header |
+| The page body runs past the chunk | `Truncated` | page body |
+| A data page has no `data_page_header` | `Malformed` | page header |
+| The page holds more values than the chunk has left | `Malformed` | page header |
+| The page body is not `num_values * 4` bytes | `Malformed` | page header |
+| The pages hold fewer values than the chunk declares | `Malformed` | chunk end |
+
+Unlike Polars, a body longer than its values is refused, not cut silently.
+
+All pages are checked before any value is written. Each word is read as 4 little-endian bytes
+(`ByteReader::words_to_i32` / `words_to_u32`), so the result does not depend on the host's
+byte order. Vx has no cast between pointer types, so a `memcpy` into the `Vec` is not
+possible. At `-O3` this runs at about 9 GiB/s (`benchmarks/decode_speed.vx`: 64 MiB in 7 ms on
+an Apple M4 Pro). A FLOAT is never converted, so NaN payloads and signed zero stay exact.
+
+## Step 2: filter and select
+
+```text
+select(values, op, constant) -> Selection:
+  INT32:  rows where  values[i] op constant          (signed compare)
+  FLOAT:  rows where  f32_bits_<op>(values[i], bits) (src/float_compare.vx, IEEE rules:
+                                                      NaN is unordered, -0 == +0)
+  no filter: every row
+```
+
+Then gather each output column at the selected rows. A `FilterOnly` column is dropped after
+the selection. A row group with an empty selection adds nothing.
+
+## Step 3: collect
+
+```text
+collect(Engine::Cpu):
+  p = plan(Cpu)
+  table = empty columns in output order
+  for g in p.row_groups (file order):
+    values = decode_chunk(...) for each planned column
+    sel = select(filter column) or every row
+    append gather(values[c], sel) to table column for each output c
+  return table
+```
+
+Row order: row groups in file order, then rows in page order. The values match the fixture
+references (`*.reference.json`): `full`, `project_id`, `float_gt_20_project_id`,
+`float_gt_zero` and `no_matches`.
+
+## Limits
+
+| Name | Value | Why |
+|---|---|---|
+| `MAX_VALUES` (per chunk and per output column) | `2^31 - 1` | A `Vec` has `i32` lengths (FRICTION F3) |
+| One chunk read | `< 2^31` bytes | `read_range` returns one `Vec<u8>` (F3) |
+| Reads per chunk | 1 | Pages are regions of the chunk's buffer, not separate reads |
+| Memory | every planned chunk of one row group, plus the output | `batches(memory_budget)` bounds this later |
+
+## Tests
+
+- Hand-built chunks (`tests/vx/decode.vx`): one page, many pages, an empty chunk, and each
+  error row in the table above, with its kind, offset, column and page. (The header decode
+  errors and the missing `data_page_header` are covered by `tests/vx/metadata.vx` and
+  `check_page`.)
+- The generated fixtures: every planned chunk decodes to the generator's values (`INTS[i % 8]`,
+  `FLOAT_BITS[i % 18]`), exact FLOAT bits included. `multi_page_groups.parquet` covers many
+  pages and four row groups.
+- `malformed/truncated_page_header.parquet` and `truncated_payload.parquet`: refused with
+  their kind, before or during the page walk.
+- Step 3: `collect` matches every reference query of every fixture in scope.
+- Each check fails when the code it covers is broken on purpose.
