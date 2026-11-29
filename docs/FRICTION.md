@@ -30,7 +30,7 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
 | F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator, and so does a program that declares a bridge call `std::fs` now declares. `std::fs` added three more bridge calls at this revision. Vx#3547. |
 | F13: `Result` with a large error type | A non-inlined call returning a `Result` with a 40-byte error costs about 11x a plain return (Rust: 3x, the same as a small `Result`); worked around in Vinyl with sticky errors (the Thrift skip went from 130 ms to 14.4 ms, the metadata decode from 45 ms to 19.5 ms). A `Box`ed error costs the same as a small one (41 ms against 136 ms). Vx#4138. |
 | F14: Private constants | A `const` is visible in every file, and `pub const` does not parse: two files cannot each have a private constant of one name (E6012). No Vx issue for constants. |
-| F16: A `match` value from a binding's field | A `let n = match o { Some(d) => { d.count } None => { return -1; } }` fails code generation on both code generators. Worked around with `let n : i32 = match`. Related to Vx#2814. |
+| F16: A `match` value from a binding's field | A `let n = match o { Some(d) => { d.count } None => { return -1; } }` fails code generation on both code generators. Naming the type compiles, but the flat code generator still declines it. Worked around by giving the whole binding and reading the field after the `match`. Related to Vx#2814. |
 | F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). No Vx issue. |
 | F18: A tensor from GPU memory dropped outside its scope | A tensor moved from GPU memory to CPU memory with `transfer` stops the program (SIGABRT) when it is dropped after its function returns it, or from a struct field. Worked around by copying it into a host tensor in the same scope. No Vx issue. |
 
@@ -427,8 +427,14 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
 - **Actual:** `Codegen Error: ParseType("cannot find the type of the value that this `match`
   gives")`, with the flat and the AST code generator. The `let` has no type, one arm gives
   `d.count` (a field of the arm's binding), and the other arm returns from the function.
-- **Workaround:** name the type: `let n : i32 = match ...`. `page_bodies` in `src/decode.vx`
-  does this.
+- **Also:** with the type named, the program prints `7`, but the flat code generator declines
+  the function ("a match arm whose type cannot be inferred"), so the whole program falls back to
+  the AST code generator. Checked at `8b955de6e2e5` by adding `: i32` to the reproducer. The
+  chunk decoder had this form, so every program that imported `vinyl::decode` left the flat path.
+- **Workaround:** let the arm give the whole binding, and read the field after the `match`:
+  `let d : DataPageHeader = match h.data_page_header { Some(d) => { d } ... }; let n =
+  d.num_values;`. `pages_of` in `src/decode.vx` does this, and stays on the flat path. Naming
+  the type alone (`let n : i32 = match ...`) compiles, but only on the AST path.
 - **Issue:** related to [Vx#2814](https://github.com/vx-lang/Vx/issues/2814), open: "A match
   that gives a value fails to compile when its arms compute from their bindings". Its four
   cases are arithmetic, literals and an untyped pattern. A field of a binding is not among them.

@@ -3,7 +3,8 @@
 //
 //   scripts/vxc --run repros/match_payload_field_type.vx
 //
-// Expected: prints 7. With `let n : i32 = match ...` it does.
+// Expected: prints 7. With `let n : i32 = match ...` it does, but on the AST code generator only:
+// the flat one declines `count_of` (VX_FLAT_DBG=1 shows it).
 import core::option;
 
 struct Header {

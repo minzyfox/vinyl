@@ -270,9 +270,12 @@ tests (pinned pyarrow), and the GPU and file-input probes. No test reads page da
         checks each one against the chunk, and writes the values into one `Vec<i32>` or
         `Vec<u32>` (FLOAT bits). `tests/vx/decode.vx` checks each refusal and every chunk of
         the four fixtures in scope.
-  - [ ] Split `decode_chunk` into the page walk (layer 1) and element functions (layer 2), as
-        [ENGINES.md](ENGINES.md) describes. Run its experiments E1 (chunk bytes as a tensor
-        with no copy) and E2 (an `Executor` trait implemented in a GPU-only module) first.
+  - [x] Split `decode_chunk` into the page walk (layer 1) and element functions (layer 2), as
+        [ENGINES.md](ENGINES.md) describes. `pages_of` returns one checked `PageSpan` per page;
+        `plain_i32_at` and `plain_u32_at` in `src/plain.vx` read a value from a tensor in any
+        memory. `tests/vx/decode.vx` passes unchanged, `tests/vx/plain.vx` checks the element
+        functions, and `probes/apple_gpu/plain_values.vx` runs them in a Metal kernel. The
+        decode speed is unchanged (8 ms for 64 MiB at `-O3`).
   - [ ] CPU: the filter's row selection, and `collect` (DECODE.md, steps 2 and 3), with host
         Arrow arrays (`arrow`) and the CPU driver (`exec_cpu`).
   - [ ] Apple GPU.

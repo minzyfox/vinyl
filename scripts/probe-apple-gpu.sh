@@ -69,5 +69,27 @@ for variant in flat ast O3; do
       if grep -q 'declined' "$comparison_log"; then cat "$comparison_log"; exit 1; fi
     fi
     echo "$variant VX_METAL=$metal: 2320 comparison pairs passed"
+    plain_log="$log_dir/$variant-$metal-plain.log"
+    if ! VX_METAL="$metal" VX_DISPATCH_VERBOSE=1 VX_FLAT_DBG=1 \
+      scripts/vxc "$@" --package vinyl=src --host default \
+      --machine "$machine" --run probes/apple_gpu/plain_values.vx \
+      > "$plain_log" 2>&1; then
+      cat "$plain_log"
+      exit 1
+    fi
+    if ! grep -qx 'plain values: 600 words, CPU and GPU agree' "$plain_log"; then
+      cat "$plain_log"; exit 1
+    fi
+    if [ "$metal" = 1 ]; then
+      launches=$(grep -cE '\[Vx Metal\].*: grid ' "$plain_log" || true)
+      if [ "$launches" -ne 1 ] || ! grep -q '\[Vx Metal\] waited for 1 kernel,' "$plain_log"; then
+        cat "$plain_log"; exit 1
+      fi
+    fi
+    if [ "$variant" != ast ]; then
+      grep -q 'emitted module via the flat path' "$plain_log"
+      if grep -q 'declined' "$plain_log"; then cat "$plain_log"; exit 1; fi
+    fi
+    echo "$variant VX_METAL=$metal: 600 plain values passed"
   done
 done

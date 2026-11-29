@@ -1,0 +1,29 @@
+// The values of a PLAIN page, one at a time (docs/ENGINES.md, layer 2).
+//
+// Each function is the one definition of what a value means, and every engine calls it: the CPU
+// decoder in a loop, a GPU kernel for each of its lanes. So all engines give the same bits. Each
+// runs where it is called (`on Topology::Any`), and reads a tensor in any memory (`M : Memory`).
+//
+// None of them checks the page: the page walk (`pages_of` in src/decode.vx) already checked that
+// each page lies inside the chunk's bytes and holds exactly 4 bytes for each of its values. A
+// tensor index outside the bytes still stops the program.
+
+// The little-endian 4-byte word of value `i` of the page whose body starts at byte `at` of
+// `bytes`. It works on a host of either byte order.
+pub fn plain_u32_at<M : Memory>(bytes : &Tensor<u8, [?], Memory::M>, at : i64, i : i64) on Topology::Any -> u32
+ensures reads_only(bytes)
+{
+  let p = at + i * 4;
+  let b0 = bytes[p] as u32;
+  let b1 = bytes[p + 1] as u32;
+  let b2 = bytes[p + 2] as u32;
+  let b3 = bytes[p + 3] as u32;
+  return b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
+}
+
+// `plain_u32_at`, as a two's complement INT32 value.
+pub fn plain_i32_at<M : Memory>(bytes : &Tensor<u8, [?], Memory::M>, at : i64, i : i64) on Topology::Any -> i32
+ensures reads_only(bytes)
+{
+  return plain_u32_at(bytes, at, i) as i32;
+}

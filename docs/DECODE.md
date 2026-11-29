@@ -7,7 +7,9 @@ values into one array per column, select rows with the filter, and collect them 
 it: the page walk below becomes layer 1, and the word decode and comparisons become layer 2.
 
 Status: step 1 (chunk decode) is done: `decode_chunk` in [src/decode.vx](../src/decode.vx),
-tested by [tests/vx/decode.vx](../tests/vx/decode.vx). Steps 2 and 3 are planned. The Apple GPU path
+tested by [tests/vx/decode.vx](../tests/vx/decode.vx). It is split into the layers of
+ENGINES.md: `pages_of` does the page walk below and decodes nothing, and the element functions
+`plain_i32_at` / `plain_u32_at` ([src/plain.vx](../src/plain.vx)) read each value. Steps 2 and 3 are planned. The Apple GPU path
 comes after them.
 
 ## Scope
@@ -96,11 +98,13 @@ offset of the byte that failed.
 
 Unlike Polars, a body longer than its values is refused, not cut silently.
 
-All pages are checked before any value is written. Each word is read as 4 little-endian bytes
-(`ByteReader::words_to_i32` / `words_to_u32`), so the result does not depend on the host's
-byte order. Vx has no cast between pointer types, so a `memcpy` into the `Vec` is not
-possible. At `-O3` this runs at about 9 GiB/s (`benchmarks/decode_speed.vx`: 64 MiB in 7 ms on
-an Apple M4 Pro). A FLOAT is never converted, so NaN payloads and signed zero stay exact.
+All pages are checked before any value is written: `pages_of` returns one checked span per
+page, and only then does `decode_chunk` read values. Each word is read as 4 little-endian bytes
+(`plain_i32_at` / `plain_u32_at`, from a `tensor_view_1d` of the chunk's bytes), so the result
+does not depend on the host's byte order. Vx has no cast between pointer types, so a `memcpy`
+into the `Vec` is not possible. At `-O3` this runs at about 8 GiB/s
+(`benchmarks/decode_speed.vx`: 64 MiB in 8 ms on an Apple M4 Pro at Vx `8b955de6`, the same
+before and after the split into layers; 7 ms at `b7c41ef05dfb`). A FLOAT is never converted, so NaN payloads and signed zero stay exact.
 
 ## Step 2: filter and select
 
