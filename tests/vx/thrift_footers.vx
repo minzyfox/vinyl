@@ -53,7 +53,7 @@ fn footer_of(files : &Files, path : *const i8) -> Footer {
 // Skip one struct from the first `len` bytes of `data`. -1 when it parses with bytes left over,
 // else 0 when it parses exactly, else the error kind code.
 fn skip_code(data : *const u8, len : u64) -> i32 {
-  let mut r = compact_reader(byte_reader(data, len, 0u64));
+  let mut r = compact_reader(unsafe { byte_reader(data, len, 0u64) });
   r.skip_value(T_STRUCT);
   match r.status() {
     Result<u32, ParseError>::Ok(_n) => {
@@ -80,7 +80,15 @@ impl Copy for Tally {}
 fn count(t : Tally, code : i32) -> Tally {
   let parsed = code <= 0;
   return Tally {
-    ok: t.ok + (if parsed { 1 } else { 0 }), errors: t.errors + (if parsed { 0 } else { 1 })
+    ok: t.ok + (if parsed {
+      1
+    } else {
+      0
+    }), errors: t.errors + (if parsed {
+      0
+    } else {
+      1
+    })
   };
 }
 

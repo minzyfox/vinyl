@@ -55,7 +55,7 @@ fn hex(s : *const i8) -> Vec<u8> {
 }
 
 fn reader(v : &Vec<u8>) -> CompactReader {
-  return compact_reader(byte_reader(v.as_mut_ptr() as *const u8, v.len() as u64, BASE));
+  return compact_reader(unsafe { vec_reader(v, BASE) });
 }
 
 // True when the C strings `a` and `b` are equal.

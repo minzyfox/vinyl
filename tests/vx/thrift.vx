@@ -54,11 +54,11 @@ fn hex(s : *const i8) -> Vec<u8> {
 }
 
 fn reader(v : &Vec<u8>) -> CompactReader {
-  return compact_reader(byte_reader(v.as_mut_ptr() as *const u8, v.len() as u64, BASE));
+  return compact_reader(unsafe { vec_reader(v, BASE) });
 }
 
 fn raw(v : &Vec<u8>) -> ByteReader {
-  return byte_reader(v.as_mut_ptr() as *const u8, v.len() as u64, BASE);
+  return unsafe { vec_reader(v, BASE) };
 }
 
 // A result reduced to what the checks compare.
@@ -239,7 +239,9 @@ fn check_varints() -> void {
   // stays there.
   let mut cut : u64 = 1;
   while cut < 10 {
-    let mut s = byte_reader(max64.as_mut_ptr() as *const u8, cut, BASE);
+    let mut s = unsafe {
+      byte_reader(max64.as_mut_ptr() as *const u8, cut, BASE)
+    };
     check(fails(of_u64(s.read_uleb128(10u64)), TRUNCATED, BASE), "a cut varint");
     check(s.remaining() == cut, "a failed varint moved the position");
     cut += 1;
@@ -355,11 +357,23 @@ fn check_lists() -> void {
   let h = list(&mut r);
   check(h.size == 3u32 && h.elem == T_TRUE, "a bool list header");
   let b0 = r.read_bool_element();
-  check(is(after(&r, if b0 { 1i64 } else { 0i64 }), 1i64), "bool element 1");
+  check(is(after(&r, if b0 {
+    1i64
+  } else {
+    0i64
+  }), 1i64), "bool element 1");
   let b1 = r.read_bool_element();
-  check(is(after(&r, if b1 { 1i64 } else { 0i64 }), 0i64), "bool element 2");
+  check(is(after(&r, if b1 {
+    1i64
+  } else {
+    0i64
+  }), 0i64), "bool element 2");
   let b2 = r.read_bool_element();
-  check(is(after(&r, if b2 { 1i64 } else { 0i64 }), 0i64), "bool element 0");
+  check(is(after(&r, if b2 {
+    1i64
+  } else {
+    0i64
+  }), 0i64), "bool element 0");
   let _b3 = r.read_bool_element();
   check(fails(after(&r, 0i64), MALFORMED, BASE + 4u64), "bool element 3");
 

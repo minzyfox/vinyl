@@ -1,10 +1,11 @@
 // Checks the bounded byte reader: little-endian reads, reads past the end, sub-readers that
-// cannot escape their bytes, and error offsets in file coordinates.
+// cannot escape their bytes, error offsets in file coordinates, byte comparison and UTF-8 copies.
 // Run with scripts/test-vx.sh. It prints "byte_reader: ok" when every check passes.
 import core::ptr;
 import core::option;
 import core::result;
 import core::convert;
+import std::string;
 import std::vec;
 import vinyl::error;
 import vinyl::bytes;
@@ -49,7 +50,7 @@ fn main() -> i32 {
     unsafe { *add_mut(buf, i as usize) = (i + 1) as u8; }
     i = i + 1;
   }
-  let mut r = byte_reader(buf as *const u8, 12, 100);
+  let mut r = unsafe { byte_reader(buf as *const u8, 12, 100) };
 
   assert(is_ok(r.read_u32_le(), 0x0403_0201u32), "read_u32_le is not little-endian");
   assert(r.file_offset() == 104, "file_offset after one u32");
@@ -66,12 +67,12 @@ fn main() -> i32 {
   assert(is_err(r.read_u32_le(), 2, 112), "u32 past the end");
 
   // A u32 with only 3 bytes left fails, and the position does not move.
-  let mut short = byte_reader(buf as *const u8, 3, 0);
+  let mut short = unsafe { byte_reader(buf as *const u8, 3, 0) };
   assert(is_err(short.read_u32_le(), 2, 0), "u32 with 3 bytes");
   assert(short.remaining() == 3, "failed read moved the position");
 
   // `take` gives a reader that sees only its own bytes.
-  let mut outer = byte_reader(buf as *const u8, 12, 100);
+  let mut outer = unsafe { byte_reader(buf as *const u8, 12, 100) };
   let _skipped = outer.skip(2);
   match outer.take(3) {
     Result<ByteReader, ParseError>::Ok(sub) => {
@@ -99,6 +100,55 @@ fn main() -> i32 {
       assert(error_kind_code(e.kind) == 4, "region error kind");
       assert(e.offset == 110, "region error offset");
     }
+  }
+
+  // `same_bytes` compares the unread bytes only, and moves neither reader.
+  let mut skipped = unsafe { byte_reader(buf as *const u8, 12, 0) };
+  let _two = skipped.skip(2);
+  let tail = unsafe { byte_reader(add(buf as *const u8, 2), 10, 0) };
+  assert(skipped.same_bytes(&tail), "the same 10 bytes after a skip are not equal");
+  assert(skipped.remaining() == 10 && tail.remaining() == 10, "same_bytes moved a reader");
+  // Bytes 1 to 4 are the start of bytes 1 to 5, so only the lengths differ.
+  let prefix = unsafe { byte_reader(buf as *const u8, 4, 0) };
+  let longer = unsafe { byte_reader(buf as *const u8, 5, 0) };
+  assert(!prefix.same_bytes(&longer), "a reader equals a longer reader that starts with its bytes");
+  // Bytes 1 to 4 against bytes 2 to 5: the same length, different values.
+  let first4 = unsafe { byte_reader(buf as *const u8, 4, 0) };
+  let next4 = unsafe { byte_reader(add(buf as *const u8, 1), 4, 0) };
+  assert(!first4.same_bytes(&next4), "different bytes of one length are equal");
+  // 70 bytes take the 64-byte path of `compare_bytes`. Only the last byte differs.
+  let mut long_a = unsafe { Vec<u8>::zeroed(70) };
+  let mut long_b = unsafe { Vec<u8>::zeroed(70) };
+  long_a[69] = 7u8;
+  long_b[69] = 7u8;
+  let ra = unsafe { vec_reader(&long_a, 0) };
+  let rb = unsafe { vec_reader(&long_b, 0) };
+  assert(ra.same_bytes(&rb), "70 equal bytes are not equal");
+  long_b[69] = 8u8;
+  assert(!ra.same_bytes(&rb), "70 bytes that differ in the last byte are equal");
+
+  // `to_utf8_string` copies the unread bytes, and refuses bytes that are not UTF-8.
+  let mut word = Vec<u8>::new();
+  let _a = word.push(120u8);
+  let _b = word.push(105u8);
+  let _c = word.push(100u8);
+  let mut w = unsafe { vec_reader(&word, 0) };
+  let _x = w.skip(1);
+  match w.to_utf8_string() {
+    Option<String>::Some(t) => {
+      assert(t.len() == 2 && t.byte(0) == 105u8 && t.byte(1) == 100u8, "to_utf8_string copied the wrong bytes");
+    }
+    Option<String>::None() => {
+      panic("to_utf8_string refused ASCII");
+    }
+  }
+  assert(w.remaining() == 2, "to_utf8_string moved the reader");
+  word[1] = 255u8;
+  match w.to_utf8_string() {
+    Option<String>::Some(_t) => {
+      panic("to_utf8_string accepted a 0xFF byte");
+    }
+    Option<String>::None() => {}
   }
 
   println!("byte_reader: ok");

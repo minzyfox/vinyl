@@ -191,42 +191,14 @@ fn text(s : *const i8) -> String {
   return unsafe { String::from_c_str(s) };
 }
 
-// True when the bytes of `name` are the bytes of `s`.
-fn name_is(name : ByteReader, s : &String) -> bool {
-  let mut r = name;
-  if r.remaining() != s.len() as u64 {
-    return false;
-  }
-  let mut i : i32 = 0;
-  while r.remaining() > 0 {
-    let b = match r.read_u8() {
-      Result<u8, ParseError>::Ok(v) => {
-        v
-      }
-      Result<u8, ParseError>::Err(_e) => {
-        return false;
-      }
-    };
-    if b != s.byte(i) {
-      return false;
-    }
-    i += 1;
-  }
-  return true;
-}
-
-// A copy of a name from the footer. A name that is not UTF-8 is `Malformed`.
+// A copy of a name from the footer. A name that is not UTF-8 is `Malformed`. The name lies
+// inside the footer, which is shorter than 2^31 bytes (F3), so the copy cannot be too long.
 fn name_string(name : ByteReader, offset : u64) -> Result<String, ParseError> {
-  let mut r = name;
-  let mut bytes = Vec<u8>::new();
-  while r.remaining() > 0 {
-    let _pushed = bytes.push(r.read_u8()?);
-  }
-  match String::from_utf8(&bytes) {
-    Result<String, Utf8Error>::Ok(s) => {
+  match name.to_utf8_string() {
+    Option<String>::Some(s) => {
       return Result<String, ParseError>::Ok(s);
     }
-    Result<String, Utf8Error>::Err(_e) => {
+    Option<String>::None() => {
       return Result<String, ParseError>::Err(
       parse_error(ErrorKind::Malformed, offset, "a column name is not UTF-8")
       );
@@ -344,24 +316,15 @@ fn hex_digit(v : u32) -> u8 {
   return 87u8 + v as u8;
 }
 
-// `bits` as 8 lowercase hexadecimal digits, as the fixture references write FLOAT values.
-fn hex32(bits : u32) -> String {
-  let mut bytes = Vec<u8>::new();
+// Append `bits` as 8 lowercase hexadecimal digits, as the fixture references write FLOAT values.
+fn push_hex32(s : &mut String, bits : u32) -> void {
   let mut shift : u32 = 28u32;
   loop {
-    let _pushed = bytes.push(hex_digit((bits >> shift) & 15u32));
+    s.push_ascii(hex_digit((bits >> shift) & 15u32));
     if shift == 0u32 {
       break;
     }
     shift -= 4u32;
-  }
-  match String::from_utf8(&bytes) {
-    Result<String, Utf8Error>::Ok(s) => {
-      return s;
-    }
-    Result<String, Utf8Error>::Err(_e) => {
-      panic("hex digits are ASCII");
-    }
   }
 }
 
@@ -372,7 +335,7 @@ fn constant_text(value : Constant) -> String {
     }
     Constant::Float32Bits(b) => {
       let mut s = text("float bits ");
-      s.push_str(&hex32(b));
+      push_hex32(&mut s, b);
       return s;
     }
   }
@@ -465,9 +428,12 @@ impl ParquetScan {
 
   // The index of the file column called `name`, or -1.
   fn find_column(self : &ParquetScan, name : &String) -> i32 {
+    let bytes = name.to_bytes();
+    // `bytes` outlives `wanted`, and nothing changes it.
+    let wanted = unsafe { vec_reader(&bytes, 0u64) };
     let mut i : i32 = 1;
     while i < self.meta.schema.len() {
-      if name_is(self.meta.schema.get_ref(i).name, name) {
+      if self.meta.schema.get_ref(i).name.same_bytes(&wanted) {
         return i - 1;
       }
       i += 1;
@@ -675,7 +641,7 @@ impl ParquetScan {
   pub fn explain(self : &ParquetScan, engine : Engine) -> Result<String, ParseError> {
     let mut s = text("engine: ");
     s.push_str(&text(engine_name(engine)));
-    s.push_str(&text("\n"));
+    s.push_ascii(10u8);
     match self.plan(engine) {
       Result<ScanPlan, ParseError>::Ok(p) => {
         s.push_str(&p.describe());
@@ -688,7 +654,7 @@ impl ParquetScan {
         s.push_str(&text("unsupported: "));
         s.push_str(&text(e.reason));
         s.push_str(&text(" (byte "));
-        s.push_str(&e.offset.to_string());
+        e.offset.append_to(&mut s);
         s.push_str(&text(")\n"));
         return Result<String, ParseError>::Ok(s);
       }
@@ -700,31 +666,31 @@ impl ScanPlan {
   // The plan, one fact per line. `explain` adds the engine line first.
   pub fn describe(self : &ScanPlan) -> String {
     let mut s = text("rows: ");
-    s.push_str(&self.num_rows.to_string());
+    self.num_rows.append_to(&mut s);
     s.push_str(&text(" in "));
-    s.push_str(&self.row_groups.len().to_string());
+    self.row_groups.len().append_to(&mut s);
     s.push_str(&text(" row groups\n"));
     let mut i : i32 = 0;
     while i < self.columns.len() {
       let c = self.columns.get_ref(i);
       s.push_str(&text("decode "));
       s.push_str(&c.name);
-      s.push_str(&text(" "));
+      s.push_ascii(32u8);
       s.push_str(&text(type_name(c.physical_type)));
       s.push_str(&text(": "));
       s.push_str(&text(role_name(c.role)));
-      s.push_str(&text("\n"));
+      s.push_ascii(10u8);
       i += 1;
     }
     match self.predicate {
       Option<Predicate>::Some(p) => {
         s.push_str(&text("filter: "));
         s.push_str(&self.columns.get_ref(p.column).name);
-        s.push_str(&text(" "));
+        s.push_ascii(32u8);
         s.push_str(&text(op_name(p.op)));
-        s.push_str(&text(" "));
+        s.push_ascii(32u8);
         s.push_str(&constant_text(p.value));
-        s.push_str(&text("\n"));
+        s.push_ascii(10u8);
       }
       Option<Predicate>::None() => {
         s.push_str(&text("filter: none\n"));
@@ -733,15 +699,15 @@ impl ScanPlan {
     s.push_str(&text("output:"));
     i = 0;
     while i < self.output.len() {
-      s.push_str(&text(" "));
+      s.push_ascii(32u8);
       s.push_str(&self.columns.get_ref(self.output.get(i)).name);
       i += 1;
     }
-    s.push_str(&text("\n"));
+    s.push_ascii(10u8);
     s.push_str(&text("read: "));
-    s.push_str(&self.read_bytes.to_string());
+    self.read_bytes.append_to(&mut s);
     s.push_str(&text(" bytes in "));
-    s.push_str(&(self.row_groups.len() * self.columns.len()).to_string());
+    (self.row_groups.len() * self.columns.len()).append_to(&mut s);
     s.push_str(&text(" column chunks\n"));
     return s;
   }

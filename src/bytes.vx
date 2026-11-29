@@ -1,11 +1,18 @@
 // A bounded reader over bytes that the reader does not trust.
 //
-// Vx has no byte slice type yet, so a `ByteReader` holds a pointer and a length. Every read
-// checks the remaining length first. `base` is the file offset of the first byte, so errors
-// report positions in the file, not in the region.
+// A `ByteReader` holds a pointer and a length. Every read checks the remaining length first.
+// `base` is the file offset of the first byte, so errors report positions in the file, not in
+// the region.
+//
+// It is not a `core::slice::Slice<u8>`: a slice borrows its owner, and the decoded metadata keeps
+// readers into the footer that the same `ParquetScan` owns. A slice length is also an `i32`
+// (docs/FRICTION.md, F3 and F8). So the owner of the bytes must outlive every reader over them,
+// and the compiler does not check it.
 import core::ptr;
 import core::option;
 import core::result;
+import std::string;
+import std::vec;
 import vinyl::error;
 
 struct ByteReader {
@@ -17,10 +24,23 @@ struct ByteReader {
 
 impl Copy for ByteReader {}
 
-// `data` must stay valid for `len` bytes while the reader is in use.
-pub fn byte_reader(data : *const u8, len : u64, base : u64) -> ByteReader {
+// A reader over the `len` bytes at `data`.
+//
+// Unsafe because `data` must point at `len` bytes, and they must stay valid and unchanged while
+// the reader or any reader made from it is in use.
+pub unsafe fn byte_reader(data : *const u8, len : u64, base : u64) -> ByteReader {
   return ByteReader {
     data: data, len: len, pos: 0, base: base
+  };
+}
+
+// A reader over all the bytes of `v`.
+//
+// Unsafe because `v` must outlive the reader and must not change while it is in use: the reader
+// does not borrow `v`.
+pub unsafe fn vec_reader(v : &Vec<u8>, base : u64) -> ByteReader {
+  return unsafe {
+    byte_reader(v.as_mut_ptr() as *const u8, v.len() as u64, base)
   };
 }
 
@@ -47,6 +67,32 @@ fn truncated(r : &ByteReader) -> ParseError {
 impl ByteReader {
   pub fn remaining(self : &ByteReader) -> u64 {
     return self.len - self.pos;
+  }
+
+  // True when the unread bytes of `self` are the unread bytes of `other`. Neither position moves.
+  pub fn same_bytes(self : &ByteReader, other : &ByteReader) -> bool {
+    let n = self.remaining();
+    if n != other.remaining() {
+      return false;
+    }
+    let a = add(self.data, self.pos as usize);
+    let b = add(other.data, other.pos as usize);
+    return unsafe { compare_bytes(a, b, n as usize) } == 0;
+  }
+
+  // The unread bytes as a new `String`, or `None` when they are not UTF-8. The position does not
+  // move. A `String` holds fewer than 2^31 bytes, so a longer reader stops the program.
+  pub fn to_utf8_string(self : &ByteReader) -> Option<String> {
+    assert(self.remaining() <= 0x7FFF_FFFFu64, "to_utf8_string of 2^31 bytes or more");
+    let p = add(self.data, self.pos as usize);
+    match unsafe { String::from_bytes(p, self.remaining() as i32) } {
+      Result<String, Utf8Error>::Ok(s) => {
+        return Option<String>::Some(s);
+      }
+      Result<String, Utf8Error>::Err(_e) => {
+        return Option<String>::None();
+      }
+    }
   }
 
   // The file offset of the next byte.
@@ -140,7 +186,11 @@ impl ByteReader {
       self.pos += 1;
       return first as u64;
     }
-    let limit = if avail < max_bytes { avail } else { max_bytes };
+    let limit = if avail < max_bytes {
+      avail
+    } else {
+      max_bytes
+    };
     let mut v : u64 = (first & 0x7Fu8) as u64;
     let mut i : u64 = 1;
     while i < limit {
@@ -157,7 +207,11 @@ impl ByteReader {
       v |= ((b & 0x7Fu8) as u64) << (i * 7);
       i += 1;
     }
-    *status = if limit == max_bytes { READ_TOO_LONG } else { READ_TRUNCATED };
+    *status = if limit == max_bytes {
+      READ_TOO_LONG
+    } else {
+      READ_TRUNCATED
+    };
     return 0u64;
   }
 
@@ -196,7 +250,9 @@ impl ByteReader {
     if count > self.remaining() {
       return Result<ByteReader, ParseError>::Err(truncated(self));
     }
-    let sub = byte_reader(add(self.data, self.pos as usize), count, self.base + self.pos);
+    let sub = unsafe {
+      byte_reader(add(self.data, self.pos as usize), count, self.base + self.pos)
+    };
     self.pos += count;
     return Result<ByteReader, ParseError>::Ok(sub);
   }
@@ -207,14 +263,18 @@ impl ByteReader {
     if count > self.remaining() {
       return self.empty_here();
     }
-    let sub = byte_reader(add(self.data, self.pos as usize), count, self.base + self.pos);
+    let sub = unsafe {
+      byte_reader(add(self.data, self.pos as usize), count, self.base + self.pos)
+    };
     self.pos += count;
     return sub;
   }
 
   // An empty reader at the current position, for a value that could not be read.
   pub fn empty_here(self : &ByteReader) -> ByteReader {
-    return byte_reader(add(self.data, self.pos as usize), 0, self.base + self.pos);
+    return unsafe {
+      byte_reader(add(self.data, self.pos as usize), 0, self.base + self.pos)
+    };
   }
 
   // A reader over bytes `offset .. offset + count` of this reader. The position does not change.
@@ -225,7 +285,9 @@ impl ByteReader {
       );
     }
     return Result<ByteReader, ParseError>::Ok(
-    byte_reader(add(self.data, offset as usize), count, self.base + offset)
+    unsafe {
+      byte_reader(add(self.data, offset as usize), count, self.base + offset)
+    }
     );
   }
 }

@@ -82,8 +82,10 @@ fn ends(opening : u32, len : u32, closing : u32) -> Ends {
 }
 
 fn range_of(size : u64, e : &Ends) -> Result<MetadataRange, ParseError> {
-  return metadata_range(size, byte_reader(e.head.as_mut_ptr() as *const u8, 4, 0),
-  byte_reader(e.tail.as_mut_ptr() as *const u8, 8, size - 8));
+  return metadata_range(size, unsafe {
+    byte_reader(e.head.as_mut_ptr() as *const u8, 4, 0)
+  },
+  unsafe { byte_reader(e.tail.as_mut_ptr() as *const u8, 8, size - 8) });
 }
 
 fn range_is(r : Result<MetadataRange, ParseError>, offset : u64, len : u64) -> bool {

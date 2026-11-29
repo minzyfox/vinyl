@@ -147,33 +147,7 @@ fn path_is_leaf(c : &ColumnMetaData, leaf : &SchemaElement) -> bool {
   if c.path_len != 1u32 {
     return false;
   }
-  let mut a = c.path_part(0u32);
-  let mut b = leaf.name;
-  if a.remaining() != b.remaining() {
-    return false;
-  }
-  while a.remaining() > 0 {
-    let x = match a.read_u8() {
-      Result<u8, ParseError>::Ok(v) => {
-        v
-      }
-      Result<u8, ParseError>::Err(_e) => {
-        return false;
-      }
-    };
-    let y = match b.read_u8() {
-      Result<u8, ParseError>::Ok(v) => {
-        v
-      }
-      Result<u8, ParseError>::Err(_e) => {
-        return false;
-      }
-    };
-    if x != y {
-      return false;
-    }
-  }
-  return true;
+  return c.path_part(0u32).same_bytes(&leaf.name);
 }
 
 // The encodings milestone 1 reads: PLAIN values, and RLE or BIT_PACKED levels (a required flat

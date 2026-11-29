@@ -270,7 +270,7 @@ fn pages_of(f : &Fixture, g : i32, c : i32) -> Vec<PageAt> {
         Option<i64>::None() => {}
       }
       check(start >= 0i64 && m.total_compressed_size >= 0i64, "a negative chunk offset or size");
-      let whole = byte_reader(f.data.as_mut_ptr() as *const u8, f.data.len() as u64, 0u64);
+      let whole = unsafe { vec_reader(&f.data, 0u64) };
       let end = (start + m.total_compressed_size) as u64;
       let mut at = start as u64;
       while at < end {
