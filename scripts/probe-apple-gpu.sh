@@ -3,6 +3,10 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
+# The machine description ships with Vx, in the build that scripts/vxc uses.
+# shellcheck source=scripts/vx-dir.sh
+source scripts/vx-dir.sh
+machine=$vx_dir/fleet/m4-uma.vx
 log_dir=$(mktemp -d "${TMPDIR:-/tmp}/vinyl-metal.XXXXXX")
 trap 'rm -rf "$log_dir"' EXIT
 python3 scripts/generate-float-comparison-probe.py "$log_dir/comparisons.vx"
@@ -23,7 +27,7 @@ for variant in flat ast O3; do
   for metal in 1 0; do
     log="$log_dir/$variant-$metal.log"
     if ! VX_METAL="$metal" VX_DISPATCH_VERBOSE=1 VX_FLAT_DBG=1 \
-      scripts/vxc "$@" --package vinyl=src --host default --machine .vx/fleet/m4-uma.vx \
+      scripts/vxc "$@" --package vinyl=src --host default --machine "$machine" \
       --run probes/apple_gpu/scan.vx > "$log" 2>&1; then
       cat "$log"
       exit 1
@@ -46,7 +50,7 @@ for variant in flat ast O3; do
     comparison_log="$log_dir/$variant-$metal-comparisons.log"
     if ! VX_METAL="$metal" VX_DISPATCH_VERBOSE=1 VX_FLAT_DBG=1 \
       scripts/vxc "$@" --package vinyl=src --host default \
-      --machine .vx/fleet/m4-uma.vx --run "$log_dir/comparisons.vx" \
+      --machine "$machine" --run "$log_dir/comparisons.vx" \
       > "$comparison_log" 2>&1; then
       cat "$comparison_log"
       exit 1

@@ -2,7 +2,7 @@
 // `word_at` runs where it is called (`on Topology::Any`) and reads a tensor in any memory
 // (`M : Memory`). Both paths must print the same words: 7 and -1.
 //
-//   scripts/vxc --host default --machine .vx/fleet/m4-uma.vx --run probes/engines/element_on_any.vx
+//   scripts/vxc --host default --machine "$(scripts/vx-dir.sh)/fleet/m4-uma.vx" --run probes/engines/element_on_any.vx
 //
 // With VX_DISPATCH_VERBOSE=1 the GPU path reports its Metal launch. Without a machine file the
 // program does not compile: no path leads to `Memory::HBM` (E6002).

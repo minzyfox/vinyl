@@ -40,7 +40,8 @@ claimed feature. Benchmark results must name the hardware and supported scope.
 The completed probes below describe the pinned revision, not current Vx generally.
 
 - [x] Pin the Vx revision in `vx-revision.txt`, and add a build script that uses it.
-      (`scripts/build-vx.sh` builds it into `.vx/`; `scripts/vxc` runs it.)
+      (`scripts/vxc` runs it from the shared `~/dev/vx-snapshot` build when that has the same
+      revision, or from `.vx/`, which `scripts/build-vx.sh` builds.)
 - [x] Check the Vx features the plan depends on, on the pinned revision. Record each
       result in the friction log (`docs/FRICTION.md`, probes in `probes/`):
   - [x] Starting CPU threads, and sharing read-only data and a work queue between

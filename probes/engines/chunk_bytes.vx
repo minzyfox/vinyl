@@ -14,7 +14,7 @@
 // No tensor transferred from GPU memory leaves the function that transferred it: such a tensor
 // stops the program when it is dropped elsewhere (docs/FRICTION.md, F18).
 //
-//   scripts/vxc -O3 --host default --machine .vx/fleet/m4-uma.vx --run probes/engines/chunk_bytes.vx
+//   scripts/vxc -O3 --host default --machine "$(scripts/vx-dir.sh)/fleet/m4-uma.vx" --run probes/engines/chunk_bytes.vx
 import core::ptr;
 import core::option;
 import core::result;

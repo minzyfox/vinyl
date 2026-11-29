@@ -1,6 +1,6 @@
 // E2, GPU build: the same core, both drivers, one program. Needs the machine file.
 //
-//   scripts/vxc --host default --machine .vx/fleet/m4-uma.vx \
+//   scripts/vxc --host default --machine "$(scripts/vx-dir.sh)/fleet/m4-uma.vx" \
 //     --package e=probes/engines/executor/e --run probes/engines/executor/main_gpu.vx
 import e::core;
 import e::cpu;

@@ -3,7 +3,7 @@
 // holds it fails the same way. Kept in the scope that moved it, it is fine. With VX_METAL=0 it is
 // fine too.
 //
-//   scripts/vxc --host default --machine .vx/fleet/m4-uma.vx --run repros/transferred_tensor_leaves_its_scope.vx
+//   scripts/vxc --host default --machine "$(scripts/vx-dir.sh)/fleet/m4-uma.vx" --run repros/transferred_tensor_leaves_its_scope.vx
 //
 // Expected: prints "first 0" and exits 0. Actual: prints it, then SIGABRT, on both code
 // generators.

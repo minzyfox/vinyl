@@ -55,13 +55,25 @@ scheduling. Writing follows reading. [docs/TODO.md](docs/TODO.md) tracks every i
 
 ## Building
 
-Vinyl is built with a pinned revision of the Vx compiler (`vx-revision.txt`).
+Vinyl is built with a pinned revision of the Vx compiler (`vx-revision.txt`). One build of
+that revision is shared with the other projects that pin it, in `$VX_SNAPSHOT` (default
+`~/dev/vx-snapshot`, which has its own `vx-revision.txt` and `build.sh`):
 
 ```sh
-scripts/build-vx.sh        # clone and build the pinned Vx into .vx/ (from $VX_REPO, default ~/dev/vx)
+$VX_SNAPSHOT/build.sh      # once, and after the snapshot's vx-revision.txt changes
 scripts/test-all.sh        # Vx tests, the parquet-testing corpus walk, and Python fixture tests
 scripts/test-all.sh --fast # the flat code generator only
 ```
+
+`scripts/vxc` runs the compiler. `scripts/vx-dir.sh` chooses the build, and prints it when run:
+
+1. `$VX_DIR`, when it is set.
+2. the snapshot, when it was built at the revision in this repository's `vx-revision.txt`.
+3. `.vx/` in this repository. `scripts/build-vx.sh` clones and builds the pinned Vx there (from
+   `$VX_REPO`, default `~/dev/vx`). Use it when the snapshot is missing or pins another revision.
+
+When you move the pin, move the snapshot's pin and every project's pin together; a project
+whose pin differs from the snapshot needs its own build.
 
 The Python tests need pyarrow 26.0.1, through `uv` or `$VINYL_PYTHON`. The Apple GPU probe runs
 separately with `scripts/probe-apple-gpu.sh` and needs Apple silicon.
