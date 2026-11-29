@@ -181,14 +181,16 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
 
 ### Test harness
 
-Today four suites run separately: `scripts/test-vx.sh` (10 files, each flat, AST and
-`-O3`, about 2 minutes), `scripts/test-thrift-corpus.sh` (needs the fetched corpus), the
-Python fixture and inventory tests (pinned pyarrow through `uv`), and the GPU and
-file-input probes. Nothing runs them together, and no test reads page data.
+The suites are `scripts/test-vx.sh` (11 files, each flat, AST and `-O3`),
+`scripts/test-thrift-corpus.sh` (needs the fetched corpus), the Python fixture and corpus
+tests (pinned pyarrow), and the GPU and file-input probes. No test reads page data yet.
 
-- [ ] Add `scripts/test-all.sh` that runs the Vx tests, the corpus walk (fetching the
+- [x] Add `scripts/test-all.sh` that runs the Vx tests, the corpus walk (fetching the
       pinned corpus if absent) and the Python tests, and fails if any fails. Give it and
       `test-vx.sh` a fast flat-only mode for edits; keep all three modes before a PR.
+      `--fast` selects the flat code generator in both. The Python tests use
+      `$VINYL_PYTHON` (a Python with pyarrow 26.0.1), or `uv` when it is unset; with neither,
+      the run fails rather than skipping them. The GPU and file-input probes stay separate.
 - [ ] Add end-to-end tests that compare projected and filtered output with the
       `scripts/dump-parquet-reference.py` references, exact FLOAT bits included, for every
       initial-scope fixture. `tests/vx/scan.vx` covers `schema()` and the plans of the
@@ -222,10 +224,14 @@ file-input probes. Nothing runs them together, and no test reads page data.
       `tests/vx/scan.vx` checks schema, plans, explain text and every refusal, against the
       chunk offsets and row counts in `fixtures/generated/manifest.json`. Each check failed
       when the code it covers was broken on purpose.
-- [ ] Refuse only the columns a scan reads. `plan` runs `check_file`, which refuses the whole
-      file when any column is unsupported, so selecting `id` from a file that also has an
-      INT64 column fails. Check the planned columns only, and keep refusing file-wide features
-      (encryption, nested schemas).
+- [x] Refuse only the columns a scan reads. `plan` ran `check_file`, which refused the whole
+      file when any column was unsupported, so selecting `id` from a file that also had an
+      INT64 column failed. Now `plan` runs `check_file_shape` (encryption, a nested schema,
+      metadata that contradicts itself, for every column) and `check_column` for each column
+      it decodes, the filter column first. `check_file` still checks every column.
+      `fixtures/generated/unsupported/mixed.parquet` has `id` and `value` beside an INT64, an
+      optional and a Snappy column; `tests/vx/scan.vx` plans a scan of `id` and `value` and is
+      refused for each of the other three.
 - [ ] Extend row selection from row-group ranges plus one predicate to the range, mask and
       predicate filter that [polars.md](references/polars.md#5-decode) describes, split at
       page boundaries, when page decoding needs it.

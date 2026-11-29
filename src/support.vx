@@ -6,9 +6,11 @@
 // adds it, at the file offset of the schema element or column chunk that uses it. Metadata that
 // contradicts itself (a chunk whose type is not its column's) is `Malformed`.
 //
-// The checks run on decoded metadata (src/metadata.vx), before any page is read: `check_file`
-// for the schema and every column chunk, and `check_page` for each page header, since a V2 page
-// is only visible there. A column with a logical type or a converted type is refused: read as
+// The checks run on decoded metadata (src/metadata.vx), before any page is read, in two parts.
+// `check_file_shape` checks what matters whatever a scan reads: encryption, a nested schema, and
+// metadata that contradicts itself. `check_column` checks one column and its chunks against what
+// milestone 1 reads, so a scan checks only the columns it reads. `check_file` runs both for every
+// column. `check_page` checks each page header, since a V2 page is only visible there. A column with a logical type or a converted type is refused: read as
 // its physical type, a DECIMAL would lose its scale and a DATE its meaning, and logical types
 // come in milestone 4. (Hardwood drops an annotation it cannot use, with a warning; Vinyl has
 // no warnings yet.)
@@ -68,8 +70,10 @@ fn codec_reason(c : i32) -> *const i8 {
   return "the column has a codec this reader does not know";
 }
 
-// The schema: a root with only leaf children, each a required INT32 or FLOAT column.
-fn check_schema(m : &FileMetaData) -> Result<u32, ParseError> {
+// The shape of the schema: a root with only leaf children, each with a physical type and a
+// repetition. A nested schema is refused for the whole file: its leaves need repetition levels,
+// and the leaf indices that `check_column` takes assume a flat schema.
+fn check_schema_shape(m : &FileMetaData) -> Result<u32, ParseError> {
   let n = m.schema.len();
   if n == 0 {
     return Result<u32, ParseError>::Err(malformed(0u64, "the schema has no root element"));
@@ -94,43 +98,17 @@ fn check_schema(m : &FileMetaData) -> Result<u32, ParseError> {
       }
       Option<i32>::None() => {}
     }
-    let t = match e.physical_type {
-      Option<i32>::Some(t) => {
-        t
-      }
+    match e.physical_type {
+      Option<i32>::Some(_t) => {}
       Option<i32>::None() => {
         return refuse(e.offset, "nested columns need a later milestone");
       }
-    };
+    }
     match e.repetition {
-      Option<i32>::Some(rep) => {
-        if rep == REPETITION_OPTIONAL {
-          return refuse(e.offset, "optional columns need definition levels (milestone 2)");
-        }
-        if rep == REPETITION_REPEATED {
-          return refuse(e.offset, "repeated columns need a later milestone");
-        }
-        if rep != REPETITION_REQUIRED {
-          return refuse(e.offset, "the column has a repetition type this reader does not know");
-        }
-      }
+      Option<i32>::Some(_rep) => {}
       Option<i32>::None() => {
         return Result<u32, ParseError>::Err(malformed(e.offset, "a column has no repetition_type"));
       }
-    }
-    if t != TYPE_INT32 && t != TYPE_FLOAT {
-      return refuse(e.offset, type_reason(t));
-    }
-    let annotated = match e.converted_type {
-      Option<i32>::Some(_c) => {
-        true
-      }
-      Option<i32>::None() => {
-        e.logical_type != 0
-      }
-    };
-    if annotated {
-      return refuse(e.offset, "logical types need milestone 4");
     }
     i += 1;
   }
@@ -150,20 +128,23 @@ fn path_is_leaf(c : &ColumnMetaData, leaf : &SchemaElement) -> bool {
   return c.path_part(0u32).same_bytes(&leaf.name);
 }
 
-// The encodings milestone 1 reads: PLAIN values, and RLE or BIT_PACKED levels (a required flat
-// column writes no levels, but writers still list one).
-const READ_ENCODINGS : u32 = 25u32;
+// The metadata of chunk `c`, which `check_chunk_shape` has checked is there.
+fn chunk_meta(c : &ColumnChunk) -> ColumnMetaData {
+  match c.meta_data {
+    Option<ColumnMetaData>::Some(m) => {
+      return m;
+    }
+    Option<ColumnMetaData>::None() => {
+      panic("chunk_meta: check_chunk_shape did not run");
+    }
+  }
+}
 
-// Dictionary pages, by either encoding name.
-const DICTIONARY_ENCODINGS : u32 = 260u32;
-
-// One column chunk, against the schema leaf it stores.
-fn check_chunk(c : &ColumnChunk, leaf : &SchemaElement) -> Result<u32, ParseError> {
+// The shape of one column chunk, against the schema leaf it stores: not encrypted, with
+// metadata of the leaf's type and the leaf's name as its path.
+fn check_chunk_shape(c : &ColumnChunk, leaf : &SchemaElement) -> Result<u32, ParseError> {
   if c.encrypted {
     return refuse(c.offset, "encrypted columns are not supported");
-  }
-  if c.has_file_path {
-    return refuse(c.offset, "a column chunk stored in another file is not supported");
   }
   let m = match c.meta_data {
     Option<ColumnMetaData>::Some(m) => {
@@ -191,6 +172,93 @@ fn check_chunk(c : &ColumnChunk, leaf : &SchemaElement) -> Result<u32, ParseErro
     malformed(c.offset, "a column chunk's path_in_schema is not its column's name")
     );
   }
+  return Result<u32, ParseError>::Ok(0u32);
+}
+
+// Refuse a file that no scan of milestone 1 can read, or whose metadata contradicts itself,
+// whatever columns the scan reads. `Ok` means the schema is flat and every row group has one
+// checked chunk per column, so `check_column` can run on any column.
+pub fn check_file_shape(m : &FileMetaData) -> Result<u32, ParseError> {
+  if m.encrypted_columns {
+    return refuse(0u64, "encrypted columns are not supported");
+  }
+  let _schema = check_schema_shape(m)?;
+  let leaves = m.schema.len() - 1;
+  let mut g : i32 = 0;
+  while g < m.row_groups.len() {
+    let rg = m.row_groups.get_ref(g);
+    if rg.columns.len() != leaves {
+      return Result<u32, ParseError>::Err(
+      malformed(rg.offset, "a row group does not have one column chunk per column")
+      );
+    }
+    let mut c : i32 = 0;
+    while c < leaves {
+      let _chunk = check_chunk_shape(rg.columns.get_ref(c), m.schema.get_ref(c + 1))?;
+      c += 1;
+    }
+    g += 1;
+  }
+  return Result<u32, ParseError>::Ok(0u32);
+}
+
+// One leaf of the schema: a required INT32 or FLOAT column with no logical type.
+fn check_leaf(e : &SchemaElement) -> Result<u32, ParseError> {
+  let rep = match e.repetition {
+    Option<i32>::Some(rep) => {
+      rep
+    }
+    Option<i32>::None() => {
+      -1
+    }
+  };
+  if rep == REPETITION_OPTIONAL {
+    return refuse(e.offset, "optional columns need definition levels (milestone 2)");
+  }
+  if rep == REPETITION_REPEATED {
+    return refuse(e.offset, "repeated columns need a later milestone");
+  }
+  if rep != REPETITION_REQUIRED {
+    return refuse(e.offset, "the column has a repetition type this reader does not know");
+  }
+  let t = match e.physical_type {
+    Option<i32>::Some(t) => {
+      t
+    }
+    Option<i32>::None() => {
+      -1
+    }
+  };
+  if t != TYPE_INT32 && t != TYPE_FLOAT {
+    return refuse(e.offset, type_reason(t));
+  }
+  let annotated = match e.converted_type {
+    Option<i32>::Some(_c) => {
+      true
+    }
+    Option<i32>::None() => {
+      e.logical_type != 0
+    }
+  };
+  if annotated {
+    return refuse(e.offset, "logical types need milestone 4");
+  }
+  return Result<u32, ParseError>::Ok(0u32);
+}
+
+// The encodings milestone 1 reads: PLAIN values, and RLE or BIT_PACKED levels (a required flat
+// column writes no levels, but writers still list one).
+const READ_ENCODINGS : u32 = 25u32;
+
+// Dictionary pages, by either encoding name.
+const DICTIONARY_ENCODINGS : u32 = 260u32;
+
+// One column chunk: in this file, uncompressed, and with only the encodings milestone 1 reads.
+fn check_chunk_reads(c : &ColumnChunk) -> Result<u32, ParseError> {
+  if c.has_file_path {
+    return refuse(c.offset, "a column chunk stored in another file is not supported");
+  }
+  let m = chunk_meta(c);
   if m.codec != CODEC_UNCOMPRESSED {
     return refuse(c.offset, codec_reason(m.codec));
   }
@@ -211,28 +279,29 @@ fn check_chunk(c : &ColumnChunk, leaf : &SchemaElement) -> Result<u32, ParseErro
   return Result<u32, ParseError>::Ok(0u32);
 }
 
-// Refuse a file that milestone 1 cannot read, before any page is read. `Ok` means every column
-// chunk is one milestone 1 reads; each page header still goes through `check_page`.
-pub fn check_file(m : &FileMetaData) -> Result<u32, ParseError> {
-  if m.encrypted_columns {
-    return refuse(0u64, "encrypted columns are not supported");
-  }
-  let _schema = check_schema(m)?;
+// Refuse column `column` (0 for the first leaf) unless milestone 1 reads it: its schema leaf,
+// then its chunk in each row group. Call it only after `check_file_shape` accepted the file.
+pub fn check_column(m : &FileMetaData, column : i32) -> Result<u32, ParseError> {
   let leaves = m.schema.len() - 1;
+  assert(column >= 0 && column < leaves, "check_column: no such column");
+  let _leaf = check_leaf(m.schema.get_ref(column + 1))?;
   let mut g : i32 = 0;
   while g < m.row_groups.len() {
-    let rg = m.row_groups.get_ref(g);
-    if rg.columns.len() != leaves {
-      return Result<u32, ParseError>::Err(
-      malformed(rg.offset, "a row group does not have one column chunk per column")
-      );
-    }
-    let mut c : i32 = 0;
-    while c < leaves {
-      let _chunk = check_chunk(rg.columns.get_ref(c), m.schema.get_ref(c + 1))?;
-      c += 1;
-    }
+    let _chunk = check_chunk_reads(m.row_groups.get_ref(g).columns.get_ref(column))?;
     g += 1;
+  }
+  return Result<u32, ParseError>::Ok(0u32);
+}
+
+// Refuse a file unless milestone 1 reads every column of it. `Ok` means every column chunk is
+// one milestone 1 reads; each page header still goes through `check_page`.
+pub fn check_file(m : &FileMetaData) -> Result<u32, ParseError> {
+  let _shape = check_file_shape(m)?;
+  let leaves = m.schema.len() - 1;
+  let mut c : i32 = 0;
+  while c < leaves {
+    let _column = check_column(m, c)?;
+    c += 1;
   }
   return Result<u32, ParseError>::Ok(0u32);
 }

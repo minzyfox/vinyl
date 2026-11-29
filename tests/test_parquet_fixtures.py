@@ -72,7 +72,8 @@ class FixtureTests(unittest.TestCase):
         cases = {Path(c['file']).stem: c for c in manifest['cases']
                  if c['classification'] == 'unsupported'}
         self.assertEqual(set(cases), {'nullable', 'dictionary', 'snappy', 'page_v2',
-                                      'int64', 'double', 'boolean', 'byte_array', 'nested_list'})
+                                      'int64', 'double', 'boolean', 'byte_array', 'nested_list',
+                                      'mixed'})
         for name, case in cases.items():
             file = pq.ParquetFile(self.output / case['file'])
             self.assertGreater(file.read().num_rows, 0, name)
@@ -85,6 +86,13 @@ class FixtureTests(unittest.TestCase):
                 self.assertTrue(file.metadata.row_group(0).column(0).has_dictionary_page)
             elif name == 'snappy':
                 self.assertEqual(file.metadata.row_group(0).column(0).compression, 'SNAPPY')
+            elif name == 'mixed':
+                rg = file.metadata.row_group(0)
+                self.assertEqual(file.schema_arrow.names, ['id', 'big', 'value', 'note', 'packed'])
+                self.assertEqual(file.schema_arrow.field('big').type, pa.int64())
+                self.assertGreater(file.read().column('note').null_count, 0)
+                self.assertEqual([rg.column(c).compression for c in range(5)],
+                                 ['UNCOMPRESSED'] * 4 + ['SNAPPY'])
             elif name == 'page_v2':
                 path = self.output / case['file']
                 start = file.metadata.row_group(0).column(0).data_page_offset

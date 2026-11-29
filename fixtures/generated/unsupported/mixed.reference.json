@@ -1,0 +1,64 @@
+{
+  "binary_representation": "hex",
+  "columns": {
+    "big": [
+      -9223372036854775808,
+      0,
+      1,
+      9223372036854775807
+    ],
+    "id": [
+      0,
+      -1,
+      7,
+      42
+    ],
+    "note": [
+      1,
+      null,
+      3,
+      null
+    ],
+    "packed": [
+      5,
+      6,
+      7,
+      8
+    ],
+    "value": [
+      0.0,
+      1.0,
+      20.0,
+      21.0
+    ]
+  },
+  "format": 1,
+  "rows": 4,
+  "schema": [
+    {
+      "arrow_type": "int32",
+      "name": "id",
+      "nullable": false
+    },
+    {
+      "arrow_type": "int64",
+      "name": "big",
+      "nullable": false
+    },
+    {
+      "arrow_type": "float",
+      "name": "value",
+      "nullable": false
+    },
+    {
+      "arrow_type": "int32",
+      "name": "note",
+      "nullable": true
+    },
+    {
+      "arrow_type": "int32",
+      "name": "packed",
+      "nullable": false
+    }
+  ]
+}

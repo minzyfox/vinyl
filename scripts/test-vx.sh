@@ -3,9 +3,11 @@
 #
 #   scripts/test-vx.sh                       # every test
 #   scripts/test-vx.sh tests/vx/X.vx         # one test
+#   scripts/test-vx.sh --fast [tests...]     # flat code generator only, for edits
 #
 # Each test runs with the flat code generator (VX_FLAT_DBG=1 shows any fallback to the AST
-# code generator), with the AST code generator, and at -O3. A test passes when it exits 0.
+# code generator), with the AST code generator, and at -O3. `--fast` runs only the first.
+# Run all three before a pull request. A test passes when it exits 0.
 # `import vinyl::x` resolves to src/x.vx.
 set -uo pipefail
 
@@ -13,6 +15,11 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 vxc="$root/scripts/vxc"
 cd "$root"
 
+modes="flat ast O3"
+if [ "${1:-}" = --fast ]; then
+  modes=flat
+  shift
+fi
 if [ $# -eq 0 ]; then
   set -- "$root"/tests/vx/*.vx
 fi
@@ -20,7 +27,7 @@ fi
 failed=0
 for test in "$@"; do
   name=$(basename "$test" .vx)
-  for mode in flat ast O3; do
+  for mode in $modes; do
     case $mode in
       flat) out=$(VX_FLAT_DBG=1 "$vxc" --package "vinyl=$root/src" --run "$test" 2>&1) ;;
       ast)  out=$("$vxc" --legacy-codegen --package "vinyl=$root/src" --run "$test" 2>&1) ;;
