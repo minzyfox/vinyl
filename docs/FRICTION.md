@@ -8,7 +8,7 @@ Historical measurements retain their original revision; they are not current ben
 Run a probe or a reproducer with the pinned compiler:
 
 ```sh
-scripts/build-vx.sh                      # once, and after vx-revision.txt changes
+$VX_SNAPSHOT/build.sh                    # once, and after vx-revision.txt changes (see the README)
 scripts/probe.sh                         # every probe in probes/, on both code generators
 VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 ```
@@ -124,7 +124,7 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
 
   ```sh
   VX_DISPATCH_VERBOSE=1 scripts/vxc --host default \
-    --machine .vx/fleet/m4-uma.vx --run repros/apple_gpu_subnormal_compare.vx
+    --machine "$(scripts/vx-dir.sh)/fleet/m4-uma.vx" --run repros/apple_gpu_subnormal_compare.vx
   ```
 
 - **Expected:** the smallest positive IEEE f32 (`from_bits(1)`) is greater than zero;
@@ -462,7 +462,7 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
 - **Reproducer:** `repros/transferred_tensor_leaves_its_scope.vx`:
 
   ```sh
-  scripts/vxc --host default --machine .vx/fleet/m4-uma.vx --run repros/transferred_tensor_leaves_its_scope.vx
+  scripts/vxc --host default --machine "$(scripts/vx-dir.sh)/fleet/m4-uma.vx" --run repros/transferred_tensor_leaves_its_scope.vx
   ```
 
 - **Expected:** prints `first 0` and exits 0.
@@ -530,13 +530,13 @@ Root) -> i32`. The raw `File` methods were renamed (`open` → `open_c_str`, `re
 longer declares `vx_file_try_read` itself (F10).
 
 GPU code now needs a declared machine: without `--host default --machine
-.vx/fleet/m4-uma.vx`, `Memory::HBM` and `across blocks` are rejected (E6025, E6032).
+<vx>/fleet/m4-uma.vx` (`<vx>` is the Vx build, `scripts/vx-dir.sh`), `Memory::HBM` and `across blocks` are rejected (E6025, E6032).
 The F6 command and `scripts/probe-apple-gpu.sh` already pass these flags.
 
 ## Apple GPU feasibility check (2026-11-16, rechecked 2026-11-28)
 
 Checked Vx `7fb49be57b0e` on this Mac's **Apple M4 Pro, 20 GPU cores** using
-`.vx/fleet/m4-uma.vx` for Apple GPU placement (its performance model describes
+Vx's `fleet/m4-uma.vx` for Apple GPU placement (its performance model describes
 an M4, so no performance conclusions are drawn from that model). Rechecked at
 `a488cc3d976e`, `76d68d306ed4`, `f6870935d3d7`, `c1c1398dd8ad` and `b7c41ef05dfb`: the scan cases and the 2,320 comparison pairs pass in every
 configuration below.

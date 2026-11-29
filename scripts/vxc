@@ -4,8 +4,9 @@
 #
 #   scripts/vxc -O3 --run program.vx
 #
-# Build the compiler first with scripts/build-vx.sh. This script stops if the build is
-# missing or was made from another revision.
+# scripts/vx-dir.sh chooses the build: $VX_DIR, the shared snapshot ($VX_SNAPSHOT/build.sh) when
+# it has this revision, or .vx/ (scripts/build-vx.sh). This script stops if that build is missing
+# or was made from another revision.
 set -euo pipefail
 
 # On Apple Silicon, a shell that runs under Rosetta would start the linker and the
@@ -14,17 +15,17 @@ if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = "1" ]; then
   exec arch -arm64 /bin/bash "$0" "$@"
 fi
 
-root=$(cd "$(dirname "$0")/.." && pwd)
-rev=$(tr -d '[:space:]' < "$root/vx-revision.txt")
-vx_dir=${VX_DIR:-$root/.vx}
+# shellcheck source=scripts/vx-dir.sh
+source "$(dirname "$0")/vx-dir.sh"
+rev=$vx_rev
 vxc="$vx_dir/target/release/vxc"
-stamp="$vx_dir/.vinyl-built-revision"
 
-if [ ! -x "$vxc" ] || [ ! -f "$stamp" ]; then
-  echo "error: the pinned Vx compiler is not built. Run scripts/build-vx.sh" >&2
+if [ ! -x "$vxc" ] || [ -z "$vx_stamp" ]; then
+  echo "error: the pinned Vx compiler ($rev) is not built. Run $vx_snapshot/build.sh with" >&2
+  echo "       that revision, or scripts/build-vx.sh for a build in this repository" >&2
   exit 1
 fi
-built=$(tr -d '[:space:]' < "$stamp")
+built=$(tr -d '[:space:]' < "$vx_stamp")
 if [ "$built" != "$rev" ]; then
   echo "error: the Vx compiler in $vx_dir was built from $built," >&2
   echo "       but vx-revision.txt asks for $rev. Run scripts/build-vx.sh" >&2

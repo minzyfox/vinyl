@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Builds the Vx compiler at the revision in vx-revision.txt.
+# Builds the Vx compiler at the revision in vx-revision.txt, for this repository alone.
 #
 #   scripts/build-vx.sh
 #
 # The build lives in .vx/ at the root of this repository, which git ignores. It is a
 # clone of the Vx repository, so building it does not touch your own Vx checkout.
+#
+# A shared build in $VX_SNAPSHOT (default: ~/dev/vx-snapshot) serves every project with the same
+# pin, and scripts/vxc prefers it (scripts/vx-dir.sh). Run this script only when the snapshot is
+# missing or pins another revision.
 #
 # Environment:
 #   VX_REPO   the Vx repository to clone from (default: ~/dev/vx)
