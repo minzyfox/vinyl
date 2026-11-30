@@ -222,6 +222,9 @@ What this decides:
 3. `exec_gpu` and device arrays: the same tests on Metal and with `VX_METAL=0`.
    - Done (3a): the work list on the host, read from one mapping of the file; the CPU driver
      decodes from it.
-   - Next (3b): a GPU view of the mapped file, transferred once with no copy (E1), and the spans
-     as device tensors.
+   - Next (3b): `GpuExecutor` without the filter: one view of the mapped file, transferred once
+     with no copy (E1), the spans as device tensors, one decode launch per column, device
+     arrays and `to_host()`.
+   - Then (3c): the filter on the GPU: mask, prefix sum, search, gather (R9).
+   - [TODO.md](TODO.md) tracks each step under "Decode the supported pages", Apple GPU.
 4. `batches(engine, memory_budget)`, export to Arrow C, `Auto`.
