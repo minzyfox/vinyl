@@ -1,8 +1,7 @@
-// The Apple GPU driver (docs/ENGINES.md, layer 3; step 3b of its order of work).
+// The Apple GPU driver (docs/ENGINES.md, layer 3; steps 3b and 3c of its order of work).
 //
 // Only programs built with a machine file that declares `Device` and `HBM` import this module
-// (R4); the scan core reaches it through the `Executor` trait. It decodes without a filter:
-// `plan` refuses a filtered scan for the Apple GPU until step 3c.
+// (R4); the scan core reaches it through the `Executor` trait.
 //
 // The whole mapped file is one tensor view, transferred to GPU memory once. A view of a mapping
 // starts on a page, so the transfer does not copy it (ENGINES.md, E1). For each output column the
@@ -11,6 +10,12 @@
 // One kernel launch decodes the column, one lane for each output row. The lane finds its page by
 // a binary search over the first rows, and writes only its own row (R9). Values come from
 // `plain_i32_at` and `plain_u32_at`, the element functions that the CPU driver uses as well.
+//
+// With a filter (step 3c), one launch decodes the filter column and compares each row with
+// `i32_matches` or `f32_bits_matches`, the CPU's comparisons, into a mask of one byte per row.
+// `select_rows` (src/gpu_select.vx) turns the mask into the selected rows, in order. Then each
+// output column, the filter column too when it is output, is decoded at those rows only: one
+// lane for each selected row, which writes only its own slot. No column is decoded whole.
 //
 // Nothing in a kernel checks a tensor index, so the kernels rely on the work list: every span
 // lies inside the file and holds exactly its values, and the pages of a column hold exactly the
@@ -33,8 +38,10 @@ import vinyl::plain;
 import vinyl::decode;
 import vinyl::scan;
 import vinyl::work;
+import vinyl::compare;
 import vinyl::arrow;
 import vinyl::executor;
+import vinyl::gpu_select;
 
 // The most values of one output column: a GPU tensor index is 32-bit (R8).
 const GPU_MAX_VALUES : i64 = 0x7FFF_FFFF;
@@ -168,6 +175,137 @@ fn decode_float32(file : &Tensor<u8, [?], Memory::HBM>, at : &Tensor<i64, [?], M
   return out;
 }
 
+// One byte per row of an INT32 filter column: 1 where `value op c` holds.
+fn mask_int32(file : &Tensor<u8, [?], Memory::HBM>, at : &Tensor<i64, [?], Memory::HBM>, first : &Tensor<i32, [?], Memory::HBM>, pages : i32, n : i32, op : i32, c : i32) -> Tensor<u8, [?], Memory::HBM> {
+  let room = if n > 0 {
+    n
+  } else {
+    1
+  };
+  let mut out = Tensor<u8, [?], Memory::HBM>::new([room]);
+  let blocks = (n + GPU_LANES - 1) / GPU_LANES;
+  spawn on(Topology::Device) {
+    for g in 0..blocks across blocks {
+      for l in 0..256 across lanes(256) {
+        let row = g * 256 + l;
+        if row < n {
+          let p = page_of(first, pages, row);
+          let v = plain_i32_at(file, at[p], (row - first[p]) as i64);
+          out[row] = if i32_matches(v, op, c) {
+            1u8
+          } else {
+            0u8
+          };
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// One byte per row of a FLOAT filter column, compared by IEEE rules on the bits.
+fn mask_float32(file : &Tensor<u8, [?], Memory::HBM>, at : &Tensor<i64, [?], Memory::HBM>, first : &Tensor<i32, [?], Memory::HBM>, pages : i32, n : i32, op : i32, c : u32) -> Tensor<u8, [?], Memory::HBM> {
+  let room = if n > 0 {
+    n
+  } else {
+    1
+  };
+  let mut out = Tensor<u8, [?], Memory::HBM>::new([room]);
+  let blocks = (n + GPU_LANES - 1) / GPU_LANES;
+  spawn on(Topology::Device) {
+    for g in 0..blocks across blocks {
+      for l in 0..256 across lanes(256) {
+        let row = g * 256 + l;
+        if row < n {
+          let p = page_of(first, pages, row);
+          let bits = plain_u32_at(file, at[p], (row - first[p]) as i64);
+          out[row] = if f32_bits_matches(bits, op, c) {
+            1u8
+          } else {
+            0u8
+          };
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// The INT32 values of one column at the `count` rows of `rows`: one lane for each selected row.
+fn gather_int32(file : &Tensor<u8, [?], Memory::HBM>, at : &Tensor<i64, [?], Memory::HBM>, first : &Tensor<i32, [?], Memory::HBM>, pages : i32, rows : &Tensor<i32, [?], Memory::HBM>, count : i32) -> Tensor<i32, [?], Memory::HBM> {
+  let mut out = Tensor<i32, [?], Memory::HBM>::new([count]);
+  let blocks = (count + GPU_LANES - 1) / GPU_LANES;
+  spawn on(Topology::Device) {
+    for g in 0..blocks across blocks {
+      for l in 0..256 across lanes(256) {
+        let k = g * 256 + l;
+        if k < count {
+          let row = rows[k];
+          let p = page_of(first, pages, row);
+          out[k] = plain_i32_at(file, at[p], (row - first[p]) as i64);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// The FLOAT bits of one column at the `count` rows of `rows`.
+fn gather_float32(file : &Tensor<u8, [?], Memory::HBM>, at : &Tensor<i64, [?], Memory::HBM>, first : &Tensor<i32, [?], Memory::HBM>, pages : i32, rows : &Tensor<i32, [?], Memory::HBM>, count : i32) -> Tensor<u32, [?], Memory::HBM> {
+  let mut out = Tensor<u32, [?], Memory::HBM>::new([count]);
+  let blocks = (count + GPU_LANES - 1) / GPU_LANES;
+  spawn on(Topology::Device) {
+    for g in 0..blocks across blocks {
+      for l in 0..256 across lanes(256) {
+        let k = g * 256 + l;
+        if k < count {
+          let row = rows[k];
+          let p = page_of(first, pages, row);
+          out[k] = plain_u32_at(file, at[p], (row - first[p]) as i64);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// The rows where predicate `pr` holds, from planned column `pr.column` of every row group.
+fn filter_rows(file : &Tensor<u8, [?], Memory::HBM>, work : &WorkList, pr : Predicate, n : i32) -> Selection {
+  let t = page_table(work, pr.column);
+  let pages = t.pages;
+  let d_at = transfer(t.at, Memory::HBM);
+  let d_first = transfer(t.first, Memory::HBM);
+  let op = op_code(pr.op);
+  match pr.value {
+    Constant::Int32(c) => {
+      let mask = mask_int32(file, &d_at, &d_first, pages, n, op, c);
+      return select_rows(&mask, n);
+    }
+    Constant::Float32Bits(c) => {
+      let mask = mask_float32(file, &d_at, &d_first, pages, n, op, c);
+      return select_rows(&mask, n);
+    }
+  }
+}
+
+// Planned column `c` at the selected rows, in GPU memory.
+fn gather_column(file : &Tensor<u8, [?], Memory::HBM>, work : &WorkList, c : i32, sel : &Selection) -> DeviceArray {
+  let is_int = work.plan().columns.get_ref(c).physical_type == TYPE_INT32;
+  let t = page_table(work, c);
+  let pages = t.pages;
+  let d_at = transfer(t.at, Memory::HBM);
+  let d_first = transfer(t.first, Memory::HBM);
+  let count = sel.count;
+  if is_int {
+    return DeviceArray::Int32(DeviceInt32Array {
+      values: gather_int32(file, &d_at, &d_first, pages, &sel.rows, count), len: count
+    });
+  }
+  return DeviceArray::Float32(DeviceFloat32Array {
+    values: gather_float32(file, &d_at, &d_first, pages, &sel.rows, count), len: count
+  });
+}
+
 // Planned column `c`, every row, in GPU memory.
 fn decode_column(file : &Tensor<u8, [?], Memory::HBM>, work : &WorkList, c : i32, n : i32) -> DeviceArray {
   let is_int = work.plan().columns.get_ref(c).physical_type == TYPE_INT32;
@@ -215,6 +353,21 @@ impl Executor for GpuExecutor {
     let mut names = Vec<String>::new();
     let mut arrays = Vec<DeviceArray>::new();
     let mut k : i32 = 0;
+    match plan.predicate {
+      Option<Predicate>::Some(pr) => {
+        let sel = filter_rows(&d_file, work, pr, n);
+        while k < plan.output.len() {
+          let c = plan.output.get(k);
+          let _named = names.push(copy_string(&plan.columns.get_ref(c).name));
+          let _pushed = arrays.push(gather_column(&d_file, work, c, &sel));
+          k += 1;
+        }
+        return Result<DeviceBatch, ParseError>::Ok(DeviceBatch {
+          names: names, arrays: arrays, num_rows: i64::from(sel.count)
+        });
+      }
+      Option<Predicate>::None() => {}
+    }
     while k < plan.output.len() {
       let c = plan.output.get(k);
       let _named = names.push(copy_string(&plan.columns.get_ref(c).name));

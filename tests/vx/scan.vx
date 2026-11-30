@@ -84,22 +84,6 @@ fn planned(s : &Scan, engine : Engine) -> ScanPlan {
 }
 
 // The plan of `s` fails with kind `code` and this reason.
-// The plan of `s` for `engine` fails with kind `code` and this reason.
-fn engine_plan_fails(s : &Scan, engine : Engine, code : i32, reason : *const i8) -> void {
-  match s.plan(engine) {
-    Result<ScanPlan, ParseError>::Ok(_p) => {
-      panic("a scan that should fail planned for the engine");
-    }
-    Result<ScanPlan, ParseError>::Err(e) => {
-      if error_kind_code(e.kind) != code || !same_text(e.reason, reason) {
-        println!("kind {}: {}", error_kind_code(e.kind), text(e.reason));
-        panic("a plan for the engine failed for another reason");
-      }
-    }
-  }
-  return;
-}
-
 fn plan_fails(s : &Scan, code : i32, reason : *const i8) -> void {
   match s.plan(Engine::Cpu) {
     Result<ScanPlan, ParseError>::Ok(_p) => {
@@ -246,9 +230,7 @@ fn filtered_plans(files : &Files) -> void {
   let mut s = open(files, "fixtures/generated/multi_page_groups.parquet");
   s.select(names1("id"));
   s.filter(compare(text("value"), CompareOp::Gt, float32_bits(0x41a0_0000u32)));
-  let p = planned(&s, Engine::Cpu);
-  // The Apple GPU decodes, but filters only from step 3c (docs/ENGINES.md).
-  engine_plan_fails(&s, Engine::AppleGpu, UNSUPPORTED, "a filter on the Apple GPU needs step 3c");
+  let p = planned(&s, Engine::AppleGpu);
   check(p.columns.len() == 2, "the filter column is planned as well");
   check_column(&p, 0, "value", 1, TYPE_FLOAT, 1);
   check_column(&p, 1, "id", 0, TYPE_INT32, 0);

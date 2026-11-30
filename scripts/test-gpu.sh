@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Runs the tests of the Apple GPU driver in tests/gpu/, which need the machine file and an Apple
 # Metal GPU. Each test runs on every code generator (flat, AST, flat at -O3), on Metal and on the
-# CPU copy of its kernels (VX_METAL=0). On Metal the log must show the expected number of real
-# kernel launches; on the flat path no function may be declined or leave the flat subset.
+# CPU copy of its kernels (VX_METAL=0). Each test prints "launches: N", the Metal launches that
+# its scans make, then its "<name>: ok" line. On Metal the log must show exactly N real kernel
+# launches; on the flat path no function may be declined or leave the flat subset.
 #
 #   scripts/test-gpu.sh
 #
@@ -16,15 +17,11 @@ machine=$vx_dir/fleet/m4-uma.vx
 log_dir=$(mktemp -d "${TMPDIR:-/tmp}/vinyl-gpu-tests.XXXXXX")
 trap 'rm -rf "$log_dir"' EXIT
 
-# Each test, the line it prints when it passes, and its number of Metal launches.
-tests=(
-  "collect_gpu|collect_gpu: ok|14"
-  "page_of|page_of: ok|5"
-)
+tests=(collect_gpu page_of select)
 
 failed=0
-for entry in "${tests[@]}"; do
-  IFS='|' read -r name ok launches <<< "$entry"
+for name in "${tests[@]}"; do
+  ok="$name: ok"
   for variant in flat ast O3; do
     case "$variant" in
       flat) set -- ;;
@@ -38,9 +35,10 @@ for entry in "${tests[@]}"; do
         scripts/vxc "$@" --package vinyl=src --host default --machine "$machine" \
         --run "tests/gpu/$name.vx" > "$log" 2>&1; then
         result="FAIL (exit)"
-      elif ! grep -qx "$ok" "$log"; then
-        result="FAIL (no '$ok')"
-      elif [ "$metal" = 1 ] && [ "$(grep -cE '\[Vx Metal\].*: grid ' "$log" || true)" -ne "$launches" ]; then
+      elif ! grep -qx "$ok" "$log" || ! grep -qE '^launches: [0-9]+$' "$log"; then
+        result="FAIL (no '$ok' or 'launches: N')"
+      elif launches=$(grep -E '^launches: [0-9]+$' "$log" | head -1 | cut -d' ' -f2) &&
+        [ "$metal" = 1 ] && [ "$(grep -cE '\[Vx Metal\].*: grid ' "$log" || true)" -ne "$launches" ]; then
         result="FAIL (expected $launches Metal launches)"
       elif [ "$variant" != ast ] && { ! grep -q 'emitted module via the flat path' "$log" ||
         grep -qE 'declined|outside the flat subset' "$log"; }; then
