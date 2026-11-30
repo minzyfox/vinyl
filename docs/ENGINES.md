@@ -42,6 +42,7 @@ flowchart TB
 | R6 | Arrow layout (offsets, validity bitmaps, values) is written once, as functions over `Tensor<_, [?], Memory::M>`. Holder structs exist once for each memory kind, because a struct cannot be generic over memory (FRICTION F17). | Milestone 2 adds validity and milestone 4 adds offsets, once, for every engine. |
 | R7 | Each engine passes the same reference tests, with exact bits. The GPU is also checked with its CPU copy (`VX_METAL=0`) and with Metal dispatch confirmed. | The same results on every engine is the contract. |
 | R8 | A count, an index and a buffer length are below 2^31 on every engine. | Both `Vec` (F3) and a Metal tensor index are 32-bit. |
+| R9 | In a kernel, each lane writes only at indices made from its block and lane numbers (`g * n + l`). A lane that needs data-dependent work finds it by reading: a search over page spans or prefix sums. No scatter, and no threadgroup per page. | Vx's race check refuses a write at an index read from a tensor, even when the host made the indices disjoint (E6032, FRICTION F19). Reads are free to depend on data. |
 
 ## Layer 1: the work list
 
@@ -109,8 +110,8 @@ table.
 |---|---|---|
 | Built in | every build | builds with a machine file that declares the device (`--machine`) |
 | Bytes in | a tensor view (`tensor_view_1d`) of the chunk's `Vec`, with no copy | one page-aligned view of the whole mapped file, transferred once with no copy; kernels read each span at its file offset (E1) |
-| Decode | `for` over the values of each span | one lane for each value: `spawn on(Topology::Device)`, `across blocks`, `across lanes` |
-| Filter | a mask, then the selected row numbers | a mask, then a prefix sum to the selected row numbers |
+| Decode | `for` over the values of each span | one lane for each output row: `spawn on(Topology::Device)`, `across blocks`, `across lanes`. The lane finds its page by a binary search over the spans' first values (R9) |
+| Filter | a mask, then the selected row numbers | a mask, then a prefix sum; each selected-row slot searches the prefix sums for its row (R9) |
 | Gather | each output column at the selected rows | one lane for each selected row |
 | Parallel | one thread, then `tasks` across chunks | the grid |
 | Output | host Arrow arrays | device Arrow arrays; `to_host()` is a `transfer`, then a copy into a host tensor while F18 stands |
@@ -159,6 +160,8 @@ built it. If it is built, `Auto` can use it instead of its own policy.
 | Tensors of a run-time size in any memory | `Tensor<i32, [?], Memory::HBM>::new([n])` in the probe | works |
 | A core trait with drivers in separate modules, one of them GPU-only (E2) | [probes/engines/executor/](../probes/engines/executor/) | works: the CPU-only program compiles with no machine file; the GPU program runs both drivers through one generic `collect<E : Executor>` and they agree on 1,000 words (flat, AST, `-O3`, `VX_METAL=0`) |
 | A tensor moved from GPU to CPU memory can leave its scope | [repros/transferred_tensor_leaves_its_scope.vx](../repros/transferred_tensor_leaves_its_scope.vx) | no: SIGABRT when it is dropped, on both code generators (F18). `to_host()` copies into a host tensor instead |
+| A kernel can write where a tensor says, if the host made the places disjoint | [repros/across_blocks_indexed_write.vx](../repros/across_blocks_indexed_write.vx) | no: E6032, "an index of the write must fix `g`" (F19, Vx#3450). So no threadgroup per page and no scatter (R9) |
+| One lane per output row, finding its page by a search | [probes/engines/row_per_lane.vx](../probes/engines/row_per_lane.vx) | works: 328 words over 5 pages (one empty) agree with the CPU, on Metal and with `VX_METAL=0` |
 | Chunk bytes to each engine with no copy (E1) | [probes/engines/chunk_bytes.vx](../probes/engines/chunk_bytes.vx) | see E1 below |
 
 ## Experiments

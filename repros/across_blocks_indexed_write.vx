@@ -1,0 +1,25 @@
+// F19: a write in a loop of blocks at an index read from a tensor is E6032, even when the host
+// made the indices disjoint. Run it with the Apple machine file:
+//
+//   scripts/vxc --host default --machine "$(scripts/vx-dir.sh)/fleet/m4-uma.vx" \
+//     --run repros/across_blocks_indexed_write.vx
+//
+// Expected: prints "0 1 2 3 4 5 6 7". Block g writes its own two slots, starting at first[g].
+// Actual: E6032, "two passes of this block loop may write the same element of `out`: an index
+// of the write must fix `g`".
+fn main() -> i32 {
+  let mut first = Tensor<i32, [?]>::new([4]);
+  first[0] = 0; first[1] = 2; first[2] = 4; first[3] = 6;
+  let d_first = transfer(first, Memory::HBM);
+  let mut out = Tensor<i32, [?], Memory::HBM>::new([8]);
+  spawn on(Topology::Device) {
+    for g in 0..4 across blocks {
+      for l in 0..2 across lanes(2) {
+        out[d_first[g] + l] = d_first[g] + l;
+      }
+    }
+  }
+  let host = transfer(out, Memory::CPU_DRAM);
+  println!("{} {} {} {} {} {} {} {}", host[0], host[1], host[2], host[3], host[4], host[5], host[6], host[7]);
+  return 0;
+}
