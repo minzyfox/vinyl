@@ -20,7 +20,8 @@ Rechecked at Vx `76d91b803741` (2026-11-30, 27 commits after `8b955de6e2e5`). F3
 `FileError::InvalidInput`. F10's second case no longer reproduces: `std::fs` made its fallible
 bridge calls private, and a program that declares a public one again runs on both code
 generators. F17 and F18 have Vx issues (#4264, #4267). No other entry changed. F15 was fixed at
-`8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
+`8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`. F19 is new at this revision, found while designing the GPU
+driver.
 
 | Entry | Status at the pinned revision |
 |---|---|
@@ -36,6 +37,7 @@ generators. F17 and F18 have Vx issues (#4264, #4267). No other entry changed. F
 | F16: A `match` value from a binding's field | A `let n = match o { Some(d) => { d.count } None => { return -1; } }` fails code generation on both code generators. Naming the type compiles, but the flat code generator still declines it. Worked around by giving the whole binding and reading the field after the `match`. Related to Vx#2814. |
 | F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). Vx#4264. |
 | F18: A tensor from GPU memory dropped outside its scope | A tensor moved from GPU memory to CPU memory with `transfer` stops the program (SIGABRT) when it is dropped after its function returns it, or from a struct field. Worked around by copying it into a host tensor in the same scope. Vx#4267. |
+| F19: A kernel write at an index read from a tensor | A write in a loop of blocks at an index read from a tensor is E6032, even when the host made the indices disjoint. So no threadgroup per page and no scatter: each lane writes at `g * n + l` and finds its work by a search (ENGINES.md, R9). Vx#3450. |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices
 
@@ -518,6 +520,42 @@ generators. F17 and F18 have Vx issues (#4264, #4267). No other entry changed. F
 - **Issue:** [Vx#4267](https://github.com/vx-lang/Vx/issues/4267), open.
   [Vx#3200](https://github.com/vx-lang/Vx/issues/3200) (a tensor field of a
   struct cannot be used from a device region) is related, but is a check error, not an abort.
+
+### F19. A kernel cannot write at an index read from a tensor
+
+- **Revision / hardware:** `76d91b803741`, Apple M4 Pro with `fleet/m4-uma.vx`, found while
+  checking cuDF's page-per-block decode ([references/cudf.md](references/cudf.md)) for the GPU
+  driver.
+- **Reproducer:** `repros/across_blocks_indexed_write.vx`:
+
+  ```sh
+  scripts/vxc --host default --machine "$(scripts/vx-dir.sh)/fleet/m4-uma.vx" \
+    --run repros/across_blocks_indexed_write.vx
+  ```
+
+- **Expected:** prints `0 1 2 3 4 5 6 7`. Block `g` writes slots `first[g]` and `first[g] + 1`,
+  and the host made `first` so that no two blocks share a slot.
+- **Actual:** E6032, "two passes of this block loop may write the same element of `out`: an
+  index of the write must fix `g`", with and without `VX_METAL=0`. The race check cannot use
+  facts about a tensor's contents. A write at `g * n + l` passes, because the index itself fixes
+  the block.
+- **Why it matters:** two GPU layouts depend on such writes. cuDF decodes one page per thread
+  block, writing from the page's first row, and a stream compaction writes each selected row at
+  its prefix sum (`sel[pos[i]] = i`). Both are refused.
+- **Workaround:** one lane for each output index, which it reads its input for. For decode, the
+  lane of row `r` finds its page by a binary search over the pages' first values
+  (`probes/engines/row_per_lane.vx`, which agrees with the CPU on Metal and with `VX_METAL=0`).
+  For compaction, each selected-row slot searches the prefix sums for its row. Each costs a
+  search of `log2(pages)` or `log2(rows)` reads for each lane. ENGINES.md R9 makes it a rule.
+  Atomic counters (`atomic_fetch_add_u32` slots) pass the check but lose row order, and an
+  `mlir!` block with a trusted `writes_only` clause cannot run under `VX_METAL=0` when it uses
+  `threads:`.
+- **Issue:** [Vx#3450](https://github.com/vx-lang/Vx/issues/3450), open: "a block loop cannot
+  write at a row that it reads from a tensor, so a kernel cannot scatter".
+  [Vx#3562](https://github.com/vx-lang/Vx/issues/3562), open, proposes `Distinct<..>`, a tensor
+  whose elements are all different, which would let the proof accept such writes.
+- **Suggested change:** `Distinct<..>` or a checked "these ranges do not overlap" fact that the
+  host establishes before the launch, such as increasing first values with lengths that fit.
 
 ## Verification notes
 

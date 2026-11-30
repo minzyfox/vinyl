@@ -1,0 +1,91 @@
+// One lane for each output row of a column chunk's pages. Each lane finds its page with a binary
+// search over the pages' first values, then reads its word with `plain_u32_at`. Pages of 0, 1,
+// 63, 64 and 200 words, at odd offsets, with one gap byte after each; the GPU must agree with a
+// CPU loop over the pages.
+//
+// The other shape, one threadgroup per page that writes from its page's first value, is E6032
+// (F19): Vx cannot prove that writes at an index read from a tensor do not overlap.
+//
+//   scripts/vxc -O3 --package vinyl=src --host default \
+//     --machine "$(scripts/vx-dir.sh)/fleet/m4-uma.vx" --run probes/engines/row_per_lane.vx
+import vinyl::plain;
+
+const PAGES : i32 = 5;
+const LANES : i32 = 64;
+
+fn main() -> i32 {
+  // Pages of 0, 1, 63, 64 and 200 words, at odd offsets, one gap byte after each.
+  let mut counts = Tensor<i32, [?]>::new([PAGES]);
+  counts[0] = 0; counts[1] = 1; counts[2] = 63; counts[3] = 64; counts[4] = 200;
+  let mut at = Tensor<i64, [?]>::new([PAGES]);
+  let mut first = Tensor<i32, [?]>::new([PAGES]);
+  let mut pos : i64 = 3;
+  let mut total : i32 = 0;
+  let mut p : i32 = 0;
+  while p < PAGES {
+    at[p] = pos;
+    first[p] = total;
+    pos += (counts[p] as i64) * 4 + 1;
+    total += counts[p];
+    p += 1;
+  }
+  let len = pos as i32;
+  let mut bytes = Tensor<u8, [?]>::new([len]);
+  let mut i : i32 = 0;
+  while i < len {
+    bytes[i] = ((i * 151 + 7) % 256) as u8;
+    i += 1;
+  }
+  let mut cpu = Tensor<u32, [?]>::new([total]);
+  p = 0;
+  while p < PAGES {
+    let mut v : i32 = 0;
+    while v < counts[p] {
+      cpu[first[p] + v] = plain_u32_at(&bytes, at[p], v as i64);
+      v += 1;
+    }
+    p += 1;
+  }
+
+  let src = transfer(bytes, Memory::HBM);
+  let d_at = transfer(at, Memory::HBM);
+  let d_first = transfer(first, Memory::HBM);
+  let d_counts = transfer(counts, Memory::HBM);
+  let mut out = Tensor<u32, [?], Memory::HBM>::new([total]);
+  // One lane for each output row; the lane finds its page by a binary search over `first`.
+  let rows = total;
+  let blocks = (rows + 63) / 64;
+  spawn on(Topology::Device) {
+    for g in 0..blocks across blocks {
+      for l in 0..LANES across lanes(64) {
+        let row = g * 64 + l;
+        if row < rows {
+          let mut lo : i32 = 0;
+          let mut hi : i32 = PAGES - 1;
+          while lo < hi {
+            let mid = (lo + hi + 1) / 2;
+            if d_first[mid] <= row {
+              lo = mid;
+            } else {
+              hi = mid - 1;
+            }
+          }
+          // Empty pages share `first` with the next page; the search takes the last of them,
+          // which holds the row.
+          out[row] = plain_u32_at(&src, d_at[lo], (row - d_first[lo]) as i64);
+        }
+      }
+    }
+  }
+  let host = transfer(out, Memory::CPU_DRAM);
+  let mut k : i32 = 0;
+  let mut bad : i32 = 0;
+  while k < total {
+    if host[k] != cpu[k] {
+      bad += 1;
+    }
+    k += 1;
+  }
+  println!("pages {} values {} mismatches {}", PAGES, total, bad);
+  return 0;
+}
