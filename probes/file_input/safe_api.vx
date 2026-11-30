@@ -1,5 +1,5 @@
 // Check the safe std::fs API (F7): File::open with the file right, read into a Vec<u8>,
-// FileError, and Folder. It does not modify repository fixtures. Failing checks use `panic`,
+// seek_to, FileError, and Folder. It does not modify repository fixtures. Failing checks use `panic`,
 // because a false `assert` in a branch fails the compile (F11).
 import std::fs;
 import std::string;
@@ -23,6 +23,9 @@ fn kind(e : FileError) -> i32 {
     FileError::AlreadyExists() => {
       return 6;
     },
+    FileError::InvalidInput() => {
+      return 7;
+    },
     FileError::Os(code) => {
       if code == 0 {
         panic("Os error without a native code");
@@ -45,7 +48,7 @@ fn main(root : Root) -> i32 {
   if n != 4 || buf.get(0) != 80 {
     panic("safe read failed");
   }
-  if file.seek(0, 2) <= 4 {
+  if file.seek_to(SeekFrom::End(0)).unwrap() <= 4u64 {
     panic("seek failed");
   }
   if file.read(&mut buf).unwrap() != 0 {
@@ -77,6 +80,18 @@ fn main(root : Root) -> i32 {
     },
   }
 
+  // A seek before the start of the file is InvalidInput, not -1 (F7).
+  match file.seek_to(SeekFrom::Current(-1000000)) {
+    Result::Ok(_p) => {
+      panic("a seek before the start succeeded");
+    },
+    Result::Err(e) => {
+      if kind(e) != 7 {
+        panic("a seek before the start is not InvalidInput");
+      }
+    },
+  }
+
   let folder = Folder::open(&root.files, &text("fixtures/generated")).unwrap();
   let mut inside = folder.open_file(&text("single.parquet")).unwrap();
   if inside.read(&mut buf).unwrap() != 4 || buf.get(0) != 80 {
@@ -93,6 +108,6 @@ fn main(root : Root) -> i32 {
     },
   }
 
-  println!("safe file API: open/read/EOF, NotFound, Os, Folder and NotInFolder verified");
+  println!("safe file API: open/read/seek/EOF, NotFound, Os, InvalidInput, Folder and NotInFolder verified");
   return 0;
 }

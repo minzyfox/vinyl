@@ -7,7 +7,6 @@
 //
 // Limits of the pinned Vx (docs/FRICTION.md):
 // - A `Vec` holds fewer than 2^31 elements (F3), so one range is shorter than 2^31 bytes.
-// - `File::seek` gives -1 on failure with no error code (F7).
 // - `File::read` writes from the start of its buffer (F7). Only the first read of a range goes
 //   straight into the result. If it is short, the rest is read through a scratch buffer and
 //   copied.
@@ -24,13 +23,6 @@ const MAX_RANGE : u64 = 0x7FFF_FFFF;
 
 // The size of the scratch buffer for the rest of a range after a short read.
 const SCRATCH_BYTES : u64 = 65536;
-
-// `seek` origins of the host, as `lseek` takes them.
-const SEEK_SET : i32 = 0;
-const SEEK_END : i32 = 2;
-
-// The largest offset that `seek` takes. It is an `i64`.
-const MAX_SEEK : u64 = 0x7FFF_FFFF_FFFF_FFFF;
 
 struct LocalFile {
   file : File,
@@ -54,6 +46,9 @@ fn open_error(e : FileError) -> ParseError {
     }
     FileError::NotInFolder() => {
       return parse_error(ErrorKind::Io, 0, "the name does not lie inside the folder");
+    }
+    FileError::InvalidInput() => {
+      return parse_error(ErrorKind::Io, 0, "the system refused the open options");
     }
     FileError::Os(_code) => {
       return parse_error(ErrorKind::Io, 0, "the system failed to open the file");
@@ -88,15 +83,18 @@ pub fn open_in_folder(folder : &Folder, name : &String) -> Result<LocalFile, Par
 // A `LocalFile` that owns `file`, with the size from a seek to its end.
 fn local_file(file : File) -> Result<LocalFile, ParseError> {
   let mut file = file;
-  let end = file.seek(0, SEEK_END);
-  if end < 0 {
-    return Result<LocalFile, ParseError>::Err(
-    parse_error(ErrorKind::Io, 0, "the system failed to find the size of the file")
-    );
+  match file.seek_to(SeekFrom::End(0)) {
+    Result<u64, FileError>::Ok(end) => {
+      return Result<LocalFile, ParseError>::Ok(LocalFile {
+        file: file, size: end
+      });
+    }
+    Result<u64, FileError>::Err(_e) => {
+      return Result<LocalFile, ParseError>::Err(
+      parse_error(ErrorKind::Io, 0, "the system failed to find the size of the file")
+      );
+    }
   }
-  return Result<LocalFile, ParseError>::Ok(LocalFile {
-    file: file, size: end as u64
-  });
 }
 
 impl LocalFile {
@@ -124,8 +122,9 @@ impl LocalFile {
     if len == 0 {
       return Result<Vec<u8>, ParseError>::Ok(out);
     }
-    // `offset < size`, and `size` came from `seek`, so `offset` fits in an `i64`.
-    if offset > MAX_SEEK || self.file.seek(offset as i64, SEEK_SET) != offset as i64 {
+    // `offset < size`, which `seek_to` found, so a failed seek (all ones here) never equals it.
+    let at = self.file.seek_to(SeekFrom::Start(offset)).unwrap_or(0xFFFF_FFFF_FFFF_FFFFu64);
+    if at != offset {
       return Result<Vec<u8>, ParseError>::Err(
       parse_error(ErrorKind::Io, offset, "the system failed to seek in the file")
       );

@@ -22,7 +22,7 @@ for variant in flat ast O3; do
   if ! VX_FLAT_DBG=1 scripts/vxc "$@" --run probes/file_input/safe_api.vx > "$logs/safe" 2>&1; then
     cat "$logs/safe"; exit 1
   fi
-  grep -qx 'safe file API: open/read/EOF, NotFound, Os, Folder and NotInFolder verified' "$logs/safe"
+  grep -qx 'safe file API: open/read/seek/EOF, NotFound, Os, InvalidInput, Folder and NotInFolder verified' "$logs/safe"
   if [ "$variant" != ast ]; then
     for log in io safe; do
       grep -q 'emitted module via the flat path' "$logs/$log"
@@ -46,11 +46,12 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/mmap_duplicate_imports.vx > "$logs/duplic
 grep -q 'emitted module via the flat path' "$logs/duplicate-flat"
 echo 'duplicate mmap imports: legacy gap reproduced; default path works'
 
-if scripts/vxc --legacy-codegen --run repros/fs_duplicate_bridge_extern.vx > "$logs/bridge" 2>&1; then
-  echo 'error: a repeated bridge extern now works; recheck F10' >&2
-  exit 1
-fi
-grep -q "redefinition of symbol named 'vx_file_try_read'" "$logs/bridge"
-VX_FLAT_DBG=1 scripts/vxc --run repros/fs_duplicate_bridge_extern.vx > "$logs/bridge-flat" 2>&1
-grep -qx 'ok' "$logs/bridge-flat"
-echo 'repeated bridge extern: legacy gap reproduced; default path works'
+# Since 76d91b803741 a program that declares a bridge call of std::fs again runs on both generators.
+for gen in --legacy-codegen ""; do
+  # shellcheck disable=SC2086 # an empty $gen is the default generator
+  if ! scripts/vxc $gen --run repros/fs_duplicate_bridge_extern.vx > "$logs/bridge" 2>&1; then
+    cat "$logs/bridge"; exit 1
+  fi
+  grep -qx 'ok' "$logs/bridge"
+done
+echo 'repeated bridge extern: runs on both generators'
