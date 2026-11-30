@@ -64,6 +64,7 @@ that revision is shared with the other projects that pin it, in `$VX_SNAPSHOT` (
 $VX_SNAPSHOT/build.sh      # once, and after the snapshot's vx-revision.txt changes
 scripts/test-all.sh        # Vx tests, the parquet-testing corpus walk, and Python fixture tests
 scripts/test-all.sh --fast # the flat code generator only
+scripts/test-gpu.sh        # the Apple GPU driver's tests, on Metal and on its CPU copy
 ```
 
 `scripts/vxc` runs the compiler. `scripts/vx-dir.sh` chooses the build, and prints it when run:
@@ -76,8 +77,9 @@ scripts/test-all.sh --fast # the flat code generator only
 When you move the pin, move the snapshot's pin and every project's pin together; a project
 whose pin differs from the snapshot needs its own build.
 
-The Python tests need pyarrow 26.0.1, through `uv` or `$VINYL_PYTHON`. The Apple GPU probe runs
-separately with `scripts/probe-apple-gpu.sh` and needs Apple silicon.
+The Python tests need pyarrow 26.0.1, through `uv` or `$VINYL_PYTHON`. The Apple GPU tests
+(`scripts/test-gpu.sh`) and probe (`scripts/probe-apple-gpu.sh`) run separately and need Apple
+silicon.
 
 ## Layout
 

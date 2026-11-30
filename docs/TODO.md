@@ -296,7 +296,31 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
         `tests/vx/compare.vx` checks every operator against the language's own; `tests/vx/collect.vx`
         checks every operator, projections and refusals on the four fixtures; and
         `tests/vx/collect_reference.vx` matches the pyarrow references.
-  - [ ] Apple GPU.
+  - [ ] Apple GPU, in the steps of [ENGINES.md](ENGINES.md#order-of-work):
+    - [x] 3a: the work list on the host. `collect` maps the file once (`LocalFile::map`),
+          walks every planned chunk's pages into a `WorkList` (`src/work.vx`), then runs the
+          driver; the CPU driver decodes from it with `decode_spans`. `tests/vx/work.vx`
+          checks the spans, the decoded values and the first error against chunk-by-chunk
+          decoding. PR #21.
+    - [x] 3b: decode on the GPU, without the filter. `src/exec_gpu.vx` (`GpuExecutor`),
+          imported only by builds with a machine file (R4). One view of the mapped file,
+          transferred once with no copy (E1); each column's spans over all row groups as
+          device tensors; one kernel launch per column, one lane per output row, finding its
+          page by binary search (R9, `probes/engines/row_per_lane.vx`). Device arrays, one
+          holder per memory kind (F17), and `to_host()` that copies into a host tensor in the
+          same scope (F18). A file of 2 GiB or more is `Unsupported` on the GPU until views
+          are split into windows (R8). Done when `collect` through `GpuExecutor` matches the
+          references without a filter (`full`, `project_id`) on Metal, with dispatch
+          confirmed, and with `VX_METAL=0`.
+          `tests/gpu/collect_gpu.vx` compares every fixture in scope and five projections with
+          the CPU driver, bit for bit, and `tests/gpu/page_of.vx` checks the search on tables
+          with empty pages; `scripts/test-gpu.sh` runs both on every code generator, on Metal
+          with the expected launches and with `VX_METAL=0`. `plan` refuses a filter on the GPU
+          until 3c. The search has no contract (F21, ENGINES.md R10).
+    - [ ] 3c: the filter on the GPU. A comparison kernel writes a `u8` mask; a prefix sum
+          gives each selected row its slot; each slot searches the prefix sums for its row,
+          then gathers (R9). Check first whether Vx has a prefix sum for Metal. Done when
+          every reference case matches on Metal and with `VX_METAL=0`.
 - [ ] Evaluate the comparison on the selected engine. Apply one consistent row
       selection across columns, including when page boundaries differ.
 - [ ] Preserve row order across pages, row groups, and scheduled work.

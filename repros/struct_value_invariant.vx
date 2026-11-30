@@ -1,0 +1,25 @@
+// F21 (a): a struct's value invariant is not enforced. `invariant pos <= len` parses and is
+// accepted, but a struct literal that breaks it compiles, and so does a method that breaks it.
+//
+//   scripts/vxc --run repros/struct_value_invariant.vx
+//
+// Expected: a compile error at the literal `Reader { len: 4, pos: 9 }`, or at `skip`, which can
+// move `pos` past `len`. Actual: it compiles and prints 19.
+struct Reader {
+  len : u64,
+  pos : u64,
+  invariant pos <= len,
+}
+impl Reader {
+  pub fn skip(self : &mut Reader, n : u64) -> void {
+    self.pos = self.pos + n;
+  }
+}
+fn main() -> i32 {
+  let mut r = Reader {
+    len: 4u64, pos: 9u64
+  };
+  r.skip(10u64);
+  println!("{}", r.pos);
+  return 0;
+}

@@ -1,0 +1,295 @@
+// The Apple GPU driver (docs/ENGINES.md, layer 3; step 3b of its order of work).
+//
+// Only programs built with a machine file that declares `Device` and `HBM` import this module
+// (R4); the scan core reaches it through the `Executor` trait. It decodes without a filter:
+// `plan` refuses a filtered scan for the Apple GPU until step 3c.
+//
+// The whole mapped file is one tensor view, transferred to GPU memory once. A view of a mapping
+// starts on a page, so the transfer does not copy it (ENGINES.md, E1). For each output column the
+// host flattens the work list's spans of that column over every row group into two small
+// tables: the file offset of each page's values, and the output row of each page's first value.
+// One kernel launch decodes the column, one lane for each output row. The lane finds its page by
+// a binary search over the first rows, and writes only its own row (R9). Values come from
+// `plain_i32_at` and `plain_u32_at`, the element functions that the CPU driver uses as well.
+//
+// Nothing in a kernel checks a tensor index, so the kernels rely on the work list: every span
+// lies inside the file and holds exactly its values, and the pages of a column hold exactly the
+// file's rows, in order (src/work.vx, src/decode.vx). The search has no contract: the prover
+// cannot prove a binary search's bounds (docs/FRICTION.md, F21). tests/gpu/page_of.vx checks it on
+// tables with empty pages first, inside and last, on Metal and on the CPU copy of the kernels.
+//
+// Device arrays live here, one holder per memory kind, because a struct cannot be generic over
+// the memory of a tensor field (F17). `to_host` copies each array into a tensor made on the CPU,
+// in the same scope as its transfer (F18).
+import core::convert;
+import core::option;
+import core::result;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::input;
+import vinyl::metadata;
+import vinyl::plain;
+import vinyl::decode;
+import vinyl::scan;
+import vinyl::work;
+import vinyl::arrow;
+import vinyl::executor;
+
+// The most values of one output column: a GPU tensor index is 32-bit (R8).
+const GPU_MAX_VALUES : i64 = 0x7FFF_FFFF;
+
+// The lanes of one threadgroup. The kernels write the number itself: `lanes(..)` takes a literal.
+const GPU_LANES : i32 = 256;
+
+struct DeviceInt32Array {
+  values : Tensor<i32, [?], Memory::HBM>,
+  len : i32,
+}
+
+// The bits of each FLOAT value.
+struct DeviceFloat32Array {
+  values : Tensor<u32, [?], Memory::HBM>,
+  len : i32,
+}
+
+enum DeviceArray {
+  Int32(DeviceInt32Array),
+  Float32(DeviceFloat32Array),
+}
+
+// The output of a scan in GPU memory: one array for each output column, in output order.
+struct DeviceBatch {
+  names : Vec<String>,
+  arrays : Vec<DeviceArray>,
+  num_rows : i64,
+}
+
+struct GpuExecutor {}
+
+// The pages of one planned column over every row group, in row order: where each page's values
+// start in the file, and the output row of its first value.
+struct PageTable {
+  at : Tensor<i64, [?]>,
+  first : Tensor<i32, [?]>,
+  pages : i32,
+}
+
+fn page_table(work : &WorkList, c : i32) -> PageTable {
+  let plan = work.plan();
+  let mut pages : i32 = 0;
+  let mut g : i32 = 0;
+  while g < plan.row_groups.len() {
+    pages += work.spans(g, c).len();
+    g += 1;
+  }
+  // A tensor of no elements is not made; an empty table keeps one unused entry.
+  let room = if pages > 0 {
+    pages
+  } else {
+    1
+  };
+  let mut at = Tensor<i64, [?]>::new([room]);
+  let mut first = Tensor<i32, [?]>::new([room]);
+  let mut k : i32 = 0;
+  g = 0;
+  while g < plan.row_groups.len() {
+    let base = plan.row_groups.get_ref(g).first_row;
+    let spans = work.spans(g, c);
+    let mut p : i32 = 0;
+    while p < spans.len() {
+      let s = spans.get_ref(p);
+      at[k] = s.body_offset as i64;
+      // `run` checked that the plan's rows fit in an `i32`.
+      first[k] = (base + i64::from(s.first_value)) as i32;
+      k += 1;
+      p += 1;
+    }
+    g += 1;
+  }
+  return PageTable {
+    at: at, first: first, pages: pages
+  };
+}
+
+// The page that holds output row `row`: the last page whose first row is at most `row`. An
+// empty page has the first row of the page after it, so the search passes over it. `pages` is at
+// least 1, and the first page's first row is 0.
+pub fn page_of(first : &Tensor<i32, [?], Memory::HBM>, pages : i32, row : i32) on Topology::Any -> i32
+ensures reads_only(first)
+{
+  let mut lo : i32 = 0;
+  let mut hi : i32 = pages - 1;
+  while lo < hi {
+    let mid = lo + (hi - lo + 1) / 2;
+    if first[mid] <= row {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo;
+}
+
+// Decode `n` INT32 rows of one column: one lane for each row.
+fn decode_int32(file : &Tensor<u8, [?], Memory::HBM>, at : &Tensor<i64, [?], Memory::HBM>, first : &Tensor<i32, [?], Memory::HBM>, pages : i32, n : i32) -> Tensor<i32, [?], Memory::HBM> {
+  let mut out = Tensor<i32, [?], Memory::HBM>::new([n]);
+  let blocks = (n + GPU_LANES - 1) / GPU_LANES;
+  spawn on(Topology::Device) {
+    for g in 0..blocks across blocks {
+      for l in 0..256 across lanes(256) {
+        let row = g * 256 + l;
+        if row < n {
+          let p = page_of(first, pages, row);
+          // `as`, not `i64::from`: a kernel calls only functions whose effects it knows.
+          out[row] = plain_i32_at(file, at[p], (row - first[p]) as i64);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// Decode `n` FLOAT rows of one column, keeping their bits.
+fn decode_float32(file : &Tensor<u8, [?], Memory::HBM>, at : &Tensor<i64, [?], Memory::HBM>, first : &Tensor<i32, [?], Memory::HBM>, pages : i32, n : i32) -> Tensor<u32, [?], Memory::HBM> {
+  let mut out = Tensor<u32, [?], Memory::HBM>::new([n]);
+  let blocks = (n + GPU_LANES - 1) / GPU_LANES;
+  spawn on(Topology::Device) {
+    for g in 0..blocks across blocks {
+      for l in 0..256 across lanes(256) {
+        let row = g * 256 + l;
+        if row < n {
+          let p = page_of(first, pages, row);
+          out[row] = plain_u32_at(file, at[p], (row - first[p]) as i64);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// Planned column `c`, every row, in GPU memory.
+fn decode_column(file : &Tensor<u8, [?], Memory::HBM>, work : &WorkList, c : i32, n : i32) -> DeviceArray {
+  let is_int = work.plan().columns.get_ref(c).physical_type == TYPE_INT32;
+  let t = page_table(work, c);
+  let pages = t.pages;
+  let d_at = transfer(t.at, Memory::HBM);
+  let d_first = transfer(t.first, Memory::HBM);
+  if is_int {
+    return DeviceArray::Int32(DeviceInt32Array {
+      values: decode_int32(file, &d_at, &d_first, pages, n), len: n
+    });
+  }
+  return DeviceArray::Float32(DeviceFloat32Array {
+    values: decode_float32(file, &d_at, &d_first, pages, n), len: n
+  });
+}
+
+fn copy_string(s : &String) -> String {
+  let mut out = String::new();
+  out.push_str(s);
+  return out;
+}
+
+impl Executor for GpuExecutor {
+  type Output = DeviceBatch;
+
+  fn engine(self : &GpuExecutor) -> Engine {
+    return Engine::AppleGpu;
+  }
+
+  fn run(self : &mut GpuExecutor, work : &WorkList, file : &MappedFile) -> Result<DeviceBatch, ParseError> {
+    let plan = work.plan();
+    if plan.num_rows > GPU_MAX_VALUES {
+      return Result<DeviceBatch, ParseError>::Err(
+      parse_error(ErrorKind::Unsupported, 0u64, "an output column of 2^31 values or more")
+      );
+    }
+    let n = plan.num_rows as i32;
+    let size = file.size();
+    // `file` outlives the view and its transfer, which are dropped when this function returns.
+    // The type is named: the flat code generator types the view as `f32` without it (F20).
+    let ptr : *const u8 = unsafe { file.range_ptr(0u64, size) }?;
+    let view = unsafe { tensor_view_1d(ptr, size as i64) };
+    let d_file = transfer(&view, Memory::HBM);
+    let mut names = Vec<String>::new();
+    let mut arrays = Vec<DeviceArray>::new();
+    let mut k : i32 = 0;
+    while k < plan.output.len() {
+      let c = plan.output.get(k);
+      let _named = names.push(copy_string(&plan.columns.get_ref(c).name));
+      let _pushed = arrays.push(decode_column(&d_file, work, c, n));
+      k += 1;
+    }
+    return Result<DeviceBatch, ParseError>::Ok(DeviceBatch {
+      names: names, arrays: arrays, num_rows: plan.num_rows
+    });
+  }
+}
+
+impl DeviceArray {
+  pub fn len(self : &DeviceArray) -> i32 {
+    match self {
+      DeviceArray::Int32(a) => {
+        return a.len;
+      }
+      DeviceArray::Float32(a) => {
+        return a.len;
+      }
+    }
+  }
+
+  // The values in CPU memory. Each one is copied into a tensor made on the CPU, in the scope of
+  // the transfer: a transferred tensor stops the program when it is dropped elsewhere (F18).
+  pub fn to_host(self : &DeviceArray) -> HostArray {
+    match self {
+      DeviceArray::Int32(a) => {
+        let n = a.len;
+        let moved = transfer(&a.values, Memory::CPU_DRAM);
+        let mut values = Tensor<i32, [?]>::new([n]);
+        let mut i : i32 = 0;
+        while i < n {
+          values[i] = moved[i];
+          i += 1;
+        }
+        return HostArray::Int32(HostInt32Array {
+          values: values, len: n
+        });
+      }
+      DeviceArray::Float32(a) => {
+        let n = a.len;
+        let moved = transfer(&a.values, Memory::CPU_DRAM);
+        let mut values = Tensor<u32, [?]>::new([n]);
+        let mut i : i32 = 0;
+        while i < n {
+          values[i] = moved[i];
+          i += 1;
+        }
+        return HostArray::Float32(HostFloat32Array {
+          values: values, len: n
+        });
+      }
+    }
+  }
+}
+
+impl DeviceBatch {
+  pub fn num_columns(self : &DeviceBatch) -> i32 {
+    return self.arrays.len();
+  }
+
+  // The batch in CPU memory, column by column.
+  pub fn to_host(self : &DeviceBatch) -> HostBatch {
+    let mut names = Vec<String>::new();
+    let mut arrays = Vec<HostArray>::new();
+    let mut k : i32 = 0;
+    while k < self.arrays.len() {
+      let _named = names.push(copy_string(self.names.get_ref(k)));
+      let _pushed = arrays.push(self.arrays.get_ref(k).to_host());
+      k += 1;
+    }
+    return HostBatch {
+      names: names, arrays: arrays, num_rows: self.num_rows
+    };
+  }
+}
