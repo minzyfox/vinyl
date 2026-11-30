@@ -1,0 +1,109 @@
+// (From scripts/collect_reference_main.vx.in.)
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::scan;
+import vinyl::arrow;
+import vinyl::executor;
+import vinyl::exec_cpu;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn text(s : *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+fn open(files : &Files, path : *const i8) -> Scan {
+  match scan(files, &text(path)) {
+    Result<Scan, ParseError>::Ok(s) => {
+      return s;
+    }
+    Result<Scan, ParseError>::Err(_e) => {
+      panic("a fixture does not open");
+    }
+  }
+}
+
+fn run(s : &mut Scan) -> HostBatch {
+  let mut cpu = CpuExecutor {};
+  match collect(s, &mut cpu) {
+    Result<HostBatch, ParseError>::Ok(b) => {
+      return b;
+    }
+    Result<HostBatch, ParseError>::Err(_e) => {
+      panic("collect failed on a fixture in scope");
+    }
+  }
+}
+
+fn hex_digit(v : u32) -> u8 {
+  if v < 10u32 {
+    return 48u8 + v as u8;
+  }
+  return 87u8 + v as u8;
+}
+
+// The values of an array as the references write them, separated by single spaces: INT32 in
+// decimal, FLOAT as 8 lowercase hexadecimal digits of its bits.
+fn render(a : &HostArray) -> String {
+  let mut s = String::new();
+  match a {
+    HostArray::Int32(x) => {
+      let mut i : i32 = 0;
+      while i < x.len {
+        if i > 0 {
+          s.push_ascii(32u8);
+        }
+        s.push_str(&x.values[i].to_string());
+        i += 1;
+      }
+    }
+    HostArray::Float32(x) => {
+      let mut i : i32 = 0;
+      while i < x.len {
+        if i > 0 {
+          s.push_ascii(32u8);
+        }
+        let bits = x.values[i];
+        let mut shift : u32 = 28u32;
+        loop {
+          s.push_ascii(hex_digit((bits >> shift) & 15u32));
+          if shift == 0u32 {
+            break;
+          }
+          shift -= 4u32;
+        }
+        i += 1;
+      }
+    }
+  }
+  return s;
+}
+
+fn batch_is(b : &HostBatch, rows : i64, columns : i32, what : *const i8) -> void {
+  check(b.num_rows == rows, what);
+  check(b.num_columns() == columns, what);
+}
+
+// Column `k` of `b` is called `name` and holds `values`, as the reference writes them.
+fn column_is(b : &HostBatch, k : i32, name : *const i8, values : *const i8, what : *const i8) -> void {
+  check(b.names.get_ref(k).eq(&text(name)), what);
+  let got = render(b.arrays.get_ref(k));
+  if !got.eq(&text(values)) {
+    println!("{}: column {} differs from the reference", text(what), text(name));
+    panic(what);
+  }
+}
+
+fn names1(a : *const i8) -> Vec<String> {
+  let mut v = Vec<String>::new();
+  let _a = v.push(text(a));
+  return v;
+}

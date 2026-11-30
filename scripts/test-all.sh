@@ -5,7 +5,8 @@
 #   scripts/test-all.sh --fast    # the flat code generator only, for edits
 #
 # The suites, in order:
-#   1. the Vx tests in tests/vx/ (scripts/test-vx.sh)
+#   1. the Vx tests in tests/vx/ (scripts/test-vx.sh), then a check that the generated
+#      tests/vx/collect_reference.vx matches the fixture references
 #   2. the walk of the parquet-testing corpus (scripts/test-thrift-corpus.sh). The pinned
 #      corpus is fetched first when it is not there.
 #   3. the Python fixture and corpus tests, with pyarrow 26.0.1
@@ -36,6 +37,11 @@ failed=()
 echo "== Vx tests"
 if ! scripts/test-vx.sh "${fast[@]+"${fast[@]}"}"; then
   failed+=("Vx tests")
+fi
+
+echo "== generated collect reference test"
+if ! python3 -I scripts/generate-collect-reference.py --check; then
+  failed+=("collect reference test out of date")
 fi
 
 echo "== parquet-testing corpus walk"

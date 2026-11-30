@@ -3,9 +3,9 @@
 A Parquet library written in [Vx](https://github.com/vx-lang/Vx), for reading and, later, writing
 Parquet files. Reads are meant to run the same scan on the CPU and the Apple GPU.
 
-> **Status: early and incomplete.** Vinyl can parse a Parquet file's metadata, plan a scan and
-> decode the pages of a simple column chunk on the CPU. It cannot yet return a table or run on
-> the GPU. Nothing here is ready for use.
+> **Status: early and incomplete.** Vinyl can parse a Parquet file's metadata, plan a scan, and
+> collect a projected, filtered table of simple columns on the CPU. It cannot yet stream batches
+> or run on the GPU. Nothing here is ready for use.
 
 ## What Vinyl is meant to be
 
@@ -45,7 +45,8 @@ selection and one numeric comparison filter.
 | `scan`, `select`, `filter`, `schema()`, `plan`, `explain()` | Done |
 | Refusing unsupported columns that a scan reads | Done |
 | Decoding a column chunk's `PLAIN` pages on CPU | Done |
-| Row selection, `collect`, `batches`, Arrow-compatible columns | Not started |
+| Row selection and `collect` on CPU, into Arrow-layout host arrays | Done |
+| `batches`, Arrow C Data Interface export | Not started |
 | Apple GPU execution | Probed and designed ([docs/ENGINES.md](docs/ENGINES.md)); not built |
 | Benchmarks and published timings | Not started |
 

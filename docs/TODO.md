@@ -182,9 +182,10 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
 
 ### Test harness
 
-The suites are `scripts/test-vx.sh` (12 files, each flat, AST and `-O3`),
+The suites are `scripts/test-vx.sh` (16 files, each flat, AST and `-O3`),
 `scripts/test-thrift-corpus.sh` (needs the fetched corpus), the Python fixture and corpus
-tests (pinned pyarrow), and the GPU and file-input probes. No test reads page data yet.
+tests (pinned pyarrow), and the GPU and file-input probes. `scripts/test-all.sh` also checks
+that the generated `tests/vx/collect_reference.vx` is up to date.
 
 - [x] Add `scripts/test-all.sh` that runs the Vx tests, the corpus walk (fetching the
       pinned corpus if absent) and the Python tests, and fails if any fails. Give it and
@@ -192,10 +193,12 @@ tests (pinned pyarrow), and the GPU and file-input probes. No test reads page da
       `--fast` selects the flat code generator in both. The Python tests use
       `$VINYL_PYTHON` (a Python with pyarrow 26.0.1), or `uv` when it is unset; with neither,
       the run fails rather than skipping them. The GPU and file-input probes stay separate.
-- [ ] Add end-to-end tests that compare projected and filtered output with the
+- [x] Add end-to-end tests that compare projected and filtered output with the
       `scripts/dump-parquet-reference.py` references, exact FLOAT bits included, for every
-      initial-scope fixture. `tests/vx/scan.vx` covers `schema()` and the plans of the
-      reference cases; the values need page decoding and `collect`.
+      initial-scope fixture. `tests/vx/collect_reference.vx`, generated from the references by
+      `scripts/generate-collect-reference.py`, collects all 20 reference queries on the CPU and
+      compares the row count, the columns and their order, and every value. The GPU runs the
+      same cases under "Acceptance and measurements".
 - [ ] Turn the Apple GPU probe into regression tests once an `apple_gpu` engine path
       exists. Each test must confirm Metal dispatch, not only matching values.
 - [ ] Decide whether to run the suites in CI. Metal tests need Apple hardware.
@@ -276,8 +279,14 @@ tests (pinned pyarrow), and the GPU and file-input probes. No test reads page da
         memory. `tests/vx/decode.vx` passes unchanged, `tests/vx/plain.vx` checks the element
         functions, and `probes/apple_gpu/plain_values.vx` runs them in a Metal kernel. The
         decode speed is unchanged (8 ms for 64 MiB at `-O3`).
-  - [ ] CPU: the filter's row selection, and `collect` (DECODE.md, steps 2 and 3), with host
-        Arrow arrays (`arrow`) and the CPU driver (`exec_cpu`).
+  - [x] CPU: the filter's row selection, and `collect` (DECODE.md, steps 2 and 3), with host
+        Arrow arrays (`arrow`) and the CPU driver (`exec_cpu`). `collect(&mut scan, &mut
+        CpuExecutor {})` (src/executor.vx) plans for the driver's engine and returns a
+        `HostBatch`. The comparisons are layer 2 element functions (src/compare.vx). The driver
+        works one column at a time, so one decoded chunk is in memory at once.
+        `tests/vx/compare.vx` checks every operator against the language's own; `tests/vx/collect.vx`
+        checks every operator, projections and refusals on the four fixtures; and
+        `tests/vx/collect_reference.vx` matches the pyarrow references.
   - [ ] Apple GPU.
 - [ ] Evaluate the comparison on the selected engine. Apply one consistent row
       selection across columns, including when page boundaries differ.

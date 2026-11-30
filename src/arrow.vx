@@ -1,0 +1,82 @@
+// Columns in the Arrow layout, in CPU memory (docs/ENGINES.md, layer 4).
+//
+// A required INT32 or FLOAT column is one buffer of little-endian values, back to back, and its
+// length. A FLOAT column keeps the bits of each value, so a `u32` buffer has the same bytes as
+// Arrow's float32 buffer. Validity bitmaps come with nullable columns (milestone 2), and offsets
+// with strings (milestone 4). Their layout functions will be written here once, generic over the
+// memory of the tensor.
+//
+// Names carry the `Host` prefix: device arrays live in the GPU driver, and a name that two
+// imported modules declare is unusable (docs/FRICTION.md, F15).
+import std::string;
+import std::vec;
+
+struct HostInt32Array {
+  values : Tensor<i32, [?]>,
+  len : i32,
+}
+
+// The bits of each FLOAT value.
+struct HostFloat32Array {
+  values : Tensor<u32, [?]>,
+  len : i32,
+}
+
+enum HostArray {
+  Int32(HostInt32Array),
+  Float32(HostFloat32Array),
+}
+
+// The output of a scan in CPU memory: one array for each output column, in output order, all of
+// the same length.
+struct HostBatch {
+  names : Vec<String>,
+  arrays : Vec<HostArray>,
+  num_rows : i64,
+}
+
+// An array of the values of `v`, copied into a tensor of exactly their number.
+pub fn host_int32_array(v : &Vec<i32>) -> HostInt32Array {
+  let n = v.len();
+  let mut values = Tensor<i32, [?]>::new([n]);
+  let mut i : i32 = 0;
+  while i < n {
+    values[i] = v.get(i);
+    i += 1;
+  }
+  return HostInt32Array {
+    values: values, len: n
+  };
+}
+
+pub fn host_float32_array(v : &Vec<u32>) -> HostFloat32Array {
+  let n = v.len();
+  let mut values = Tensor<u32, [?]>::new([n]);
+  let mut i : i32 = 0;
+  while i < n {
+    values[i] = v.get(i);
+    i += 1;
+  }
+  return HostFloat32Array {
+    values: values, len: n
+  };
+}
+
+impl HostArray {
+  pub fn len(self : &HostArray) -> i32 {
+    match self {
+      HostArray::Int32(a) => {
+        return a.len;
+      }
+      HostArray::Float32(a) => {
+        return a.len;
+      }
+    }
+  }
+}
+
+impl HostBatch {
+  pub fn num_columns(self : &HostBatch) -> i32 {
+    return self.arrays.len();
+  }
+}

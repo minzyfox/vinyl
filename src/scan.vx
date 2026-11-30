@@ -27,6 +27,7 @@ import vinyl::input;
 import vinyl::footer;
 import vinyl::metadata;
 import vinyl::support;
+import vinyl::compare;
 
 // Where a scan runs. Both engines read the same plan.
 enum Engine {
@@ -240,6 +241,30 @@ pub fn engine_name(engine : Engine) -> *const i8 {
     }
     Engine::AppleGpu() => {
       return "apple_gpu";
+    }
+  }
+}
+
+// The code of `op` that the element functions of src/compare.vx take.
+pub fn op_code(op : CompareOp) -> i32 {
+  match op {
+    CompareOp::Eq() => {
+      return OP_EQ;
+    }
+    CompareOp::Ne() => {
+      return OP_NE;
+    }
+    CompareOp::Lt() => {
+      return OP_LT;
+    }
+    CompareOp::Le() => {
+      return OP_LE;
+    }
+    CompareOp::Gt() => {
+      return OP_GT;
+    }
+    CompareOp::Ge() => {
+      return OP_GE;
     }
   }
 }
