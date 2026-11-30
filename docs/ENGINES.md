@@ -115,25 +115,39 @@ Built so far ([src/executor.vx](../src/executor.vx)): `type Output`, `engine()`,
 of the chunk in the mapping, with no copy. `capabilities()` is not on the trait:
 `explain(engine = apple_gpu)` must answer in a build without the GPU driver (R4), so the table
 stays in the core, as `engine_reads` in src/scan.vx, until a driver needs more than a type list.
-`engine_filters` and `engine_max_file` there say that the Apple GPU does not filter yet (step 3c)
-and reads files below 2 GiB (R8), so `plan` refuses those scans and `explain` says why.
+`engine_max_file` there says that the Apple GPU reads files below 2 GiB (R8), so `plan` refuses
+a larger file for it and `explain` says why.
 
 The GPU driver ([src/exec_gpu.vx](../src/exec_gpu.vx), `GpuExecutor`) transfers one view of the
 mapped file, then decodes each output column in one launch: one lane for each output row, which
 finds its page with `page_of`, a binary search over the column's page table (each page's file
 offset and first output row, over every row group). Its output is a `DeviceBatch` of device
-arrays; `to_host()` copies them into host arrays. `tests/gpu/collect_gpu.vx` checks that it gives
-the CPU driver's batches bit for bit, and `tests/gpu/page_of.vx` checks the search with empty
-pages; `scripts/test-gpu.sh` runs both on every code generator, on Metal (with the expected
-number of launches) and with `VX_METAL=0`.
+arrays; `to_host()` copies them into host arrays.
+
+With a filter, one launch decodes the filter column and writes a mask of one byte per row (the
+comparisons of src/compare.vx); `select_rows` ([src/gpu_select.vx](../src/gpu_select.vx)) turns
+it into the selected row numbers, in order; then one launch per output column decodes those rows
+only, one lane for each selected row. Vx has no prefix sum across lanes yet (Vx#3872), and a
+lane cannot write at its prefix sum (R9), so `select_rows` takes three steps: each block's own
+thread ranks its 256 rows serially and counts them; the host sums the block counts into offsets
+(it needs the total to size the outputs anyway); and each selected row's lane searches the
+offsets for its block and the ranks for its row. Only that module changes when Vx gets a
+block-level prefix sum.
+
+`tests/gpu/collect_gpu.vx` checks that the GPU driver gives the CPU driver's batches bit for bit:
+five projections and, for every operator, the INT32 and FLOAT constants of `tests/vx/collect.vx`,
+on all four fixtures in scope. `tests/gpu/page_of.vx` checks the page search with empty pages,
+and `tests/gpu/select.vx` the compaction on 42 masks. `scripts/test-gpu.sh` runs them on every
+code generator, on Metal (each test predicts its launches, and the log must show exactly that
+many) and with `VX_METAL=0`.
 
 | | CPU driver (`exec_cpu`) | GPU driver (`exec_gpu`) |
 |---|---|---|
 | Built in | every build | builds with a machine file that declares the device (`--machine`) |
 | Bytes in | a tensor view (`tensor_view_1d`) of the chunk's `Vec`, with no copy | one page-aligned view of the whole mapped file, transferred once with no copy; kernels read each span at its file offset (E1) |
 | Decode | `for` over the values of each span | one lane for each output row: `spawn on(Topology::Device)`, `across blocks`, `across lanes`. The lane finds its page by a binary search over the spans' first values (R9) |
-| Filter | a mask, then the selected row numbers | a mask, then a prefix sum; each selected-row slot searches the prefix sums for its row (R9) |
-| Gather | each output column at the selected rows | one lane for each selected row |
+| Filter | a mask, then the selected row numbers | a mask of one byte per row; block ranks and counts, offsets on the host, then each selected row's lane searches for its row (`select_rows`, R9) |
+| Gather | each output column at the selected rows | one lane for each selected row, decoding that row only |
 | Parallel | one thread, then `tasks` across chunks | the grid |
 | Output | host Arrow arrays | device Arrow arrays; `to_host()` is a `transfer`, then a copy into a host tensor while F18 stands |
 | Checked | the reference tests | the reference tests, with Metal dispatch confirmed and with `VX_METAL=0` |
@@ -237,6 +251,6 @@ What this decides:
    - Done (3b): `GpuExecutor` without the filter: one view of the mapped file, transferred once
      with no copy (E1), the spans as device tensors, one decode launch per column, device
      arrays and `to_host()`.
-   - Next (3c): the filter on the GPU: mask, prefix sum, search, gather (R9).
+   - Done (3c): the filter on the GPU: mask, `select_rows`, then decode at the selected rows.
    - [TODO.md](TODO.md) tracks each step under "Decode the supported pages", Apple GPU.
 4. `batches(engine, memory_budget)`, export to Arrow C, `Auto`.

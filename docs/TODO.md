@@ -275,7 +275,7 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
       [cudf.md](references/cudf.md), read at `5f02c053`. Its
       [section 11](references/cudf.md#11-what-vinyl-can-adopt) maps each idea to a step of
       ENGINES.md's order of work.
-- [ ] Decode the supported pages into typed columns on CPU and Apple GPU.
+- [x] Decode the supported pages into typed columns on CPU and Apple GPU.
       CPU metadata parsing is shared. GPU value decoding must actually use Metal.
       The plan is in [DECODE.md](DECODE.md).
   - [x] CPU: decode one column chunk. `decode_chunk` in `src/decode.vx` walks the pages,
@@ -296,7 +296,7 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
         `tests/vx/compare.vx` checks every operator against the language's own; `tests/vx/collect.vx`
         checks every operator, projections and refusals on the four fixtures; and
         `tests/vx/collect_reference.vx` matches the pyarrow references.
-  - [ ] Apple GPU, in the steps of [ENGINES.md](ENGINES.md#order-of-work):
+  - [x] Apple GPU, in the steps of [ENGINES.md](ENGINES.md#order-of-work):
     - [x] 3a: the work list on the host. `collect` maps the file once (`LocalFile::map`),
           walks every planned chunk's pages into a `WorkList` (`src/work.vx`), then runs the
           driver; the CPU driver decodes from it with `decode_spans`. `tests/vx/work.vx`
@@ -317,12 +317,20 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
           with empty pages; `scripts/test-gpu.sh` runs both on every code generator, on Metal
           with the expected launches and with `VX_METAL=0`. `plan` refuses a filter on the GPU
           until 3c. The search has no contract (F21, ENGINES.md R10).
-    - [ ] 3c: the filter on the GPU. A comparison kernel writes a `u8` mask; a prefix sum
+    - [x] 3c: the filter on the GPU. A comparison kernel writes a `u8` mask; a prefix sum
           gives each selected row its slot; each slot searches the prefix sums for its row,
           then gathers (R9). Check first whether Vx has a prefix sum for Metal. Done when
           every reference case matches on Metal and with `VX_METAL=0`.
-- [ ] Evaluate the comparison on the selected engine. Apply one consistent row
+          Vx has none (Vx#3872 asks for one across lanes), so `select_rows`
+          (`src/gpu_select.vx`) ranks each block of 256 rows serially in the block, sums the
+          block counts on the host, and lets each selected row's lane search for its row.
+          `tests/gpu/collect_gpu.vx` matches the CPU driver bit for bit on every operator with
+          the constants of `tests/vx/collect.vx`, five projections and four fixtures (1,344
+          launches, all confirmed); `tests/gpu/select.vx` checks 42 masks.
+- [x] Evaluate the comparison on the selected engine. Apply one consistent row
       selection across columns, including when page boundaries differ.
+      Both drivers select row numbers, not positions in a page: the CPU per row group, the GPU
+      over the whole file. Every output column is read at those rows, whatever its pages.
 - [ ] Preserve row order across pages, row groups, and scheduled work.
 - [ ] Define owning, Arrow-compatible column batches with explicit execution
       location and backing-buffer lifetime.
