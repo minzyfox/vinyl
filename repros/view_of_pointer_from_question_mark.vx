@@ -1,0 +1,36 @@
+// F20: a tensor view of a pointer that `?` took out of a `Result`, passed to a function and never
+// indexed where it is made, gets the wrong element type on the flat code generator. Run it with:
+//
+//   VX_FLAT_DBG=1 scripts/vxc --run repros/view_of_pointer_from_question_mark.vx
+//
+// Expected: prints "7", on the flat path. Actual: the flat code generator makes the view a
+// `memref<?xf32>`, its MLIR fails to parse (`memref.cast` from `memref<?xf32>` to
+// `memref<?xi8>`), and the whole program falls back to the AST code generator, which prints "7".
+// Naming the type, `let p : *const u8 = address(v)?;`, keeps it on the flat path; so does
+// indexing the view in `first`.
+import core::result;
+import std::vec;
+
+fn address(v : &Vec<u8>) -> Result<*const u8, i32> {
+  return Result<*const u8, i32>::Ok(v.as_mut_ptr() as *const u8);
+}
+
+fn head(t : &Tensor<u8, [?]>) -> u8 {
+  return t[0];
+}
+
+fn first(v : &Vec<u8>) -> Result<u8, i32> {
+  let p = address(v)?;
+  let t = unsafe { tensor_view_1d(p, 4) };
+  return Result<u8, i32>::Ok(head(&t));
+}
+
+fn main() -> i32 {
+  let mut v = Vec<u8>::new();
+  let _a = v.push(7u8);
+  let _b = v.push(8u8);
+  let _c = v.push(9u8);
+  let _d = v.push(10u8);
+  println!("{}", first(&v).unwrap());
+  return 0;
+}

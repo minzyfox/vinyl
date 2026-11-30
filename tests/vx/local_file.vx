@@ -1,5 +1,6 @@
 // Checks owning local-file input: sizes, range reads against a whole-file read, empty and
-// out-of-file ranges, missing files and names outside a folder.
+// out-of-file ranges, missing files and names outside a folder, and the mapped file: its readers
+// against the same reads, and the same range checks.
 // Run with scripts/test-vx.sh from the repository root. It prints "local_file: ok" when every
 // check passes. Failing checks use `panic`, because a false `assert` in a branch fails the
 // compile (F11).
@@ -51,6 +52,50 @@ fn read_fails(r : Result<Vec<u8>, ParseError>, code : i32, offset : u64) -> bool
       return false;
     }
     Result<Vec<u8>, ParseError>::Err(e) => {
+      return error_kind_code(e.kind) == code && e.offset == offset;
+    }
+  }
+}
+
+fn map_or_panic(f : &LocalFile) -> MappedFile {
+  match f.map() {
+    Result<MappedFile, ParseError>::Ok(m) => {
+      return m;
+    }
+    Result<MappedFile, ParseError>::Err(_e) => {
+      panic("a fixture did not map");
+    }
+  }
+}
+
+// The bytes of `m` at `offset .. offset + len`, through a reader, as a `Vec`.
+fn mapped_bytes(m : &MappedFile, offset : u64, len : u64) -> Vec<u8> {
+  // `m` outlives the reader, which is used only here.
+  let mut r = match unsafe { m.reader(offset, len) } {
+    Result<ByteReader, ParseError>::Ok(r) => {
+      r
+    }
+    Result<ByteReader, ParseError>::Err(_e) => {
+      panic("a range inside the mapped file was refused");
+    }
+  };
+  check(r.file_offset() == offset, "a mapped reader starts at another file offset");
+  let mut v = Vec<u8>::new();
+  let mut status : u32 = 0u32;
+  while r.remaining() > 0 {
+    let _pushed = v.push(r.read_u8_status(&mut status));
+  }
+  check(status == 0u32, "a mapped reader failed inside its range");
+  return v;
+}
+
+// True when a reader of `m` over `offset .. offset + len` fails with kind `code` at `offset`.
+fn map_range_fails(m : &MappedFile, offset : u64, len : u64, code : i32) -> bool {
+  match unsafe { m.reader(offset, len) } {
+    Result<ByteReader, ParseError>::Ok(_r) => {
+      return false;
+    }
+    Result<ByteReader, ParseError>::Err(e) => {
       return error_kind_code(e.kind) == code && e.offset == offset;
     }
   }
@@ -127,11 +172,31 @@ fn main(root : Root) -> i32 {
   let tail = read_or_panic(&mut multi, 6000, 6341);
   check(same_bytes(&tail, &multi_whole, 6000), "second half of a larger file");
 
+  // The mapped file gives the bytes that reads give, and refuses the same ranges.
+  let ms = map_or_panic(&single);
+  check(ms.size() == 345, "mapped size");
+  let mapped_middle = mapped_bytes(&ms, 100, 50);
+  check(same_bytes(&mapped_middle, &whole, 100), "mapped middle range");
+  let mapped_whole = mapped_bytes(&ms, 0, 345);
+  check(same_bytes(&mapped_whole, &whole, 0), "mapped whole file");
+  check(mapped_bytes(&ms, 345, 0).len() == 0, "mapped empty range at the end");
+  check(map_range_fails(&ms, 340, 6, 2), "mapped range past the end");
+  check(map_range_fails(&ms, 346, 0, 2), "mapped offset past the end");
+  check(map_range_fails(&ms, 8, 0xFFFF_FFFF_FFFF_FFFFu64, 2), "mapped len near 2^64");
+  check(map_range_fails(&ms, 0xFFFF_FFFF_FFFF_FFFFu64, 1, 2), "mapped offset near 2^64");
+  let mm = map_or_panic(&multi);
+  let mapped_tail = mapped_bytes(&mm, 6000, 6341);
+  check(same_bytes(&mapped_tail, &multi_whole, 6000), "mapped second half of a larger file");
+
   // An empty file: size 0, an empty range reads, any other range is Truncated.
   let mut empty = open_or_panic(&root.files, "fixtures/generated/malformed/zero_bytes.parquet");
   check(empty.size() == 0, "zero-byte size");
   check(read_or_panic(&mut empty, 0, 0).len() == 0, "zero-byte empty range");
   check(read_fails(empty.read_range(0, 1), 2, 0), "zero-byte read");
+  let me = map_or_panic(&empty);
+  check(me.size() == 0, "mapped zero-byte size");
+  check(mapped_bytes(&me, 0, 0).len() == 0, "mapped zero-byte empty range");
+  check(map_range_fails(&me, 0, 1, 2), "mapped zero-byte read");
 
   // Open errors are Io (1).
   check(open_fails(open_local(&root.files, &text("fixtures/generated/vinyl-missing.parquet"))),

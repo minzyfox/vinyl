@@ -124,9 +124,15 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
       both code generators and at `-O3`. The short-read path (a read that fills only
       part of the range, finished through a scratch buffer) has no test: regular files
       do not produce short reads, and pipes, which do, cannot seek.
-- [ ] Map large files where suitable, behind the same `read_range` interface. Mapping
+- [x] Map large files where suitable, behind the same `read_range` interface. Mapping
       needs the raw `MAP_FAILED` check (F9) and only `std::fs`'s `mmap` (F10). Measure
       it against `read_range` on a large scan before adopting it.
+      `LocalFile::map` uses `File::map` (F9), so neither raw `mmap` nor its check is needed.
+      `collect` maps the file once and reads every chunk from the mapping; the footer still
+      uses `read_range`. `benchmarks/input_speed.vx` measured 12 to 13 ms against 15 to 17 ms
+      for a 64 MiB chunk from the page cache ([ENGINES.md](ENGINES.md#layer-1-the-work-list)).
+      Disk reads, a file larger than memory, and a file that shrinks while mapped (SIGBUS) are
+      not measured or handled.
 - [x] Define a bounded byte reader and one parse-error type with kind, byte offset,
       and column/page context when known. Use explicit checks for untrusted data.
       `src/error.vx` defines `ParseError` with a kind, file offset, optional column

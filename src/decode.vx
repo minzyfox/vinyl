@@ -8,8 +8,9 @@
 // The work is split as docs/ENGINES.md describes. `pages_of` (layer 1) walks the pages and checks
 // them, and decodes nothing: every page lies inside the chunk, each page holds exactly as many
 // bytes as its values need, and the pages hold exactly the chunk's values. An error inside the
-// page walk names the column and the page. `decode_chunk` then reads each value with the
-// element functions of src/plain.vx (layer 2), which every engine shares.
+// page walk names the column and the page. `decode_spans` then reads each value with the
+// element functions of src/plain.vx (layer 2), which every engine shares. `decode_chunk` does
+// both, for one chunk; the drivers walk the pages once, in the work list (src/work.vx).
 import core::ptr;
 import core::option;
 import core::result;
@@ -54,7 +55,8 @@ fn page_error(kind : ErrorKind, offset : u64, reason : *const i8, column : i32, 
 // One page of a column chunk, checked: where its values are, and which values of the chunk they
 // are. Its body holds exactly `num_values * 4` bytes, and lies inside the chunk's bytes.
 struct PageSpan {
-  // The first byte of the page's values, from the start of the chunk's bytes.
+  // The file offset of the first byte of the page's values. A driver that reads a view of part
+  // of the file subtracts the view's first file offset.
   body_offset : u64,
   byte_len : u64,
   num_values : i32,
@@ -145,7 +147,7 @@ pub fn pages_of(chunk : ByteReader, num_values : i64, column : i32) -> Result<Ve
       );
     }
     let _pushed = spans.push(PageSpan {
-      body_offset: r.file_offset() - start,
+      body_offset: r.file_offset(),
       byte_len: size,
       num_values: n,
       first_value: filled as i32
@@ -163,44 +165,52 @@ pub fn pages_of(chunk : ByteReader, num_values : i64, column : i32) -> Result<Ve
   return Result<Vec<PageSpan>, ParseError>::Ok(spans);
 }
 
-// Decode a column chunk of `num_values` values of physical type `t` (INT32 or FLOAT).
-// `chunk` holds the chunk's bytes, from its first page header to its end, at their file
-// offsets. `column` is the file column, for errors.
-pub fn decode_chunk(chunk : ByteReader, num_values : i64, t : i32, column : i32) -> Result<ColumnValues, ParseError> {
-  let spans = pages_of(chunk, num_values, column)?;
-  assert(t == TYPE_INT32 || t == TYPE_FLOAT, "decode_chunk: the plan admitted another type");
-  // `chunk` keeps its bytes valid while this function runs, and nothing writes them.
-  let bytes = unsafe {
-    tensor_view_1d(chunk.as_ptr(), chunk.remaining() as i64)
-  };
-  // `pages_of` checked that the pages hold `num_values` values in all, so each fits in `out`.
+// The values of the pages `spans` of one column chunk of `num_values` values of physical type
+// `t` (INT32 or FLOAT). `bytes` is a view of the file from file offset `base`, and holds every
+// span. The spans come from `pages_of`, so they hold exactly `num_values` values and lie inside
+// the chunk; this function checks nothing more. A tensor index outside `bytes` still stops the
+// program.
+pub fn decode_spans(bytes : &Tensor<u8, [?]>, base : u64, spans : &Vec<PageSpan>, num_values : i64, t : i32) -> ColumnValues {
+  assert(t == TYPE_INT32 || t == TYPE_FLOAT, "decode_spans: the plan admitted another type");
   let n = num_values as i32;
   if t == TYPE_INT32 {
     let mut out = unsafe { Vec<i32>::zeroed(n) };
     let mut p : i32 = 0;
     while p < spans.len() {
       let s = spans.get_ref(p);
-      let at = s.body_offset as i64;
+      let at = (s.body_offset - base) as i64;
       let mut i : i32 = 0;
       while i < s.num_values {
-        out[s.first_value + i] = plain_i32_at(&bytes, at, i as i64);
+        out[s.first_value + i] = plain_i32_at(bytes, at, i as i64);
         i += 1;
       }
       p += 1;
     }
-    return Result<ColumnValues, ParseError>::Ok(ColumnValues::Int32(out));
+    return ColumnValues::Int32(out);
   }
   let mut out = unsafe { Vec<u32>::zeroed(n) };
   let mut p : i32 = 0;
   while p < spans.len() {
     let s = spans.get_ref(p);
-    let at = s.body_offset as i64;
+    let at = (s.body_offset - base) as i64;
     let mut i : i32 = 0;
     while i < s.num_values {
-      out[s.first_value + i] = plain_u32_at(&bytes, at, i as i64);
+      out[s.first_value + i] = plain_u32_at(bytes, at, i as i64);
       i += 1;
     }
     p += 1;
   }
-  return Result<ColumnValues, ParseError>::Ok(ColumnValues::Float32Bits(out));
+  return ColumnValues::Float32Bits(out);
+}
+
+// Decode a column chunk of `num_values` values of physical type `t` (INT32 or FLOAT).
+// `chunk` holds the chunk's bytes, from its first page header to its end, at their file
+// offsets. `column` is the file column, for errors.
+pub fn decode_chunk(chunk : ByteReader, num_values : i64, t : i32, column : i32) -> Result<ColumnValues, ParseError> {
+  let spans = pages_of(chunk, num_values, column)?;
+  // `chunk` keeps its bytes valid while this function runs, and nothing writes them.
+  let bytes = unsafe {
+    tensor_view_1d(chunk.as_ptr(), chunk.remaining() as i64)
+  };
+  return Result<ColumnValues, ParseError>::Ok(decode_spans(&bytes, chunk.file_offset(), &spans, num_values, t));
 }

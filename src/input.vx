@@ -1,9 +1,11 @@
 // Owning input from a local file.
 //
 // A `LocalFile` owns an open `File` and knows the file's size. `read_range` reads one byte
-// range into a new `Vec<u8>`; a `ByteReader` over that `Vec` parses it. Errors are
-// `ParseError`s with file offsets. The `File` closes when the `LocalFile` is dropped, on every
-// path, including errors.
+// range into a new `Vec<u8>`; a `ByteReader` over that `Vec` parses it. `map` maps the whole
+// file once, read-only, for the column chunks: every engine reads the same mapping, the CPU
+// through a tensor view of each chunk and a GPU through a view of the file (docs/ENGINES.md,
+// E1). Errors are `ParseError`s with file offsets. The `File` closes when the `LocalFile` is
+// dropped, on every path, including errors; a `MappedFile` unmaps when it is dropped.
 //
 // Limits of the pinned Vx (docs/FRICTION.md):
 // - A `Vec` holds fewer than 2^31 elements (F3), so one range is shorter than 2^31 bytes.
@@ -17,6 +19,7 @@ import std::fs;
 import std::string;
 import std::vec;
 import vinyl::error;
+import vinyl::bytes;
 
 // The largest range that one `read_range` call reads. `Vec` lengths are `i32` (F3).
 const MAX_RANGE : u64 = 0x7FFF_FFFF;
@@ -26,6 +29,15 @@ const SCRATCH_BYTES : u64 = 65536;
 
 struct LocalFile {
   file : File,
+  size : u64,
+}
+
+// The whole file, mapped read-only. Every range it gives is checked against `size`. The system
+// reads each part of the file when it is first read. If another program makes the file shorter
+// while it is mapped, reading the lost part stops the program (SIGBUS); Vinyl reads files that
+// do not change while they are scanned.
+struct MappedFile {
+  mapping : Mapping,
   size : u64,
 }
 
@@ -102,6 +114,27 @@ impl LocalFile {
     return self.size;
   }
 
+  // Map the whole file. The size must still be the one found when the file was opened.
+  pub fn map(self : &LocalFile) -> Result<MappedFile, ParseError> {
+    match self.file.map() {
+      Result<Mapping, FileError>::Ok(m) => {
+        if m.len() < 0 || m.len() as u64 != self.size {
+          return Result<MappedFile, ParseError>::Err(
+          parse_error(ErrorKind::Io, 0, "the file changed size after it was opened")
+          );
+        }
+        return Result<MappedFile, ParseError>::Ok(MappedFile {
+          mapping: m, size: self.size
+        });
+      }
+      Result<Mapping, FileError>::Err(_e) => {
+        return Result<MappedFile, ParseError>::Err(
+        parse_error(ErrorKind::Io, 0, "the system failed to map the file")
+        );
+      }
+    }
+  }
+
   // Read bytes `offset .. offset + len` into a new `Vec` of exactly `len` bytes.
   //
   // A range that does not fit inside the file is `Truncated`: the file ends before a range
@@ -158,6 +191,51 @@ impl LocalFile {
       filled = filled + got;
     }
     return Result<Vec<u8>, ParseError>::Ok(out);
+  }
+}
+
+impl MappedFile {
+  pub fn size(self : &MappedFile) -> u64 {
+    return self.size;
+  }
+
+  // Bytes `offset .. offset + len`, checked as `LocalFile::read_range` checks them: past the end
+  // of the file is `Truncated`, 2^31 bytes or more is `Unsupported` (F3, R8). Returns the
+  // address of the first byte.
+  fn checked(self : &MappedFile, offset : u64, len : u64) -> Result<*const u8, ParseError> {
+    if !range_inside(offset, len, self.size) {
+      return Result<*const u8, ParseError>::Err(
+      parse_error(ErrorKind::Truncated, offset, "the file ends before a declared range")
+      );
+    }
+    if len > MAX_RANGE {
+      return Result<*const u8, ParseError>::Err(
+      parse_error(ErrorKind::Unsupported, offset, "a range of 2^31 bytes or more")
+      );
+    }
+    // `offset <= size`, the length of the mapping, so the address lies inside it or at its end.
+    return Result<*const u8, ParseError>::Ok(unsafe {
+      add(self.mapping.as_ptr(), offset as usize)
+    });
+  }
+
+  // A reader over bytes `offset .. offset + len`, at their file offsets.
+  //
+  // Unsafe because the `MappedFile` must outlive the reader: the reader does not borrow it.
+  pub unsafe fn reader(self : &MappedFile, offset : u64, len : u64) -> Result<ByteReader, ParseError> {
+    let p = self.checked(offset, len)?;
+    return Result<ByteReader, ParseError>::Ok(unsafe {
+      byte_reader(p, len, offset)
+    });
+  }
+
+  // The address of byte `offset`, after checking bytes `offset .. offset + len`. The caller
+  // makes its tensor view from it: `tensor_view_1d(p, len as i64)`. A view cannot be returned
+  // from a function, because the caller would drop a buffer that it does not own.
+  //
+  // Unsafe because the `MappedFile` must outlive every use of the address.
+  pub unsafe fn range_ptr(self : &MappedFile, offset : u64, len : u64) -> Result<*const u8, ParseError> {
+    return self.checked(offset, len);
   }
 }
 

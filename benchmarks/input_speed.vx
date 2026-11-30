@@ -1,0 +1,147 @@
+// The input path of a scan, on one column chunk of 16,777,216 INT32 values in 64 PLAIN pages
+// (64 MiB) written to a file: reading the chunk with `read_range` and decoding it with
+// `decode_chunk`, against mapping the file and decoding the same pages with `pages_of` and
+// `decode_spans` over a view of the mapping (src/work.vx, src/exec_cpu.vx). Run it at -O3:
+//
+//   scripts/vxc -O3 --package vinyl=src --run benchmarks/input_speed.vx
+//
+// It writes benchmarks/input_speed.tmp and removes it at the end. The file was just written, so
+// both paths read it from the page cache: this compares the copy of `read_range` with the page
+// faults of a mapping, not disk reads. Each time is the median of 5 runs. The last line prints
+// values from both results, so the optimizer keeps them.
+import core::ptr;
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::time;
+import std::vec;
+import vinyl::error;
+import vinyl::bytes;
+import vinyl::input;
+import vinyl::metadata;
+import vinyl::decode;
+
+const PAGES : i32 = 64;
+const PAGE_VALUES : i32 = 262144;
+
+fn push_varint(v : &mut Vec<u8>, value : u64) -> void {
+  let mut x = value;
+  while x >= 128u64 {
+    let _pushed = v.push(((x & 127u64) as u8) | 128u8);
+    x = x >> 7u64;
+  }
+  let _pushed = v.push(x as u8);
+}
+
+fn push_i32_field(v : &mut Vec<u8>, x : i32) -> void {
+  let _pushed = v.push(0x15u8);
+  push_varint(v, ((x << 1) ^ (x >> 31)) as u32 as u64);
+}
+
+fn ms(t : Instant) -> u64 {
+  return t.elapsed().as_nanos() / 1000000u64;
+}
+
+fn median5(a : &mut Vec<u64>) -> u64 {
+  // Sort 5 values in place.
+  let mut i : i32 = 0;
+  while i < 5 {
+    let mut j : i32 = i + 1;
+    while j < 5 {
+      if a.get(j) < a.get(i) {
+        let t = a.get(i);
+        a.set(i, a.get(j));
+        a.set(j, t);
+      }
+      j += 1;
+    }
+    i += 1;
+  }
+  return a.get(2);
+}
+
+fn last_plus_first(r : Result<ColumnValues, ParseError>, n : i64) -> i64 {
+  match r {
+    Result<ColumnValues, ParseError>::Ok(c) => {
+      match c {
+        ColumnValues::Int32(v) => {
+          return (v.get(0) as i64) + (v.get((n - 1) as i32) as i64);
+        }
+        ColumnValues::Float32Bits(_v) => {
+          panic("wrong type");
+        }
+      }
+    }
+    Result<ColumnValues, ParseError>::Err(_e) => {
+      panic("decode failed");
+    }
+  }
+}
+
+// Write `bytes` to `path`. The file closes when this function returns.
+fn write_whole(files : &Files, path : &String, bytes : &Vec<u8>) -> void {
+  let mut out = File::open(files, path, OpenMode::Write()).unwrap();
+  let written = out.write(bytes).unwrap();
+  if written != bytes.len() as u64 {
+    panic("the chunk was not written whole");
+  }
+}
+
+fn main(root : Root) -> i32 {
+  let n : i64 = (PAGES as i64) * (PAGE_VALUES as i64);
+  let mut chunk = Vec<u8>::new();
+  let mut p : i32 = 0;
+  while p < PAGES {
+    let size = PAGE_VALUES * 4;
+    push_i32_field(&mut chunk, 0);
+    push_i32_field(&mut chunk, size);
+    push_i32_field(&mut chunk, size);
+    let _s = chunk.push(0x2Cu8);
+    push_i32_field(&mut chunk, PAGE_VALUES);
+    push_i32_field(&mut chunk, 0);
+    push_i32_field(&mut chunk, 3);
+    push_i32_field(&mut chunk, 3);
+    let _e1 = chunk.push(0u8);
+    let _e2 = chunk.push(0u8);
+    let mut i : i32 = 0;
+    while i < size {
+      let _b = chunk.push((i * 7) as u8);
+      i += 1;
+    }
+    p += 1;
+  }
+  let path = unsafe { String::from_c_str("benchmarks/input_speed.tmp") };
+  write_whole(&root.files, &path, &chunk);
+  let len = chunk.len() as u64;
+
+  let mut read_ms = Vec<u64>::new();
+  let mut map_ms = Vec<u64>::new();
+  let mut sum_read : i64 = 0;
+  let mut sum_map : i64 = 0;
+  let mut run : i32 = 0;
+  while run < 5 {
+    let mut f = open_local(&root.files, &path).unwrap();
+    let t1 = Instant::now();
+    let bytes = f.read_range(0u64, len).unwrap();
+    let r = decode_chunk(unsafe { vec_reader(&bytes, 0u64) }, n, TYPE_INT32, 0);
+    let _d = read_ms.push(ms(t1));
+    sum_read = last_plus_first(r, n);
+
+    let g = open_local(&root.files, &path).unwrap();
+    let t2 = Instant::now();
+    let m = g.map().unwrap();
+    let spans = pages_of(unsafe { m.reader(0u64, len) }.unwrap(), n, 0).unwrap();
+    let ptr : *const u8 = unsafe { m.range_ptr(0u64, len) }.unwrap();
+    let view = unsafe { tensor_view_1d(ptr, len as i64) };
+    let v = decode_spans(&view, 0u64, &spans, n, TYPE_INT32);
+    let _m = map_ms.push(ms(t2));
+    sum_map = last_plus_first(Result<ColumnValues, ParseError>::Ok(v), n);
+    run += 1;
+  }
+  let _removed = remove_file(&root.files, &path);
+  println!("read_range + decode_chunk        {} ms  ({} MiB)", median5(&mut read_ms), n * 4 / 1048576);
+  println!("map + pages_of + decode_spans    {} ms", median5(&mut map_ms));
+  println!("check {} {}", sum_read, sum_map);
+  return 0;
+}

@@ -9,8 +9,9 @@ it: the page walk below becomes layer 1, and the word decode and comparisons bec
 Status: steps 1 to 3 are done on the CPU. Step 1 is `decode_chunk` in
 [src/decode.vx](../src/decode.vx), tested by [tests/vx/decode.vx](../tests/vx/decode.vx). It is
 split into the layers of ENGINES.md: `pages_of` does the page walk below and decodes nothing,
-and the element functions `plain_i32_at` / `plain_u32_at` ([src/plain.vx](../src/plain.vx)) read
-each value. Steps 2 and 3 are `collect` ([src/executor.vx](../src/executor.vx)) with the CPU
+and `decode_spans` reads each value of the walked pages with the element functions
+`plain_i32_at` / `plain_u32_at` ([src/plain.vx](../src/plain.vx)). A scan walks every planned
+chunk once, in the work list ([src/work.vx](../src/work.vx)), before it decodes any. Steps 2 and 3 are `collect` ([src/executor.vx](../src/executor.vx)) with the CPU
 driver ([src/exec_cpu.vx](../src/exec_cpu.vx)), the comparisons of
 [src/compare.vx](../src/compare.vx) and the host arrays of [src/arrow.vx](../src/arrow.vx). The
 Apple GPU path comes next.
@@ -134,14 +135,16 @@ the selection. A row group with an empty selection adds nothing.
 ```text
 collect(&mut scan, &mut CpuExecutor {}):            // src/executor.vx
   p = scan.plan(executor.engine())
+  m = scan.file.map()                               // the whole file, read-only
+  w = work_list(p, &m)                              // every page of every planned chunk, checked
   if p has a filter:                                // the filter column is planned first
     for g in p.row_groups (file order):
-      sels[g] = select(decode_chunk(filter column of g), op, constant)
+      sels[g] = select(decode_spans(filter column of g), op, constant)
       if the filter column is output: append gather(values, sels[g]) to its array
   for c in p.output (output order):
     if c is the filter column: take its array from above
     else: out = tensor(count or p.num_rows)
-          for g in p.row_groups: write gather(decode_chunk(c of g), sels[g] or every row) into out
+          for g in p.row_groups: write gather(decode_spans(c of g), sels[g] or every row) into out
   return HostBatch
 ```
 

@@ -38,6 +38,7 @@ driver.
 | F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). Vx#4264. |
 | F18: A tensor from GPU memory dropped outside its scope | A tensor moved from GPU memory to CPU memory with `transfer` stops the program (SIGABRT) when it is dropped after its function returns it, or from a struct field. Worked around by copying it into a host tensor in the same scope. Vx#4267. |
 | F19: A kernel write at an index read from a tensor | A write in a loop of blocks at an index read from a tensor is E6032, even when the host made the indices disjoint. So no threadgroup per page and no scatter: each lane writes at `g * n + l` and finds its work by a search (ENGINES.md, R9). Vx#3450. |
+| F20: A view of a pointer from `?` | `tensor_view_1d` of a pointer that `?` took from a `Result`, passed on but never indexed where it is made, becomes a view of `f32` on the flat code generator. Its MLIR fails to parse and the whole program falls back to the AST code generator. Worked around by naming the pointer's type. Vx#4396. |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices
 
@@ -556,6 +557,31 @@ driver.
   whose elements are all different, which would let the proof accept such writes.
 - **Suggested change:** `Distinct<..>` or a checked "these ranges do not overlap" fact that the
   host establishes before the launch, such as increasing first values with lengths that fit.
+
+### F20. A tensor view of a pointer from `?` gets the wrong element type on the flat path
+
+- **Revision:** `76d91b803741`, found while writing the work list (`src/exec_cpu.vx`,
+  `decode_planned`).
+- **Reproducer:** `repros/view_of_pointer_from_question_mark.vx`:
+
+  ```sh
+  VX_FLAT_DBG=1 scripts/vxc --run repros/view_of_pointer_from_question_mark.vx
+  ```
+
+- **Expected:** prints `7` on the flat path. `address(v)?` gives a `*const u8`, and
+  `tensor_view_1d(p, 4)` is a view of `u8`, which `head(&t)` takes.
+- **Actual:** prints `7`, but only after "program outside the flat subset; using the AST path".
+  The flat code generator makes the view a `memref<?xf32>` and casts it to `memref<?xi8>` for the
+  call; the MLIR does not parse (`vx-opt`: "'memref.cast' op operand type 'memref<?xf32>' and
+  result type 'memref<?xi8>' are cast incompatible"). The flat generator does not report this
+  as a declined function, only as the whole program leaving the flat subset. Indexing the view
+  where it is made (`t[0]`), or naming the pointer's type, keeps the program on the flat path.
+- **Workaround:** name the type: `let p : *const u8 = unsafe { file.range_ptr(..) }?;`.
+  `scripts/test-vx.sh` now prints "outside the flat subset" when a test leaves the flat path, so
+  a test that only passes on the AST path is visible.
+- **Issue:** [Vx#4396](https://github.com/vx-lang/Vx/issues/4396), open. Related to [Vx#4378](https://github.com/vx-lang/Vx/issues/4378), which has a different cause.
+- **Suggested change:** type a `?` expression from its `Result`'s `Ok` type; and report the
+  function whose MLIR fails to parse, as for a declined function.
 
 ## Verification notes
 

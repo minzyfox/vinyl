@@ -12,6 +12,7 @@ import core::result;
 import vinyl::error;
 import vinyl::input;
 import vinyl::scan;
+import vinyl::work;
 
 trait Executor {
   // A `HostBatch` for the CPU driver, a batch in device memory for a GPU driver.
@@ -20,12 +21,16 @@ trait Executor {
   // The engine that `plan` checks the scan against.
   fn engine(self : &Self) -> Engine;
 
-  // Read, decode and filter the planned row groups from `file`, in file order.
-  fn run(self : &mut Self, plan : &ScanPlan, file : &mut LocalFile) -> Result<Self::Output, ParseError>;
+  // Decode and filter the work's row groups from `file`, in file order. Every page of the work
+  // was checked when the work list was made.
+  fn run(self : &mut Self, work : &WorkList, file : &MappedFile) -> Result<Self::Output, ParseError>;
 }
 
-// Plan `s` for `e`'s engine and run it. The result holds every selected row.
+// Plan `s` for `e`'s engine, map the file, walk the planned pages, and run the work. The result
+// holds every selected row. A malformed page fails the scan before any value is decoded.
 pub fn collect<E : Executor>(s : &mut Scan, e : &mut E) -> Result<E::Output, ParseError> {
   let p = s.plan(e.engine())?;
-  return e.run(&p, &mut s.file);
+  let m = s.file.map()?;
+  let w = work_list(p, &m)?;
+  return e.run(&w, &m);
 }
