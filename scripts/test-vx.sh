@@ -37,8 +37,10 @@ for test in "$@"; do
     out=$(printf '%s\n' "$out" | grep -vE '^\[JIT\]')
     if [ $status -eq 0 ]; then
       echo "pass $name ($mode)"
-      if [ "$mode" = flat ] && printf '%s\n' "$out" | grep -qi fallback; then
-        printf '%s\n' "$out" | grep -i fallback | sed 's/^/  /'
+      # A program that leaves the flat path still passes; say so, as it is slower to compile and
+      # usually means a code generator bug (docs/FRICTION.md, F16 and F20).
+      if [ "$mode" = flat ] && printf '%s\n' "$out" | grep -qiE 'fallback|outside the flat subset'; then
+        printf '%s\n' "$out" | grep -iE 'fallback|outside the flat subset' | sed 's/^/  /'
       fi
     else
       echo "FAIL $name ($mode), exit $status"

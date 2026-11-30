@@ -46,23 +46,32 @@ flowchart TB
 
 ## Layer 1: the work list
 
-The page walk of `decode_chunk` ([src/decode.vx](../src/decode.vx)) is here, unchanged in its
-checks ([DECODE.md](DECODE.md#step-1-decode-one-chunk)). It gives data, and decodes nothing.
-`PageSpan` exists; the types above it come with the drivers:
+The page walk ([src/decode.vx](../src/decode.vx), checks in
+[DECODE.md](DECODE.md#step-1-decode-one-chunk)) runs here, once, before any driver. It gives
+data, and decodes nothing. Built in [src/work.vx](../src/work.vx):
 
 ```text
-PageSpan      { body_offset: u64,  // in the chunk's bytes
+PageSpan      { body_offset: u64,  // file offset of the page's values
                 byte_len: u64, num_values: i32,
                 first_value: i32 } // index of the page's first value in the chunk
-ColumnWork    { column: i32, physical_type: i32, chunk: ChunkRange, pages: Vec<PageSpan> }
-RowGroupWork  { row_group: i32, first_row: i64, num_rows: i64, columns: Vec<ColumnWork> }
-WorkList      { row_groups: Vec<RowGroupWork>, predicate: Option<Predicate>, output: Vec<i32> }
+WorkList      { plan: ScanPlan,    // row groups, planned columns and their chunks, predicate, output
+                pages: Vec<Vec<Vec<PageSpan>>> }   // pages[c][g]; read with spans(g, c)
 ```
 
+`collect` makes it: `plan`, then `LocalFile::map` (the whole file, read-only, once), then
+`work_list(plan, &mapped)`, which runs
 `pages_of(chunk : ByteReader, num_values : i64, column : i32) -> Result<Vec<PageSpan>, ParseError>`
-does the walk, including the checks of the chunk as a whole.
-A driver gets the chunk's bytes and its spans. Every span lies inside the bytes and holds exactly
-`num_values * 4` bytes, so a driver needs no bound check of its own.
+over each planned chunk of the mapping, including the checks of the chunk as a whole. It walks in
+the drivers' decode order (planned column 0 through every row group, then the next), so a
+malformed file fails with the error that decoding chunk by chunk would meet first
+(`tests/vx/work.vx` checks this). A driver gets the mapped file and the spans. Every span lies
+inside its chunk and holds exactly `num_values * 4` bytes, so a driver needs no bound check of
+its own. Spans are in file offsets: the CPU driver subtracts the offset of its view of each chunk;
+a GPU driver reads them from its view of the file.
+
+Mapping replaced `read_range` for chunks. On a 64 MiB chunk from the page cache
+(`benchmarks/input_speed.vx`, `-O3`, Apple M2 Pro, medians of 5, three runs), mapping and decoding
+took 12 to 13 ms, and reading and decoding 15 to 17 ms. Disk reads were not measured.
 
 ## Layer 2: element functions
 
@@ -94,17 +103,17 @@ loop over them keeps its checks out (FRICTION F5). A Metal kernel takes them too
 trait Executor {
   fn engine(&self) -> Engine                        // for plan, explain and capabilities
   fn capabilities(&self) -> Capabilities
-  fn run(&mut self, work: &WorkList, input: &mut LocalFile) -> Result<Self::Output, ParseError>
+  fn run(&mut self, work: &WorkList, file: &MappedFile) -> Result<Self::Output, ParseError>
   type Output                                       // HostBatch for the CPU, DeviceBatch for a GPU
 }
 ```
 
 Built so far ([src/executor.vx](../src/executor.vx)): `type Output`, `engine()`, and
-`run(&mut self, plan: &ScanPlan, file: &mut LocalFile)`, with `collect<E : Executor>(&mut Scan,
-&mut E)`. The CPU driver walks each chunk's pages itself, through `decode_chunk`. `WorkList`, with
-the page spans made once on the host, and `capabilities()` come with the GPU driver, which needs
-the spans before its kernels run. Until then `engine_reads` in src/scan.vx is the capability
-table.
+`run(&mut self, work: &WorkList, file: &MappedFile)`, with `collect<E : Executor>(&mut Scan,
+&mut E)`. The CPU driver decodes each chunk's spans with `decode_spans`, through a tensor view
+of the chunk in the mapping, with no copy. `capabilities()` is not on the trait:
+`explain(engine = apple_gpu)` must answer in a build without the GPU driver (R4), so the table
+stays in the core, as `engine_reads` in src/scan.vx, until a driver needs more than a type list.
 
 | | CPU driver (`exec_cpu`) | GPU driver (`exec_gpu`) |
 |---|---|---|
@@ -211,4 +220,8 @@ What this decides:
 2. Done: `arrow` with host arrays, and `exec_cpu`: decode, select and gather. `collect` on CPU
    matches every reference ([DECODE.md](DECODE.md) steps 2 and 3).
 3. `exec_gpu` and device arrays: the same tests on Metal and with `VX_METAL=0`.
+   - Done (3a): the work list on the host, read from one mapping of the file; the CPU driver
+     decodes from it.
+   - Next (3b): a GPU view of the mapped file, transferred once with no copy (E1), and the spans
+     as device tensors.
 4. `batches(engine, memory_budget)`, export to Arrow C, `Auto`.

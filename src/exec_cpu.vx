@@ -1,7 +1,8 @@
 // The CPU driver (docs/ENGINES.md, layer 3; docs/DECODE.md, steps 2 and 3).
 //
-// It loops and places, and decodes nothing by itself: values come from `decode_chunk`, which
-// reads them with the element functions of src/plain.vx, and each comparison is
+// It loops and places, and decodes nothing by itself: values come from `decode_spans`, which
+// reads the work list's pages of each chunk with the element functions of src/plain.vx, through
+// a tensor view of the chunk in the mapped file (no copy). Each comparison is
 // `i32_matches` or `f32_bits_matches` of src/compare.vx. Every engine shares those.
 //
 // The work goes one column at a time, so one decoded chunk is in memory at once, beside the
@@ -13,7 +14,7 @@
 //   2. Decode each output column, in output order, row group by row group, and gather it at the
 //      same rows. The filter column's array from step 1 takes its place in the order.
 //
-// Row order: row groups in file order, then rows in page order. Each chunk is read once.
+// Row order: row groups in file order, then rows in page order. Each chunk is decoded once.
 import core::option;
 import core::result;
 import std::string;
@@ -27,6 +28,7 @@ import vinyl::compare;
 import vinyl::scan;
 import vinyl::arrow;
 import vinyl::executor;
+import vinyl::work;
 
 // The most values of one output column: a `Vec` and a tensor have `i32` lengths
 // (docs/FRICTION.md, F3; docs/ENGINES.md, R8).
@@ -35,13 +37,17 @@ const CPU_MAX_VALUES : i64 = 0x7FFF_FFFF;
 struct CpuExecutor {}
 
 // The values of planned column `c` in row group `g`.
-fn decode_planned(plan : &ScanPlan, file : &mut LocalFile, g : i32, c : i32) -> Result<ColumnValues, ParseError> {
+fn decode_planned(work : &WorkList, file : &MappedFile, g : i32, c : i32) -> Result<ColumnValues, ParseError> {
+  let plan = work.plan();
   let range = plan.row_groups.get_ref(g).chunks.get(c);
   let pc = plan.columns.get_ref(c);
-  let bytes = file.read_range(range.offset, range.len)?;
-  // `bytes` outlives the reader, and nothing changes it.
-  let chunk = unsafe { vec_reader(&bytes, range.offset) };
-  return decode_chunk(chunk, range.num_values, pc.physical_type, pc.column);
+  // `file` outlives the view, which is dropped when this function returns.
+  // The type is named: the flat code generator types the view as `f32` without it (F20).
+  let p : *const u8 = unsafe { file.range_ptr(range.offset, range.len) }?;
+  let bytes = unsafe { tensor_view_1d(p, range.len as i64) };
+  return Result<ColumnValues, ParseError>::Ok(
+  decode_spans(&bytes, range.offset, work.spans(g, c), range.num_values, pc.physical_type)
+  );
 }
 
 // The rows of `v` where `v[i] op c` holds, ascending.
@@ -146,7 +152,8 @@ struct Filtered {
 }
 
 // Step 1: decode the filter column, planned column 0, and choose the rows.
-fn filter_rows(plan : &ScanPlan, file : &mut LocalFile, p : Predicate, output : bool) -> Result<Filtered, ParseError> {
+fn filter_rows(work : &WorkList, file : &MappedFile, p : Predicate, output : bool) -> Result<Filtered, ParseError> {
+  let plan = work.plan();
   let op = op_code(p.op);
   let mut sels = Vec<Vec<i32>>::new();
   let mut ints = Vec<i32>::new();
@@ -154,7 +161,7 @@ fn filter_rows(plan : &ScanPlan, file : &mut LocalFile, p : Predicate, output : 
   let mut count : i64 = 0;
   let mut g : i32 = 0;
   while g < plan.row_groups.len() {
-    let values = decode_planned(plan, file, g, p.column)?;
+    let values = decode_planned(work, file, g, p.column)?;
     let mut sel = Vec<i32>::new();
     match values {
       ColumnValues::Int32(v) => {
@@ -247,7 +254,8 @@ fn place_u32(out : &mut Tensor<u32, [?]>, len : i32, at : i32, v : &Vec<u32>, se
 // every row when `all`, straight into a tensor of `n` values. `n` is exact: step 1 counted the
 // selected rows, and `plan` checked that every chunk holds its row group's `num_rows`, which add
 // up to the file's.
-fn gather_column(plan : &ScanPlan, file : &mut LocalFile, c : i32, sels : &Vec<Vec<i32>>, all : bool, n : i64) -> Result<HostArray, ParseError> {
+fn gather_column(work : &WorkList, file : &MappedFile, c : i32, sels : &Vec<Vec<i32>>, all : bool, n : i64) -> Result<HostArray, ParseError> {
+  let plan = work.plan();
   if n > CPU_MAX_VALUES {
     return Result<HostArray, ParseError>::Err(too_many(plan, 0, c));
   }
@@ -260,7 +268,7 @@ fn gather_column(plan : &ScanPlan, file : &mut LocalFile, c : i32, sels : &Vec<V
   let mut g : i32 = 0;
   while g < plan.row_groups.len() {
     let sel = if all { &none } else { sels.get_ref(g) };
-    let values = decode_planned(plan, file, g, c)?;
+    let values = decode_planned(work, file, g, c)?;
     match values {
       ColumnValues::Int32(v) => {
         at = place_i32(&mut ints, len, at, &v, sel, all);
@@ -297,7 +305,8 @@ impl Executor for CpuExecutor {
     return Engine::Cpu;
   }
 
-  fn run(self : &mut CpuExecutor, plan : &ScanPlan, file : &mut LocalFile) -> Result<HostBatch, ParseError> {
+  fn run(self : &mut CpuExecutor, work : &WorkList, file : &MappedFile) -> Result<HostBatch, ParseError> {
+    let plan = work.plan();
     let mut filtered = Filtered {
       sels: Vec<Vec<i32>>::new(), count: plan.num_rows, array: Option<HostArray>::None()
     };
@@ -305,7 +314,7 @@ impl Executor for CpuExecutor {
     let mut filter_column : i32 = -1;
     match plan.predicate {
       Option<Predicate>::Some(p) => {
-        filtered = filter_rows(plan, file, p, is_output(plan.columns.get_ref(p.column).role))?;
+        filtered = filter_rows(work, file, p, is_output(plan.columns.get_ref(p.column).role))?;
         filter_column = p.column;
         all = false;
       }
@@ -327,7 +336,7 @@ impl Executor for CpuExecutor {
           }
         }
       } else {
-        let a = gather_column(plan, file, c, &filtered.sels, all, filtered.count)?;
+        let a = gather_column(work, file, c, &filtered.sels, all, filtered.count)?;
         let _pushed = arrays.push(a);
       }
       k += 1;

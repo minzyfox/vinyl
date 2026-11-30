@@ -6,3 +6,6 @@ __pycache__/
 
 # Pinned external Parquet corpus
 /.parquet-testing/
+
+# Scratch files that the benchmarks write and remove
+/benchmarks/*.tmp
