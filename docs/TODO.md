@@ -257,7 +257,7 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
         wide footer now, and `scan_parquet` with a projection and a filter on the
         initial-scope fixtures once pages decode. Record versions, hardware and medians in
         [THRIFT.md](THRIFT.md#measurements), and later in the milestone benchmarks below.
-- [ ] Study cuDF's Parquet reader before GPU page decoding is designed. Polars' GPU engine
+- [x] Study cuDF's Parquet reader before GPU page decoding is designed. Polars' GPU engine
       hands the plan to `cudf_polars` (in the RAPIDS cuDF repository), which reads Parquet with
       libcudf, so `polars-parquet` has no GPU path to learn from
       ([polars.md](references/polars.md)). Write `docs/references/cudf.md` with the same
@@ -266,6 +266,9 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
       how `cudf_polars` decides what the GPU supports. Note that Polars falls back to CPU
       silently unless `raise_on_fail=True`; Vinyl's forced GPU mode must report instead. Pin
       the revision read, and record what carries over to Metal.
+      [cudf.md](references/cudf.md), read at `5f02c053`. Its
+      [section 11](references/cudf.md#11-what-vinyl-can-adopt) maps each idea to a step of
+      ENGINES.md's order of work.
 - [ ] Decode the supported pages into typed columns on CPU and Apple GPU.
       CPU metadata parsing is shared. GPU value decoding must actually use Metal.
       The plan is in [DECODE.md](DECODE.md).

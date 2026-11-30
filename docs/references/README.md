@@ -8,6 +8,7 @@ item that needs it comes up, and record it there.
 |---|---|---|---|
 | Hardwood | Java | [hardwood.md](hardwood.md) | `be02397a` (2026-11-11) |
 | Polars (`polars-parquet`, `polars-stream`) | Rust | [polars.md](polars.md) | `4ba28fb5` (2026-11-27) |
+| cuDF (`libcudf` Parquet reader, `cudf_polars`) | C++/CUDA, Python | [cudf.md](cudf.md) | `5f02c053` (2026-11-30) |
 
 Candidates to add: arrow-rs (`parquet` crate), DuckDB, Arrow C++.
 
