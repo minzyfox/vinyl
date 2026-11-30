@@ -1,0 +1,42 @@
+// Whether one value passes a comparison (docs/ENGINES.md, layer 2).
+//
+// Each function is the one definition of what `value op constant` means, and every engine calls
+// it: the CPU driver in a loop, a GPU kernel for each lane. The operator is a code (`OP_EQ` ..
+// `OP_GE`), not the scan's `CompareOp`, so the functions take only scalars and a kernel can call
+// them. `op_code` in src/scan.vx gives the code of a `CompareOp`.
+import vinyl::float_compare;
+
+const OP_EQ : i32 = 0;
+const OP_NE : i32 = 1;
+const OP_LT : i32 = 2;
+const OP_LE : i32 = 3;
+const OP_GT : i32 = 4;
+const OP_GE : i32 = 5;
+
+// `v op c`, as signed 32-bit integers. An unknown code matches nothing.
+pub fn i32_matches(v : i32, op : i32, c : i32) on Topology::Any -> bool
+ensures writes_only()
+{
+  if op == OP_EQ { return v == c; }
+  if op == OP_NE { return v != c; }
+  if op == OP_LT { return v < c; }
+  if op == OP_LE { return v <= c; }
+  if op == OP_GT { return v > c; }
+  if op == OP_GE { return v >= c; }
+  return false;
+}
+
+// `bits op c` under IEEE rules, on the encoded bits of two FLOAT values (src/float_compare.vx):
+// a NaN is unordered, so only `!=` holds for it, and -0 equals +0. An unknown code matches
+// nothing.
+pub fn f32_bits_matches(bits : u32, op : i32, c : u32) on Topology::Any -> bool
+ensures writes_only()
+{
+  if op == OP_EQ { return f32_bits_eq(bits, c); }
+  if op == OP_NE { return f32_bits_ne(bits, c); }
+  if op == OP_LT { return f32_bits_lt(bits, c); }
+  if op == OP_LE { return f32_bits_le(bits, c); }
+  if op == OP_GT { return f32_bits_gt(bits, c); }
+  if op == OP_GE { return f32_bits_ge(bits, c); }
+  return false;
+}

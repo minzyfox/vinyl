@@ -1,0 +1,334 @@
+// The CPU driver (docs/ENGINES.md, layer 3; docs/DECODE.md, steps 2 and 3).
+//
+// It loops and places, and decodes nothing by itself: values come from `decode_chunk`, which
+// reads them with the element functions of src/plain.vx, and each comparison is
+// `i32_matches` or `f32_bits_matches` of src/compare.vx. Every engine shares those.
+//
+// The work goes one column at a time, so one decoded chunk is in memory at once, beside the
+// selections and the output:
+//
+//   1. With a filter, decode the filter column (planned first) of each row group, and keep the
+//      row numbers inside the row group where the comparison holds. When the filter column is
+//      output, gather it at those rows in the same pass.
+//   2. Decode each output column, in output order, row group by row group, and gather it at the
+//      same rows. The filter column's array from step 1 takes its place in the order.
+//
+// Row order: row groups in file order, then rows in page order. Each chunk is read once.
+import core::option;
+import core::result;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::bytes;
+import vinyl::input;
+import vinyl::metadata;
+import vinyl::decode;
+import vinyl::compare;
+import vinyl::scan;
+import vinyl::arrow;
+import vinyl::executor;
+
+// The most values of one output column: a `Vec` and a tensor have `i32` lengths
+// (docs/FRICTION.md, F3; docs/ENGINES.md, R8).
+const CPU_MAX_VALUES : i64 = 0x7FFF_FFFF;
+
+struct CpuExecutor {}
+
+// The values of planned column `c` in row group `g`.
+fn decode_planned(plan : &ScanPlan, file : &mut LocalFile, g : i32, c : i32) -> Result<ColumnValues, ParseError> {
+  let range = plan.row_groups.get_ref(g).chunks.get(c);
+  let pc = plan.columns.get_ref(c);
+  let bytes = file.read_range(range.offset, range.len)?;
+  // `bytes` outlives the reader, and nothing changes it.
+  let chunk = unsafe { vec_reader(&bytes, range.offset) };
+  return decode_chunk(chunk, range.num_values, pc.physical_type, pc.column);
+}
+
+// The rows of `v` where `v[i] op c` holds, ascending.
+fn select_i32(v : &Vec<i32>, op : i32, c : i32) -> Vec<i32> {
+  let mut sel = Vec<i32>::new();
+  let mut i : i32 = 0;
+  while i < v.len() {
+    if i32_matches(v.get(i), op, c) {
+      let _pushed = sel.push(i);
+    }
+    i += 1;
+  }
+  return sel;
+}
+
+fn select_f32_bits(v : &Vec<u32>, op : i32, c : u32) -> Vec<i32> {
+  let mut sel = Vec<i32>::new();
+  let mut i : i32 = 0;
+  while i < v.len() {
+    if f32_bits_matches(v.get(i), op, c) {
+      let _pushed = sel.push(i);
+    }
+    i += 1;
+  }
+  return sel;
+}
+
+// Append `v` to `out` at the rows of `sel`. Step 1 uses this for an output filter column, whose
+// length is known only once every row group is filtered.
+fn gather_i32(out : &mut Vec<i32>, v : &Vec<i32>, sel : &Vec<i32>) -> void {
+  let mut k : i32 = 0;
+  while k < sel.len() {
+    let _pushed = out.push(v.get(sel.get(k)));
+    k += 1;
+  }
+}
+
+fn gather_u32(out : &mut Vec<u32>, v : &Vec<u32>, sel : &Vec<i32>) -> void {
+  let mut k : i32 = 0;
+  while k < sel.len() {
+    let _pushed = out.push(v.get(sel.get(k)));
+    k += 1;
+  }
+}
+
+// An output column would reach 2^31 values.
+fn too_many(plan : &ScanPlan, g : i32, c : i32) -> ParseError {
+  let range = plan.row_groups.get_ref(g).chunks.get(c);
+  let mut e = parse_error(ErrorKind::Unsupported, range.offset, "an output column of 2^31 values or more");
+  e.column = Option<i32>::Some(plan.columns.get_ref(c).column);
+  return e;
+}
+
+fn is_output(role : ColumnRole) -> bool {
+  match role {
+    ColumnRole::FilterOnly() => {
+      return false;
+    }
+    ColumnRole::Output() => {
+      return true;
+    }
+    ColumnRole::OutputAndFilter() => {
+      return true;
+    }
+  }
+}
+
+// The constant of an INT32 filter. `plan` checked that the constant fits the column.
+fn int_constant(v : Constant) -> i32 {
+  match v {
+    Constant::Int32(k) => {
+      return k;
+    }
+    Constant::Float32Bits(_b) => {
+      panic("the plan admitted a FLOAT constant for an INT32 column");
+    }
+  }
+  return 0;
+}
+
+fn float_constant(v : Constant) -> u32 {
+  match v {
+    Constant::Float32Bits(b) => {
+      return b;
+    }
+    Constant::Int32(_i) => {
+      panic("the plan admitted an INT32 constant for a FLOAT column");
+    }
+  }
+  return 0u32;
+}
+
+// The rows that pass the filter, and the filter column's array when it is output.
+struct Filtered {
+  // The selected rows of each row group, inside the row group, ascending.
+  sels : Vec<Vec<i32>>,
+  count : i64,
+  array : Option<HostArray>,
+}
+
+// Step 1: decode the filter column, planned column 0, and choose the rows.
+fn filter_rows(plan : &ScanPlan, file : &mut LocalFile, p : Predicate, output : bool) -> Result<Filtered, ParseError> {
+  let op = op_code(p.op);
+  let mut sels = Vec<Vec<i32>>::new();
+  let mut ints = Vec<i32>::new();
+  let mut bits = Vec<u32>::new();
+  let mut count : i64 = 0;
+  let mut g : i32 = 0;
+  while g < plan.row_groups.len() {
+    let values = decode_planned(plan, file, g, p.column)?;
+    let mut sel = Vec<i32>::new();
+    match values {
+      ColumnValues::Int32(v) => {
+        sel = select_i32(&v, op, int_constant(p.value));
+        if output {
+          gather_i32(&mut ints, &v, &sel);
+        }
+      }
+      ColumnValues::Float32Bits(v) => {
+        sel = select_f32_bits(&v, op, float_constant(p.value));
+        if output {
+          gather_u32(&mut bits, &v, &sel);
+        }
+      }
+    }
+    count += i64::from(sel.len());
+    if count > CPU_MAX_VALUES {
+      return Result<Filtered, ParseError>::Err(too_many(plan, g, p.column));
+    }
+    let _pushed = sels.push(sel);
+    g += 1;
+  }
+  let mut array = Option<HostArray>::None();
+  if output {
+    if plan.columns.get_ref(p.column).physical_type == TYPE_INT32 {
+      array = Option<HostArray>::Some(HostArray::Int32(host_int32_array(&ints)));
+    } else {
+      array = Option<HostArray>::Some(HostArray::Float32(host_float32_array(&bits)));
+    }
+  }
+  return Result<Filtered, ParseError>::Ok(Filtered {
+    sels: sels, count: count, array: array
+  });
+}
+
+// Write `v` into `out`, a tensor of `len` values, from row `at`, at the rows of `sel`, or every
+// row when `all`. Returns the row after the last one written. Tensor writes are not bounds-checked,
+// so the room is checked before any row is written.
+fn place_i32(out : &mut Tensor<i32, [?]>, len : i32, at : i32, v : &Vec<i32>, sel : &Vec<i32>, all : bool) -> i32 {
+  let rows = if all { v.len() } else { sel.len() };
+  if rows > len - at {
+    panic("place: more rows than the tensor holds");
+  }
+  let mut o = at;
+  if all {
+    let mut i : i32 = 0;
+    while i < v.len() {
+      out[o] = v.get(i);
+      o += 1;
+      i += 1;
+    }
+    return o;
+  }
+  let mut k : i32 = 0;
+  while k < sel.len() {
+    out[o] = v.get(sel.get(k));
+    o += 1;
+    k += 1;
+  }
+  return o;
+}
+
+fn place_u32(out : &mut Tensor<u32, [?]>, len : i32, at : i32, v : &Vec<u32>, sel : &Vec<i32>, all : bool) -> i32 {
+  let rows = if all { v.len() } else { sel.len() };
+  if rows > len - at {
+    panic("place: more rows than the tensor holds");
+  }
+  let mut o = at;
+  if all {
+    let mut i : i32 = 0;
+    while i < v.len() {
+      out[o] = v.get(i);
+      o += 1;
+      i += 1;
+    }
+    return o;
+  }
+  let mut k : i32 = 0;
+  while k < sel.len() {
+    out[o] = v.get(sel.get(k));
+    o += 1;
+    k += 1;
+  }
+  return o;
+}
+
+// Step 2: decode planned column `c` of every row group, and write it at the rows of `sels`, or at
+// every row when `all`, straight into a tensor of `n` values. `n` is exact: step 1 counted the
+// selected rows, and `plan` checked that every chunk holds its row group's `num_rows`, which add
+// up to the file's.
+fn gather_column(plan : &ScanPlan, file : &mut LocalFile, c : i32, sels : &Vec<Vec<i32>>, all : bool, n : i64) -> Result<HostArray, ParseError> {
+  if n > CPU_MAX_VALUES {
+    return Result<HostArray, ParseError>::Err(too_many(plan, 0, c));
+  }
+  let len = n as i32;
+  let is_int = plan.columns.get_ref(c).physical_type == TYPE_INT32;
+  let mut ints = Tensor<i32, [?]>::new([if is_int { len } else { 0 }]);
+  let mut bits = Tensor<u32, [?]>::new([if is_int { 0 } else { len }]);
+  let none = Vec<i32>::new();
+  let mut at : i32 = 0;
+  let mut g : i32 = 0;
+  while g < plan.row_groups.len() {
+    let sel = if all { &none } else { sels.get_ref(g) };
+    let values = decode_planned(plan, file, g, c)?;
+    match values {
+      ColumnValues::Int32(v) => {
+        at = place_i32(&mut ints, len, at, &v, sel, all);
+      }
+      ColumnValues::Float32Bits(v) => {
+        at = place_u32(&mut bits, len, at, &v, sel, all);
+      }
+    }
+    g += 1;
+  }
+  if at != len {
+    panic("gather_column: the rows written are not the rows counted");
+  }
+  if is_int {
+    return Result<HostArray, ParseError>::Ok(HostArray::Int32(HostInt32Array {
+      values: ints, len: len
+    }));
+  }
+  return Result<HostArray, ParseError>::Ok(HostArray::Float32(HostFloat32Array {
+    values: bits, len: len
+  }));
+}
+
+fn copy_string(s : &String) -> String {
+  let mut out = String::new();
+  out.push_str(s);
+  return out;
+}
+
+impl Executor for CpuExecutor {
+  type Output = HostBatch;
+
+  fn engine(self : &CpuExecutor) -> Engine {
+    return Engine::Cpu;
+  }
+
+  fn run(self : &mut CpuExecutor, plan : &ScanPlan, file : &mut LocalFile) -> Result<HostBatch, ParseError> {
+    let mut filtered = Filtered {
+      sels: Vec<Vec<i32>>::new(), count: plan.num_rows, array: Option<HostArray>::None()
+    };
+    let mut all = true;
+    let mut filter_column : i32 = -1;
+    match plan.predicate {
+      Option<Predicate>::Some(p) => {
+        filtered = filter_rows(plan, file, p, is_output(plan.columns.get_ref(p.column).role))?;
+        filter_column = p.column;
+        all = false;
+      }
+      Option<Predicate>::None() => {}
+    }
+    let mut names = Vec<String>::new();
+    let mut arrays = Vec<HostArray>::new();
+    let mut k : i32 = 0;
+    while k < plan.output.len() {
+      let c = plan.output.get(k);
+      let _named = names.push(copy_string(&plan.columns.get_ref(c).name));
+      if c == filter_column {
+        match filtered.array.take() {
+          Option<HostArray>::Some(a) => {
+            let _pushed = arrays.push(a);
+          }
+          Option<HostArray>::None() => {
+            panic("run: the filter column is output twice");
+          }
+        }
+      } else {
+        let a = gather_column(plan, file, c, &filtered.sels, all, filtered.count)?;
+        let _pushed = arrays.push(a);
+      }
+      k += 1;
+    }
+    return Result<HostBatch, ParseError>::Ok(HostBatch {
+      names: names, arrays: arrays, num_rows: filtered.count
+    });
+  }
+}

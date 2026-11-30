@@ -1,0 +1,31 @@
+// How the scan core reaches a driver (docs/ENGINES.md, layer 3, rule R4).
+//
+//   let mut s = scan(files, &path)?;
+//   s.select(names);
+//   let batch = collect(&mut s, &mut CpuExecutor {})?;   // a HostBatch
+//
+// The core declares the trait and each driver implements it, so the core never names a device
+// and compiles in every build. The caller chooses the driver; a driver never hands the work to
+// another. `collect` plans the scan for the driver's engine, so a feature that the engine does
+// not read is refused as `Unsupported` before any page is read.
+import core::result;
+import vinyl::error;
+import vinyl::input;
+import vinyl::scan;
+
+trait Executor {
+  // A `HostBatch` for the CPU driver, a batch in device memory for a GPU driver.
+  type Output;
+
+  // The engine that `plan` checks the scan against.
+  fn engine(self : &Self) -> Engine;
+
+  // Read, decode and filter the planned row groups from `file`, in file order.
+  fn run(self : &mut Self, plan : &ScanPlan, file : &mut LocalFile) -> Result<Self::Output, ParseError>;
+}
+
+// Plan `s` for `e`'s engine and run it. The result holds every selected row.
+pub fn collect<E : Executor>(s : &mut Scan, e : &mut E) -> Result<E::Output, ParseError> {
+  let p = s.plan(e.engine())?;
+  return e.run(&p, &mut s.file);
+}

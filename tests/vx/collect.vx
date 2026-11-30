@@ -1,0 +1,311 @@
+// Checks `collect` on the CPU (src/executor.vx, src/exec_cpu.vx; docs/DECODE.md, steps 2 and 3).
+//
+// For each of the four fixtures in scope, it collects every column, a projection in reverse
+// order, and every comparison operator against INT32 and FLOAT edge constants, with the filter
+// column both output and filter only. The expected rows come from the values that
+// scripts/generate-parquet-fixtures.py writes (`INTS[i % 8]`, `FLOAT_BITS[i % 18]`) and the
+// language's own `i32` and `f32` operators, so the oracle shares no code with src/compare.vx.
+// Then a request the plan refuses is refused by `collect` too, before any page is read.
+// tests/vx/collect_reference.vx compares with the pyarrow references. Run with
+// scripts/test-vx.sh. It prints "collect: ok".
+import core::num;
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::compare;
+import vinyl::scan;
+import vinyl::arrow;
+import vinyl::executor;
+import vinyl::exec_cpu;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn text(s : *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+fn names1(a : *const i8) -> Vec<String> {
+  let mut v = Vec<String>::new();
+  let _a = v.push(text(a));
+  return v;
+}
+
+fn names2(a : *const i8, b : *const i8) -> Vec<String> {
+  let mut v = Vec<String>::new();
+  let _a = v.push(text(a));
+  let _b = v.push(text(b));
+  return v;
+}
+
+// The values that scripts/generate-parquet-fixtures.py writes in row `i` of every fixture.
+fn fixture_id(i : i64) -> i32 {
+  let k = i % 8;
+  if k == 0 { return 0; }
+  if k == 1 { return -1; }
+  if k == 2 { return 2147483647; }
+  if k == 3 { return -2147483647 - 1; }
+  if k == 4 { return 7; }
+  if k == 5 { return 42; }
+  if k == 6 { return -17; }
+  return 256;
+}
+
+fn fixture_bits(i : i64) -> u32 {
+  let k = i % 18;
+  if k == 0 { return 0u32; }
+  if k == 1 { return 0x8000_0000u32; }
+  if k == 2 { return 1u32; }
+  if k == 3 { return 0x8000_0001u32; }
+  if k == 4 { return 0x007F_FFFFu32; }
+  if k == 5 { return 0x807F_FFFFu32; }
+  if k == 6 { return 0x0080_0000u32; }
+  if k == 7 { return 0x8080_0000u32; }
+  if k == 8 { return 0x3F80_0000u32; }
+  if k == 9 { return 0xBF80_0000u32; }
+  if k == 10 { return 0x41A0_0000u32; }
+  if k == 11 { return 0x41A8_0000u32; }
+  if k == 12 { return 0x7F7F_FFFFu32; }
+  if k == 13 { return 0xFF7F_FFFFu32; }
+  if k == 14 { return 0x7F80_0000u32; }
+  if k == 15 { return 0xFF80_0000u32; }
+  if k == 16 { return 0x7FC0_0001u32; }
+  return 0xFFC0_0042u32;
+}
+
+fn op_of(code : i32) -> CompareOp {
+  if code == OP_EQ { return CompareOp::Eq; }
+  if code == OP_NE { return CompareOp::Ne; }
+  if code == OP_LT { return CompareOp::Lt; }
+  if code == OP_LE { return CompareOp::Le; }
+  if code == OP_GT { return CompareOp::Gt; }
+  return CompareOp::Ge;
+}
+
+fn i32_op(a : i32, op : i32, b : i32) -> bool {
+  if op == OP_EQ { return a == b; }
+  if op == OP_NE { return a != b; }
+  if op == OP_LT { return a < b; }
+  if op == OP_LE { return a <= b; }
+  if op == OP_GT { return a > b; }
+  return a >= b;
+}
+
+fn f32_op(a : f32, op : i32, b : f32) -> bool {
+  if op == OP_EQ { return a == b; }
+  if op == OP_NE { return a != b; }
+  if op == OP_LT { return a < b; }
+  if op == OP_LE { return a <= b; }
+  if op == OP_GT { return a > b; }
+  return a >= b;
+}
+
+fn open(files : &Files, path : *const i8) -> Scan {
+  match scan(files, &text(path)) {
+    Result<Scan, ParseError>::Ok(s) => {
+      return s;
+    }
+    Result<Scan, ParseError>::Err(_e) => {
+      panic("a fixture does not open");
+    }
+  }
+}
+
+fn run(s : &mut Scan) -> HostBatch {
+  let mut cpu = CpuExecutor {};
+  match collect(s, &mut cpu) {
+    Result<HostBatch, ParseError>::Ok(b) => {
+      return b;
+    }
+    Result<HostBatch, ParseError>::Err(_e) => {
+      panic("collect failed on a fixture in scope");
+    }
+  }
+}
+
+// Column `k` of `b` is called `name` and holds the fixture's values at the file rows `rows`.
+fn column_is(b : &HostBatch, k : i32, name : *const i8, rows : &Vec<i64>) -> void {
+  check(b.names.get_ref(k).eq(&text(name)), "an output column has the wrong name or place");
+  match b.arrays.get_ref(k) {
+    HostArray::Int32(a) => {
+      check(a.len == rows.len(), "an INT32 output column has the wrong length");
+      let mut i : i32 = 0;
+      while i < a.len {
+        check(a.values[i] == fixture_id(rows.get(i)), "an INT32 output value differs");
+        i += 1;
+      }
+    }
+    HostArray::Float32(a) => {
+      check(a.len == rows.len(), "a FLOAT output column has the wrong length");
+      let mut i : i32 = 0;
+      while i < a.len {
+        check(a.values[i] == fixture_bits(rows.get(i)), "a FLOAT output value differs");
+        i += 1;
+      }
+    }
+  }
+}
+
+fn every_row(n : i64) -> Vec<i64> {
+  let mut rows = Vec<i64>::new();
+  let mut i : i64 = 0;
+  while i < n {
+    let _pushed = rows.push(i);
+    i += 1;
+  }
+  return rows;
+}
+
+// Every column, then a projection in reverse order.
+fn collects_columns(files : &Files, path : *const i8, n : i64) -> void {
+  let rows = every_row(n);
+  let mut s = open(files, path);
+  let b = run(&mut s);
+  check(b.num_rows == n && b.num_columns() == 2, "collect of every column has the wrong shape");
+  column_is(&b, 0, "id", &rows);
+  column_is(&b, 1, "value", &rows);
+
+  let mut s2 = open(files, path);
+  s2.select(names2("value", "id"));
+  let b2 = run(&mut s2);
+  check(b2.num_rows == n && b2.num_columns() == 2, "a reversed projection has the wrong shape");
+  column_is(&b2, 0, "value", &rows);
+  column_is(&b2, 1, "id", &rows);
+}
+
+// `id op c`, with `id` for the filter only: the output is `value` alone.
+fn filters_ints(files : &Files, path : *const i8, n : i64, op : i32, c : i32) -> void {
+  let mut rows = Vec<i64>::new();
+  let mut i : i64 = 0;
+  while i < n {
+    if i32_op(fixture_id(i), op, c) {
+      let _pushed = rows.push(i);
+    }
+    i += 1;
+  }
+  let mut s = open(files, path);
+  s.select(names1("value"));
+  s.filter(compare(text("id"), op_of(op), int32(c)));
+  let b = run(&mut s);
+  check(b.num_rows == i64::from(rows.len()) && b.num_columns() == 1, "an INT32 filter has the wrong shape");
+  column_is(&b, 0, "value", &rows);
+}
+
+// `value op c`, with `value` output as well: the output is `id` and `value`.
+fn filters_floats(files : &Files, path : *const i8, n : i64, op : i32, c : u32) -> void {
+  let mut rows = Vec<i64>::new();
+  let mut i : i64 = 0;
+  while i < n {
+    if f32_op(f32::from_bits(fixture_bits(i)), op, f32::from_bits(c)) {
+      let _pushed = rows.push(i);
+    }
+    i += 1;
+  }
+  let mut s = open(files, path);
+  s.filter(compare(text("value"), op_of(op), float32_bits(c)));
+  let b = run(&mut s);
+  check(b.num_rows == i64::from(rows.len()) && b.num_columns() == 2, "a FLOAT filter has the wrong shape");
+  column_is(&b, 0, "id", &rows);
+  column_is(&b, 1, "value", &rows);
+}
+
+fn int_constants() -> Vec<i32> {
+  let mut v = Vec<i32>::new();
+  let _a = v.push(-2147483647 - 1);
+  let _b = v.push(-17);
+  let _c = v.push(0);
+  let _d = v.push(42);
+  let _e = v.push(2147483647);
+  return v;
+}
+
+fn float_constants() -> Vec<u32> {
+  let mut v = Vec<u32>::new();
+  let _a = v.push(0u32);
+  let _b = v.push(0x8000_0000u32);
+  let _c = v.push(1u32);
+  let _d = v.push(0x41A0_0000u32);
+  let _e = v.push(0x7F80_0000u32);
+  let _f = v.push(0xFF80_0000u32);
+  let _g = v.push(0x7FC0_0001u32);
+  return v;
+}
+
+// Returns the number of scans collected.
+fn collects_fixture(files : &Files, path : *const i8, n : i64) -> i32 {
+  collects_columns(files, path, n);
+  let ints = int_constants();
+  let floats = float_constants();
+  let mut scans : i32 = 2;
+  let mut op : i32 = OP_EQ;
+  while op <= OP_GE {
+    let mut i : i32 = 0;
+    while i < ints.len() {
+      filters_ints(files, path, n, op, ints.get(i));
+      scans += 1;
+      i += 1;
+    }
+    let mut j : i32 = 0;
+    while j < floats.len() {
+      filters_floats(files, path, n, op, floats.get(j));
+      scans += 1;
+      j += 1;
+    }
+    op += 1;
+  }
+  return scans;
+}
+
+// `collect` refuses what `plan` refuses, with the same kind.
+fn refuses_like_plan(s : &mut Scan, what : *const i8) -> void {
+  let mut want : i32 = -1;
+  match s.plan(Engine::Cpu) {
+    Result<ScanPlan, ParseError>::Ok(_p) => {
+      panic(what);
+    }
+    Result<ScanPlan, ParseError>::Err(e) => {
+      want = error_kind_code(e.kind);
+    }
+  }
+  let mut cpu = CpuExecutor {};
+  match collect(s, &mut cpu) {
+    Result<HostBatch, ParseError>::Ok(_b) => {
+      panic(what);
+    }
+    Result<HostBatch, ParseError>::Err(e) => {
+      check(error_kind_code(e.kind) == want, what);
+    }
+  }
+}
+
+fn refuses(files : &Files) -> void {
+  let mut a = open(files, "fixtures/generated/unsupported/mixed.parquet");
+  a.select(names1("big"));
+  refuses_like_plan(&mut a, "collect of an INT64 column");
+
+  let mut b = open(files, "fixtures/generated/edges.parquet");
+  b.filter(compare(text("id"), CompareOp::Gt, float32(1.0f32)));
+  refuses_like_plan(&mut b, "collect with a FLOAT constant for an INT32 column");
+
+  let mut c = open(files, "fixtures/generated/malformed/truncated_payload.parquet");
+  refuses_like_plan(&mut c, "collect of a chunk cut inside its pages");
+}
+
+fn main(root : Root) -> i32 {
+  let files = &root.files;
+  let per_fixture = 2 + 6 * (5 + 7);
+  check(collects_fixture(files, "fixtures/generated/empty.parquet", 0) == per_fixture, "empty");
+  check(collects_fixture(files, "fixtures/generated/single.parquet", 1) == per_fixture, "single");
+  check(collects_fixture(files, "fixtures/generated/edges.parquet", 36) == per_fixture, "edges");
+  check(collects_fixture(files, "fixtures/generated/multi_page_groups.parquet", 1025) == per_fixture,
+  "multi_page_groups");
+  refuses(files);
+  println!("collect: ok");
+  return 0;
+}

@@ -6,11 +6,14 @@ values into one array per column, select rows with the filter, and collect them 
 [ENGINES.md](ENGINES.md) splits this work into layers, so that the GPU and later devices reuse
 it: the page walk below becomes layer 1, and the word decode and comparisons become layer 2.
 
-Status: step 1 (chunk decode) is done: `decode_chunk` in [src/decode.vx](../src/decode.vx),
-tested by [tests/vx/decode.vx](../tests/vx/decode.vx). It is split into the layers of
-ENGINES.md: `pages_of` does the page walk below and decodes nothing, and the element functions
-`plain_i32_at` / `plain_u32_at` ([src/plain.vx](../src/plain.vx)) read each value. Steps 2 and 3 are planned. The Apple GPU path
-comes after them.
+Status: steps 1 to 3 are done on the CPU. Step 1 is `decode_chunk` in
+[src/decode.vx](../src/decode.vx), tested by [tests/vx/decode.vx](../tests/vx/decode.vx). It is
+split into the layers of ENGINES.md: `pages_of` does the page walk below and decodes nothing,
+and the element functions `plain_i32_at` / `plain_u32_at` ([src/plain.vx](../src/plain.vx)) read
+each value. Steps 2 and 3 are `collect` ([src/executor.vx](../src/executor.vx)) with the CPU
+driver ([src/exec_cpu.vx](../src/exec_cpu.vx)), the comparisons of
+[src/compare.vx](../src/compare.vx) and the host arrays of [src/arrow.vx](../src/arrow.vx). The
+Apple GPU path comes next.
 
 ## Scope
 
@@ -29,27 +32,30 @@ column at plan time. `check_page` refuses each page that is not a V1 `PLAIN` dat
 
 ```mermaid
 flowchart LR
-  P[ScanPlan] --> RG{{for each row group}}
-  RG --> C{{for each planned column}}
-  C --> R["read_range(chunk)<br/>one read per chunk"]
-  R --> W["walk pages<br/>header, check, copy"]
-  W --> V["ColumnValues<br/>Int32 or Float32Bits"]
-  V --> F["filter column:<br/>selection = rows where op holds"]
-  F --> G["gather output columns<br/>at the selected rows"]
-  G --> T["append to Table<br/>row groups in file order"]
+  P[ScanPlan] --> F{{"1. filter column,<br/>each row group"}}
+  F --> S["selection per row group<br/>= rows where op holds"]
+  S --> O{{"2. each output column<br/>in output order"}}
+  O --> RG{{"each row group<br/>in file order"}}
+  RG --> R["read_range(chunk)<br/>then walk pages, decode"]
+  R --> G["gather at the<br/>row group's selection"]
+  G --> A["HostArray<br/>in the HostBatch"]
 ```
 
 A required column has no levels, so row `i` of a row group is value `i` of every chunk in it.
-The filter column's row numbers select rows in all the other columns.
+The filter column's row numbers select rows in all the other columns. The work goes one column
+at a time, so only one decoded chunk is in memory at once.
 
 ## Types
 
 ```text
 ColumnValues  = Int32(Vec<i32>) | Float32Bits(Vec<u32>)   // FLOAT keeps its bits
 Selection     = Vec<i32>          // row numbers inside one row group, ascending
-TableColumn   = { name: String, values: ColumnValues }
-Table         = { columns: Vec<TableColumn> (in output order), num_rows: i64 }
+HostArray     = Int32(HostInt32Array) | Float32(HostFloat32Array)   // src/arrow.vx
+HostBatch     = { names: Vec<String>, arrays: Vec<HostArray> (in output order), num_rows: i64 }
 ```
+
+A host array is a `Tensor<_, [?]>` in CPU memory and its length. A FLOAT array holds the bits,
+the same bytes as Arrow's float32 buffer.
 
 ## Step 1: decode one chunk
 
@@ -110,11 +116,15 @@ before and after the split into layers; 7 ms at `b7c41ef05dfb`). A FLOAT is neve
 
 ```text
 select(values, op, constant) -> Selection:
-  INT32:  rows where  values[i] op constant          (signed compare)
-  FLOAT:  rows where  f32_bits_<op>(values[i], bits) (src/float_compare.vx, IEEE rules:
-                                                      NaN is unordered, -0 == +0)
+  INT32:  rows where  i32_matches(values[i], op, constant)       (signed compare)
+  FLOAT:  rows where  f32_bits_matches(values[i], op, bits)      (IEEE rules: NaN is
+                                                                   unordered, -0 == +0)
   no filter: every row
 ```
+
+`i32_matches` and `f32_bits_matches` ([src/compare.vx](../src/compare.vx)) are layer 2 element
+functions. They take the operator as a code (`op_code` in src/scan.vx), so a kernel can call
+them too.
 
 Then gather each output column at the selected rows. A `FilterOnly` column is dropped after
 the selection. A row group with an empty selection adds nothing.
@@ -122,19 +132,26 @@ the selection. A row group with an empty selection adds nothing.
 ## Step 3: collect
 
 ```text
-collect(Engine::Cpu):
-  p = plan(Cpu)
-  table = empty columns in output order
-  for g in p.row_groups (file order):
-    values = decode_chunk(...) for each planned column
-    sel = select(filter column) or every row
-    append gather(values[c], sel) to table column for each output c
-  return table
+collect(&mut scan, &mut CpuExecutor {}):            // src/executor.vx
+  p = scan.plan(executor.engine())
+  if p has a filter:                                // the filter column is planned first
+    for g in p.row_groups (file order):
+      sels[g] = select(decode_chunk(filter column of g), op, constant)
+      if the filter column is output: append gather(values, sels[g]) to its array
+  for c in p.output (output order):
+    if c is the filter column: take its array from above
+    else: out = tensor(count or p.num_rows)
+          for g in p.row_groups: write gather(decode_chunk(c of g), sels[g] or every row) into out
+  return HostBatch
 ```
 
-Row order: row groups in file order, then rows in page order. The values match the fixture
-references (`*.reference.json`): `full`, `project_id`, `float_gt_20_project_id`,
-`float_gt_zero` and `no_matches`.
+Each output column other than the filter column is written straight into a tensor of its final
+length: step 1 has counted the selected rows, and without a filter the length is the plan's
+`num_rows` (`plan` checked that every chunk holds its row group's rows). The filter column's
+length is known only once every row group is filtered, so when it is output its selected values
+are pushed into a `Vec` during step 1 and copied once into a tensor. Row order: row groups in file order, then
+rows in page order. The values match the fixture references (`*.reference.json`): `full`,
+`project_id`, `float_gt_20_project_id`, `float_gt_zero` and `no_matches`.
 
 ## Limits
 
@@ -143,7 +160,7 @@ references (`*.reference.json`): `full`, `project_id`, `float_gt_20_project_id`,
 | `MAX_VALUES` (per chunk and per output column) | `2^31 - 1` | A `Vec` has `i32` lengths (FRICTION F3) |
 | One chunk read | `< 2^31` bytes | `read_range` returns one `Vec<u8>` (F3) |
 | Reads per chunk | 1 | Pages are regions of the chunk's buffer, not separate reads |
-| Memory | every planned chunk of one row group, plus the output | `batches(memory_budget)` bounds this later |
+| Memory | one decoded chunk and its bytes, the selections (4 bytes for each selected row), and the output. An output filter column is held twice while its `Vec` is copied into its tensor | `batches(memory_budget)` bounds this later |
 
 ## Tests
 
@@ -156,5 +173,18 @@ references (`*.reference.json`): `full`, `project_id`, `float_gt_20_project_id`,
   pages and four row groups.
 - `malformed/truncated_page_header.parquet` and `truncated_payload.parquet`: refused with
   their kind, before or during the page walk.
-- Step 3: `collect` matches every reference query of every fixture in scope.
-- Each check fails when the code it covers is broken on purpose.
+- Step 2 (`tests/vx/compare.vx`): `i32_matches` and `f32_bits_matches` agree with the
+  language's `i32` and `f32` operators for every operator on edge values: 486 INT32 and 1,944
+  FLOAT cases, over the 18 FLOAT bit patterns of the fixtures (zeros, subnormals, infinities and
+  NaNs of both signs).
+- Step 3 (`tests/vx/collect.vx`): for each fixture in scope, every column, a projection in
+  reverse order, and every operator against 5 INT32 constants (filter column not output) and 7
+  FLOAT constants (filter column output). The expected rows come from the generator's values and
+  the language's operators, not from src/compare.vx. A request that `plan` refuses is refused by
+  `collect` with the same kind.
+- Step 3 (`tests/vx/collect_reference.vx`, generated by `scripts/generate-collect-reference.py`):
+  `collect` matches every reference query of every fixture in scope: the row count, the columns
+  and their order, and every value, FLOAT as bits.
+- Each check fails when the code it covers is broken on purpose. For steps 2 and 3 that was
+  checked by changing an operator, gathering every row despite the filter, reporting the
+  unfiltered row count, and reading the row groups in reverse order.

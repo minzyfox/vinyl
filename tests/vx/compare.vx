@@ -1,0 +1,129 @@
+// Checks the comparison element functions (src/compare.vx). Every operator is checked on edge
+// values against the language's own comparisons: signed `i32` operators, and `f32` operators on
+// `f32::from_bits`, which follow IEEE rules (NaN unordered, -0 == +0). The FLOAT values are the
+// 18 bit patterns of the fixtures: zeros, subnormals, normals, the largest finite values,
+// infinities and NaNs of both signs. Run with scripts/test-vx.sh. It prints "compare: ok".
+import core::num;
+import std::vec;
+import vinyl::compare;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn ints() -> Vec<i32> {
+  let mut v = Vec<i32>::new();
+  let _a = v.push(-2147483647 - 1);
+  let _b = v.push(-2147483647);
+  let _c = v.push(-17);
+  let _d = v.push(-1);
+  let _e = v.push(0);
+  let _f = v.push(1);
+  let _g = v.push(42);
+  let _h = v.push(2147483646);
+  let _i = v.push(2147483647);
+  return v;
+}
+
+fn float_bits() -> Vec<u32> {
+  let mut v = Vec<u32>::new();
+  let _0 = v.push(0u32);
+  let _1 = v.push(0x8000_0000u32);
+  let _2 = v.push(1u32);
+  let _3 = v.push(0x8000_0001u32);
+  let _4 = v.push(0x007F_FFFFu32);
+  let _5 = v.push(0x807F_FFFFu32);
+  let _6 = v.push(0x0080_0000u32);
+  let _7 = v.push(0x8080_0000u32);
+  let _8 = v.push(0x3F80_0000u32);
+  let _9 = v.push(0xBF80_0000u32);
+  let _10 = v.push(0x41A0_0000u32);
+  let _11 = v.push(0x41A8_0000u32);
+  let _12 = v.push(0x7F7F_FFFFu32);
+  let _13 = v.push(0xFF7F_FFFFu32);
+  let _14 = v.push(0x7F80_0000u32);
+  let _15 = v.push(0xFF80_0000u32);
+  let _16 = v.push(0x7FC0_0001u32);
+  let _17 = v.push(0xFFC0_0042u32);
+  return v;
+}
+
+fn i32_op(a : i32, op : i32, b : i32) -> bool {
+  if op == OP_EQ { return a == b; }
+  if op == OP_NE { return a != b; }
+  if op == OP_LT { return a < b; }
+  if op == OP_LE { return a <= b; }
+  if op == OP_GT { return a > b; }
+  return a >= b;
+}
+
+fn f32_op(a : f32, op : i32, b : f32) -> bool {
+  if op == OP_EQ { return a == b; }
+  if op == OP_NE { return a != b; }
+  if op == OP_LT { return a < b; }
+  if op == OP_LE { return a <= b; }
+  if op == OP_GT { return a > b; }
+  return a >= b;
+}
+
+fn checks_ints() -> i32 {
+  let v = ints();
+  let mut n : i32 = 0;
+  let mut op : i32 = OP_EQ;
+  while op <= OP_GE {
+    let mut i : i32 = 0;
+    while i < v.len() {
+      let mut j : i32 = 0;
+      while j < v.len() {
+        let a = v.get(i);
+        let b = v.get(j);
+        check(i32_matches(a, op, b) == i32_op(a, op, b), "i32_matches differs from the i32 operator");
+        n += 1;
+        j += 1;
+      }
+      i += 1;
+    }
+    op += 1;
+  }
+  check(!i32_matches(1, 6, 1), "an unknown operator code matches");
+  return n;
+}
+
+fn checks_floats() -> i32 {
+  let v = float_bits();
+  let mut n : i32 = 0;
+  let mut op : i32 = OP_EQ;
+  while op <= OP_GE {
+    let mut i : i32 = 0;
+    while i < v.len() {
+      let mut j : i32 = 0;
+      while j < v.len() {
+        let a = v.get(i);
+        let b = v.get(j);
+        let want = f32_op(f32::from_bits(a), op, f32::from_bits(b));
+        check(f32_bits_matches(a, op, b) == want, "f32_bits_matches differs from the f32 operator");
+        n += 1;
+        j += 1;
+      }
+      i += 1;
+    }
+    op += 1;
+  }
+  // The rules the IEEE operators imply, stated once more by hand.
+  check(f32_bits_matches(0x8000_0000u32, OP_EQ, 0u32), "-0 == +0");
+  check(!f32_bits_matches(0x7FC0_0001u32, OP_EQ, 0x7FC0_0001u32), "NaN == the same NaN");
+  check(f32_bits_matches(0x7FC0_0001u32, OP_NE, 0x7FC0_0001u32), "NaN != the same NaN");
+  check(!f32_bits_matches(0xFFC0_0042u32, OP_LT, 0x7F80_0000u32), "NaN < +inf");
+  check(f32_bits_matches(0xFF80_0000u32, OP_LT, 0x8000_0001u32), "-inf < the smallest negative subnormal");
+  check(!f32_bits_matches(1u32, OP_EQ, 6), "an unknown operator code matches");
+  return n;
+}
+
+fn main() -> i32 {
+  check(checks_ints() == 6 * 9 * 9, "not every INT32 pair was checked");
+  check(checks_floats() == 6 * 18 * 18, "not every FLOAT pair was checked");
+  println!("compare: ok");
+  return 0;
+}

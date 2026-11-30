@@ -98,6 +98,13 @@ trait Executor {
 }
 ```
 
+Built so far ([src/executor.vx](../src/executor.vx)): `type Output`, `engine()`, and
+`run(&mut self, plan: &ScanPlan, file: &mut LocalFile)`, with `collect<E : Executor>(&mut Scan,
+&mut E)`. The CPU driver walks each chunk's pages itself, through `decode_chunk`. `WorkList`, with
+the page spans made once on the host, and `capabilities()` come with the GPU driver, which needs
+the spans before its kernels run. Until then `engine_reads` in src/scan.vx is the capability
+table.
+
 | | CPU driver (`exec_cpu`) | GPU driver (`exec_gpu`) |
 |---|---|---|
 | Built in | every build | builds with a machine file that declares the device (`--machine`) |
@@ -198,7 +205,7 @@ What this decides:
 1. Done: layer 1 and 2 refactor. `decode_chunk` is `pages_of` (layer 1) and the element
    functions of `src/plain.vx` (layer 2). The same tests pass, the speed is unchanged, and the
    same functions run in a Metal kernel.
-2. `arrow` with host arrays, and `exec_cpu`: decode, select and gather. `collect` on CPU matches
-   every reference ([DECODE.md](DECODE.md) steps 2 and 3).
+2. Done: `arrow` with host arrays, and `exec_cpu`: decode, select and gather. `collect` on CPU
+   matches every reference ([DECODE.md](DECODE.md) steps 2 and 3).
 3. `exec_gpu` and device arrays: the same tests on Metal and with `VX_METAL=0`.
 4. `batches(engine, memory_budget)`, export to Arrow C, `Auto`.
