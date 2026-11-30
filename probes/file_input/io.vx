@@ -1,6 +1,6 @@
-// Check the raw file APIs (open_c_str, read_raw, the fallible bridge, mmap) without modifying
-// repository fixtures. std::fs declares the bridge calls; a second extern for them breaks
-// --legacy-codegen (F10).
+// Check the raw file APIs (open_c_str, read_raw, the bridge calls, mmap) without modifying
+// repository fixtures. The fallible bridge calls are private to std::fs since 76d91b803741;
+// probes/file_input/safe_api.vx checks them through File.
 import core::ptr;
 import std::fs;
 fn map_failed(p : *mut i8) -> bool {
@@ -24,21 +24,14 @@ fn main() -> i32 {
 
     let handle = vx_file_open(path, 0);
     assert(!is_null_mut(handle), "raw open failed");
-    let mut count : u64 = 99;
-    let mut code : i32 = 99;
-    let mut has_code = true;
-    let read_status = vx_file_try_read(handle, &mut byte, 1, &mut count, &mut code, &mut has_code);
-    assert(read_status == 0 && count == 1 && byte == 80 && !has_code, "fallible read failed");
+    assert(vx_file_read(handle, &mut byte, 1) == 1 && byte == 80, "raw read failed");
     assert(vx_file_seek(handle, 0, 2) == size, "raw seek failed");
-    let eof_status = vx_file_try_read(handle, &mut byte, 1, &mut count, &mut code, &mut has_code);
-    assert(eof_status == 0 && count == 0 && !has_code, "fallible EOF failed");
+    assert(vx_file_read(handle, &mut byte, 1) == 0, "raw EOF not zero");
     vx_file_drop(handle);
 
     let write_only = vx_file_open("/dev/null", 1);
     assert(!is_null_mut(write_only), "write-only open failed");
     assert(vx_file_read(write_only, &mut byte, 1) == 0, "legacy error not zero");
-    let error_status = vx_file_try_read(write_only, &mut byte, 1, &mut count, &mut code, &mut has_code);
-    assert(error_status > 0 && count == 0 && has_code && code != 0, "read error lost native code");
     vx_file_drop(write_only);
 
     let failed = mmap(null_mut<i8>(), 0, 1, 2, -1, 0);

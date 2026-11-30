@@ -15,28 +15,36 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 
 ## Open items
 
-Rechecked at Vx `8b955de6e2e5` (2026-11-29). F15 is fixed at this revision (Vx PR #4286) and is
-in [FIXED](#fixed); the struct `ParquetScan` is `Scan` again. No other entry changed. F8 is
-partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd8ad`.
+Rechecked at Vx `76d91b803741` (2026-11-30, 27 commits after `8b955de6e2e5`). F3 gains
+`reserve`, `set_len`, `truncate` and `clear`. F7 gains `File::seek_to` with a `FileError`, and
+`FileError::InvalidInput`. F10's second case no longer reproduces: `std::fs` made its fallible
+bridge calls private, and a program that declares a public one again runs on both code
+generators. F17 and F18 have Vx issues (#4264, #4267). No other entry changed. F15 was fixed at
+`8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 
 | Entry | Status at the pinned revision |
 |---|---|
-| F3: `Vec` sizes and buffer methods | Partly addressed: `Vec::zeroed` and `Vec::extend_from_raw` size and fill a buffer in one step. Lengths are still `i32`; `reserve`, `set_len` and `resize` are absent. |
+| F3: `Vec` sizes and buffer methods | Partly addressed: `zeroed`, `extend_from_raw`, `reserve`, `set_len`, `truncate` and `clear` exist. Lengths are still `i32`; `resize` and `extend_from_slice` are absent. Vx#3271. |
 | F5: `i32` range-loop optimization | Still present: the `i32` `for` retains its assertion and does not vectorize. A `for` over `0..s.len()` of a `Slice` loses its index check and vectorizes. |
 | F6: Metal subnormal FLOAT comparisons | Native comparisons flush subnormal inputs on Metal; all six bit-based IEEE predicates are implemented and verified. |
-| F7: File open/read errors | Mostly addressed: `File::open`, `read` and `write` return `Result<_, FileError>`. `seek` still gives -1 with no error code; most failure categories become `Os(code)`. `FileError` gained `AlreadyExists`, so a full `match` needs a new arm. Vx#1341. |
-| F8: Bounded byte slices | Partly addressed: `core::slice::Slice<T>` and `Vec::slice` give a checked, borrowing view with an `i32` length. `&[u8]` still does not parse. A struct cannot keep a `Slice` into bytes that its own owner holds, so `ByteReader` stays. Vx#534. |
+| F7: File errors | Mostly addressed: `File::open`, `read`, `write` and `seek_to` return `Result<_, FileError>`. Most failure categories still become `Os(code)`, and `read` always fills from the start of its buffer. `FileError` gained `InvalidInput`, so a full `match` needs a new arm. Vx#1341. |
+| F8: Bounded byte slices | Partly addressed: `core::slice::Slice<T>` and `Vec::slice` give a checked, borrowing view with an `i32` length; tasks may share one, and `Slice<u8>::find_byte` exists. `&[u8]` still does not parse. A struct cannot keep a `Slice` into bytes that its own owner holds, so `ByteReader` stays. Vx#534. |
 | F9: Shared `MAP_FAILED` helper | Partly addressed: `File::map` maps a whole file, returns `Result<Mapping, FileError>` and unmaps on drop. Raw `mmap` still has no failure helper, and the Vx#714 comments are stale. Vx#3547. |
-| F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator, and so does a program that declares a bridge call `std::fs` now declares. `std::fs` added three more bridge calls at this revision. Vx#3547. |
+| F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator. A program that declares a bridge call of `std::fs` again now runs on both. Vx#3547. |
 | F13: `Result` with a large error type | A non-inlined call returning a `Result` with a 40-byte error costs about 11x a plain return (Rust: 3x, the same as a small `Result`); worked around in Vinyl with sticky errors (the Thrift skip went from 130 ms to 14.4 ms, the metadata decode from 45 ms to 19.5 ms). A `Box`ed error costs the same as a small one (41 ms against 136 ms). Vx#4138. |
 | F14: Private constants | A `const` is visible in every file, and `pub const` does not parse: two files cannot each have a private constant of one name (E6012). No Vx issue for constants. |
 | F16: A `match` value from a binding's field | A `let n = match o { Some(d) => { d.count } None => { return -1; } }` fails code generation on both code generators. Naming the type compiles, but the flat code generator still declines it. Worked around by giving the whole binding and reading the field after the `match`. Related to Vx#2814. |
-| F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). No Vx issue. |
-| F18: A tensor from GPU memory dropped outside its scope | A tensor moved from GPU memory to CPU memory with `transfer` stops the program (SIGABRT) when it is dropped after its function returns it, or from a struct field. Worked around by copying it into a host tensor in the same scope. No Vx issue. |
+| F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). Vx#4264. |
+| F18: A tensor from GPU memory dropped outside its scope | A tensor moved from GPU memory to CPU memory with `transfer` stops the program (SIGABRT) when it is dropped after its function returns it, or from a struct field. Worked around by copying it into a host tensor in the same scope. Vx#4267. |
 
-### F3. Partly addressed: `Vec` uses `i32` for lengths and indices, and has no `reserve` or `set_len`
+### F3. Partly addressed: `Vec` uses `i32` for lengths and indices
 
 - **Original revision:** `df51035d`
+- **Rechecked at `76d91b803741`:** Vx PRs #4351 and #4355 add four of the methods that Vx#3271
+  asks for: `reserve(extra : i32)`, `unsafe set_len(len : i32)`, `truncate`, `clear`, and also
+  `capacity()`. `reserve` panics when the new length would not fit in an `i32`. `resize` and
+  `extend_from_slice` are still absent, and lengths are still `i32`. `exec_cpu` now reserves the
+  output filter column once per row group.
 - **Rechecked at `8b955de6e2e5`:** unchanged; no commit touches `std/vec.vx`.
 - **Rechecked at `b7c41ef05dfb`:** unchanged. `Vec::slice` (F8) and the new `Slice<T>` also use
   `i32` lengths.
@@ -62,13 +70,16 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
   fill it with a copy.
 - **Workaround:** allocate large buffers with `malloc` through FFI, in an owning type with
   `Drop`. Check every size against 2^31 until then. Below 2^31, use `Vec::zeroed` for
-  a decode output and `extend_from_raw` for bulk copies, instead of `push` in a loop.
+  a decode output, `extend_from_raw` for bulk copies and `reserve` before a `push` loop of
+  known length.
 - **Issue:** [Vx#3271](https://github.com/vx-lang/Vx/issues/3271), open.
-- **Suggested change:** `i64` lengths and indices, and the four methods above.
+- **Suggested change:** `i64` lengths and indices, `resize` and `extend_from_slice`.
 
 ### F5. Still present: `for i in 0..n` over `i32` keeps checks that a `while` loop removes, and does not vectorize
 
 - **Original revision:** `df51035d`
+- **Rechecked at `76d91b803741`:** unchanged; only `for_i32` keeps its `abort` and stays scalar.
+  Vx PR #4300 changes `u8` loops on the legacy generator only.
 - **Rechecked at `8b955de6e2e5`:** the table below is unchanged: only `for_i32` keeps its `abort` and has
   no vector code. Vx PRs #4288 and #4291 change how a `for` over a range is lowered, but on the
   legacy (AST) code generator only; the probe uses the default flat one.
@@ -118,7 +129,7 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
 ### F6. Native Metal FLOAT comparisons flush subnormal inputs
 
 - **Revision / hardware:** `76d68d306ed4`, Apple M4 Pro, actual Metal dispatch;
-  rechecked unchanged at `c1c1398dd8ad`, `b7c41ef05dfb` and `8b955de6e2e5` (still prints
+  rechecked unchanged at `c1c1398dd8ad`, `b7c41ef05dfb`, `8b955de6e2e5` and `76d91b803741` (still prints
   `positive subnormal > 0: 0` on actual Metal).
 - **Reproducer:** `repros/apple_gpu_subnormal_compare.vx`:
 
@@ -162,7 +173,7 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
   kernel flush subnormals too, so both devices give the same bits. The GPU flush is
   accepted and documented. No open issue asks for IEEE subnormal comparisons on Metal.
 
-### F7. Mostly addressed: `File` now has fallible open, read and write; `seek` does not
+### F7. Mostly addressed: `File` has fallible open, read, write and seek
 
 - **Original revision:** `a488cc3d976e`, macOS arm64. There `File::open` returned an
   opaque `File` even for a missing path, `File::read` returned zero both at EOF and on
@@ -195,13 +206,19 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
   variant no longer compiles (E3020). `open_error` in `src/input.vx` and the probe now name it.
   `seek` and `read` are unchanged.
 - **Rechecked at `8b955de6e2e5`:** unchanged; no commit touches `std/fs.vx`.
+- **Rechecked at `76d91b803741`:** [Vx PR #3613](https://github.com/vx-lang/Vx/pull/3613) is
+  merged. It adds `File::seek_to(SeekFrom) -> Result<u64, FileError>` (`Start(u64)`,
+  `Current(i64)`, `End(i64)`), `stream_position`, `OpenOptions` and the variant
+  `FileError::InvalidInput` (bridge status 4: options that do not go together, or a seek before
+  the start). The raw `seek` and its -1 remain. The fallible bridge calls (`vx_file_try_read`,
+  `_write`, `_seek`, `_open_options`) are now private to `std::fs`, so `probes/file_input/io.vx`
+  no longer calls `vx_file_try_read`. `src/input.vx` and `probes/file_input/safe_api.vx` use
+  `seek_to` and name `InvalidInput`; the probe checks that a seek before the start gives it.
 - **Still missing:**
-  - `seek` still gives -1 on failure, with no error code. [Vx PR
-    #3613](https://github.com/vx-lang/Vx/pull/3613) (`OpenOptions`, `seek_to`) is open.
   - `FileError` drops most of the bridge's categories. Only bridge statuses 1
-    (`NotFound`), 2 (`PermissionDenied`) and 13 (`NotInFolder`) have their own variant.
-    Every other status, including -1 (invalid argument with no OS error) and the
-    categories 3 to 12, becomes `Os(native_code)`. `has_native_code` is ignored, so
+    (`NotFound`), 2 (`PermissionDenied`), 3 (`AlreadyExists`), 4 (`InvalidInput`) and 13
+    (`NotInFolder`) have their own variant. Every other status, including -1 and the
+    categories 5 to 12, becomes `Os(native_code)`. `has_native_code` is ignored, so
     `Os(0)` does not say which failure it was. See `file_error` in
     [`stdlib/std/fs.vx`](https://github.com/vx-lang/Vx/blob/c1c1398dd8adb292bbc0d84423970badca478460/stdlib/std/fs.vx).
   - `read` always writes from the start of the `Vec`, so a loop that fills a buffer
@@ -214,10 +231,9 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
     data.
 - **Workaround:** use the safe API for opening and reading. Treat `Os(code)` as an
   unclassified failure and keep the code for the message. Read into a scratch `Vec` and
-  copy into the output until reads at an offset are available. Keep the raw `seek` and
-  check for -1.
+  copy into the output until reads at an offset are available. Seek with `seek_to`.
 - **Issue:** [Vx#1341](https://github.com/vx-lang/Vx/issues/1341), open. It asks for
-  structured errors from open, read and write. It does not mention `seek`.
+  structured errors from open, read and write.
 
 ### F8. Partly addressed: `Slice<T>` is a checked view of part of a `Vec`; `&[u8]` does not parse
 
@@ -231,6 +247,10 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
   methods are `len`, `is_empty` and `slice`: no `as_ptr`, no copy out, no iterator. `File::read`
   still takes a `&mut Vec<u8>`, and `Mapping` has no `as_slice`.
 - **Rechecked at `8b955de6e2e5`:** unchanged.
+- **Rechecked at `76d91b803741`:** `Slice<T>` is `Send` and `Sync` when `T` is `Sync`, so tasks
+  can share one (Vx PR #4346). `Slice<u8>::find_byte` searches as `memchr` does (PR #4352), and
+  `Vec` and `Slice` read SIMD lanes (PR #4379). `&[u8]` still does not parse, and the reason
+  Vinyl keeps `ByteReader` is unchanged.
 - **Reproducer:** `repros/byte_slice_parameter.vx`. `&[u8]` still fails parsing with
   `Expected type identifier`, on both code generators and with `-O3`.
 - **Why Vinyl keeps `ByteReader`:** a `Slice` borrows its owner. `Scan` owns the footer
@@ -250,8 +270,8 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
 ### F9. Partly addressed: `File::map` checks its own failure; raw `mmap` has no `MAP_FAILED` helper
 
 - **Revision / host:** `a488cc3d976e`, 64-bit macOS; rechecked at `c1c1398dd8ad`,
-  `b7c41ef05dfb` and `8b955de6e2e5` (source and probe unchanged; the Vx#714 comments are still in `std/mmap.vx` and
-  `std/fs.vx`).
+  `b7c41ef05dfb`, `8b955de6e2e5` and `76d91b803741` (source and probe unchanged; the Vx#714
+  comments are still in `std/mmap.vx` and `std/fs.vx`).
 - **New at `f6870935d3d7`:** [Vx PR #4007](https://github.com/vx-lang/Vx/pull/4007)
   adds `File::map(&self) -> Result<Mapping, FileError>`, which maps the whole file
   read-only. A failed map is a `FileError` (a write-only file gives `PermissionDenied`),
@@ -290,15 +310,25 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
   `vx_file_try_set_modified_time`, `vx_file_try_create_folder`), so a program that declared one
   of them itself now fails in the same way.
   Rechecked at `8b955de6e2e5`: both reproducers still fail on the AST generator and run on the flat one.
+  Rechecked at `76d91b803741`: the first reproducer still fails the same way. The second no
+  longer applies as written: `std::fs` made `vx_file_try_read` private and renamed it
+  `_vx_file_try_read`, so the old reproducer fails to link on both generators. Rewritten to
+  declare `vx_file_seek`, which `std::fs` still declares `pub`, it runs on both generators,
+  also when the program calls `File::seek`, which uses the same extern. So do programs that
+  declare `vx_file_open`, `vx_file_drop`, `vx_file_try_open` or `munmap` again. A Vx build from
+  2026-11-28 (`bf5216a6`, a side branch) also runs the rewritten reproducer, so the old failure
+  may have been particular to `vx_file_try_read`; it was not traced. A declaration with another
+  type is E3072.
 - **Reproducers:**
   - `repros/mmap_duplicate_imports.vx` imports `std::fs` and `std::mmap`, then calls
     `mmap`.
   - `repros/fs_duplicate_bridge_extern.vx` imports `std::fs` and declares
-    `vx_file_try_read` itself. At `a488cc3d976e` `std::fs` did not declare it, and
-    `probes/file_input/io.vx` declared it this way. At `76d68d306ed4` `std::fs` declares
-    it for the safe `File::read` (F7).
+    `vx_file_seek` itself; `scripts/probe-file-input.sh` checks that it runs on both
+    generators. Until `8b955de6e2e5` it declared `vx_file_try_read`. At `a488cc3d976e`
+    `std::fs` did not declare that, and `probes/file_input/io.vx` declared it this way. At
+    `76d68d306ed4` `std::fs` declared it for the safe `File::read` (F7).
 - **Actual:** `--legacy-codegen --run` fails with `redefinition of symbol named
-  'mmap'` (or `'vx_file_try_read'`) and MLIR verification failure. The default
+  'mmap'` (until `8b955de6e2e5`, also `'vx_file_try_read'`) and MLIR verification failure. The default
   generator stays flat and runs both.
 - **Workaround:** import only `std::fs`; it already declares both mapping operations
   and every file bridge call. Do not declare an extern that a `std` module you import
@@ -322,6 +352,8 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
   | `Result<u64, i32>` | 41 |
   | `Result<u64, BigError>` | 136 |
 
+- **Rechecked at `76d91b803741`:** unchanged: 12, 43, 136 and 41 ms (`Box`), one run of
+  `scripts/probe.sh`.
 - **Rechecked at `8b955de6e2e5`:** unchanged: 12, 42, 138 and 41 ms (`Box`), medians of 5 runs.
   Vx PR #4292 lets LLVM inline `Box::new`; the boxed case stays at the cost of a small error.
 - **Rechecked at `b7c41ef05dfb`:** unchanged: 13, 41 and 136 ms. The probe now also returns
@@ -390,7 +422,7 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
 ### F14. A `const` cannot be private to its file
 
 - **Revision:** `c1c1398dd8ad`, found while writing `src/metadata.vx`; rechecked unchanged at
-  `b7c41ef05dfb` and `8b955de6e2e5` (E6012 on both code generators).
+  `b7c41ef05dfb`, `8b955de6e2e5` and `76d91b803741` (E6012 on both code generators).
 - **Reproducer:** `repros/const_name_clash.vx` with `repros/const_name_clash/a.vx` and `b.vx`:
 
   ```sh
@@ -416,7 +448,7 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
 ### F16. A `match` that gives a field of its binding fails code generation without a type
 
 - **Revision:** `b7c41ef05dfb`, found while writing `src/decode.vx`; rechecked unchanged at
-  `8b955de6e2e5` on both code generators.
+  `8b955de6e2e5` and `76d91b803741` on both code generators.
 - **Reproducer:** `repros/match_payload_field_type.vx`:
 
   ```sh
@@ -442,7 +474,7 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
 ### F17. A struct cannot be generic over the memory of a tensor field
 
 - **Revision:** `b7c41ef05dfb`, found while designing the engine layers ([ENGINES.md](ENGINES.md));
-  rechecked unchanged at `8b955de6e2e5` (the same three errors).
+  rechecked unchanged at `8b955de6e2e5` and `76d91b803741` (the same three errors).
 - **Reproducer:** `repros/struct_generic_over_memory.vx`:
 
   ```sh
@@ -457,14 +489,15 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
   reports `Tensor<i32, [?], Memory::M>` against `Tensor<i32, [?]>`.
 - **Workaround:** write the layout once as functions generic over `M`, and declare one thin
   holder struct for each memory kind: host arrays in `arrow`, device arrays in the GPU driver.
-- **Issue:** none found. [Vx#429](https://github.com/vx-lang/Vx/issues/429) and
+- **Issue:** [Vx#4264](https://github.com/vx-lang/Vx/issues/4264), open.
+  [Vx#429](https://github.com/vx-lang/Vx/issues/429) and
   [Vx#424](https://github.com/vx-lang/Vx/issues/424) put placement in the tensor type; neither
   covers a struct's memory parameter.
 
 ### F18. A tensor moved from GPU memory to CPU memory stops the program when dropped outside its scope
 
 - **Revision / hardware:** `b7c41ef05dfb`, Apple M4 Pro with `fleet/m4-uma.vx`, found while
-  trying the `Executor` trait (ENGINES.md, E2); rechecked unchanged at `8b955de6e2e5` (SIGABRT).
+  trying the `Executor` trait (ENGINES.md, E2); rechecked unchanged at `8b955de6e2e5` and `76d91b803741` (SIGABRT).
 - **Reproducer:** `repros/transferred_tensor_leaves_its_scope.vx`:
 
   ```sh
@@ -482,10 +515,23 @@ partly addressed by `core::slice::Slice<T>`. F2 and F12 were fixed at `c1c1398dd
 - **Workaround:** keep each transferred tensor in the function that transferred it, and copy
   it into a tensor made on the CPU before it leaves. `DeviceColumn::to_host` in
   `probes/engines/executor/e/gpu.vx` does this. It costs a copy of the column.
-- **Issue:** none found. [Vx#3200](https://github.com/vx-lang/Vx/issues/3200) (a tensor field of a
+- **Issue:** [Vx#4267](https://github.com/vx-lang/Vx/issues/4267), open.
+  [Vx#3200](https://github.com/vx-lang/Vx/issues/3200) (a tensor field of a
   struct cannot be used from a device region) is related, but is a check error, not an abort.
 
 ## Verification notes
+
+Built the pinned compiler (`76d91b803741`, 2026-11-30, 27 commits after `8b955de6e2e5`) in the
+shared snapshot (`$VX_SNAPSHOT/build.sh`). `scripts/test-vx.sh` (16 tests, 48 runs), the corpus
+walk of `scripts/test-thrift-corpus.sh` (3 runs, no failures), `scripts/probe.sh`,
+`scripts/probe-file-input.sh`, `scripts/probe-apple-gpu.sh` and every reproducer ran, and the
+F5 IR check was redone. The Python fixture tests did not run: no Python with pyarrow 26.0.1 on
+this machine. The probes now print W1007 for an `as` cast that only widens; it is a warning.
+
+Changes in Vinyl: `src/input.vx` seeks with `seek_to` and names `FileError::InvalidInput` (F7);
+`exec_cpu` reserves the output filter column (F3); `probes/file_input/io.vx` drops the
+now-private `vx_file_try_read`; `safe_api.vx` checks `seek_to` and `InvalidInput`; and the F10
+bridge reproducer declares `vx_file_seek` and is expected to run on both generators.
 
 Built the pinned compiler (`8b955de6e2e5`, 2026-11-29, 21 commits after `b7c41ef05dfb`) with
 `scripts/build-vx.sh`. `scripts/test-vx.sh` and the corpus walk of `scripts/test-thrift-corpus.sh`

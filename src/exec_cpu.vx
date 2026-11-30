@@ -70,8 +70,10 @@ fn select_f32_bits(v : &Vec<u32>, op : i32, c : u32) -> Vec<i32> {
 }
 
 // Append `v` to `out` at the rows of `sel`. Step 1 uses this for an output filter column, whose
-// length is known only once every row group is filtered.
+// length is known only once every row group is filtered. `out` grows at most once per call. The
+// caller checks that the new length stays below 2^31, or `reserve` panics.
 fn gather_i32(out : &mut Vec<i32>, v : &Vec<i32>, sel : &Vec<i32>) -> void {
+  out.reserve(sel.len());
   let mut k : i32 = 0;
   while k < sel.len() {
     let _pushed = out.push(v.get(sel.get(k)));
@@ -80,6 +82,7 @@ fn gather_i32(out : &mut Vec<i32>, v : &Vec<i32>, sel : &Vec<i32>) -> void {
 }
 
 fn gather_u32(out : &mut Vec<u32>, v : &Vec<u32>, sel : &Vec<i32>) -> void {
+  out.reserve(sel.len());
   let mut k : i32 = 0;
   while k < sel.len() {
     let _pushed = out.push(v.get(sel.get(k)));
@@ -156,13 +159,15 @@ fn filter_rows(plan : &ScanPlan, file : &mut LocalFile, p : Predicate, output : 
     match values {
       ColumnValues::Int32(v) => {
         sel = select_i32(&v, op, int_constant(p.value));
-        if output {
+        // Past 2^31 values the check below fails the scan, so skip the gather.
+        if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather_i32(&mut ints, &v, &sel);
         }
       }
       ColumnValues::Float32Bits(v) => {
         sel = select_f32_bits(&v, op, float_constant(p.value));
-        if output {
+        // Past 2^31 values the check below fails the scan, so skip the gather.
+        if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather_u32(&mut bits, &v, &sel);
         }
       }

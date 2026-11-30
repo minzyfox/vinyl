@@ -52,8 +52,8 @@ The completed probes below describe the pinned revision, not current Vx generall
   - [x] `?` on that `Result` across several function levels. Works.
   - [x] `Vec<u8>` and `Vec<i64>` in a tight loop. `get` and `set` cost the same as a
         raw pointer since Vx PR #3841 (F2, fixed at `c1c1398dd8ad`). `Vec` has `i32`
-        lengths and no `reserve` or `set_len`; `zeroed` and `extend_from_raw` cover
-        one-step sizing and bulk copies (F3).
+        lengths; `zeroed`, `extend_from_raw` and, since `76d91b803741`, `reserve` and
+        `set_len` cover one-step sizing and bulk copies (F3).
 - [x] Create the friction log with revision, reproducer, expected and actual
       behavior, issue link, and suggested change (`FRICTION.md`, F1–F5).
 - [x] Probe the first milestone's Apple GPU operations on the pinned compiler:
