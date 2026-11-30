@@ -234,6 +234,32 @@ fn engine_reads(engine : Engine, t : i32) -> bool {
   }
 }
 
+// True when `engine` evaluates a filter. The Apple GPU decodes, but filters only from step 3c of
+// docs/ENGINES.md; until then `plan` refuses a filtered scan for it, so `explain` says why.
+fn engine_filters(engine : Engine) -> bool {
+  match engine {
+    Engine::Cpu() => {
+      return true;
+    }
+    Engine::AppleGpu() => {
+      return false;
+    }
+  }
+}
+
+// The largest file that `engine` reads. The Apple GPU reads one view of the whole file, and a
+// GPU tensor index is 32-bit (docs/ENGINES.md, R8); views split into windows come later.
+fn engine_max_file(engine : Engine) -> u64 {
+  match engine {
+    Engine::Cpu() => {
+      return 0xFFFF_FFFF_FFFF_FFFFu64;
+    }
+    Engine::AppleGpu() => {
+      return 0x7FFF_FFFFu64;
+    }
+  }
+}
+
 pub fn engine_name(engine : Engine) -> *const i8 {
   match engine {
     Engine::Cpu() => {
@@ -657,6 +683,17 @@ impl Scan {
     if first_row != m.num_rows {
       return Result<ScanPlan, ParseError>::Err(
       parse_error(ErrorKind::Malformed, 0u64, "the row groups' num_rows do not add up to the file's num_rows")
+      );
+    }
+    // What the engine cannot run yet, after every check of the file and the columns.
+    if predicate.is_some() && !engine_filters(engine) {
+      return Result<ScanPlan, ParseError>::Err(
+      parse_error(ErrorKind::Unsupported, 0u64, "a filter on the Apple GPU needs step 3c")
+      );
+    }
+    if self.file.size() > engine_max_file(engine) {
+      return Result<ScanPlan, ParseError>::Err(
+      parse_error(ErrorKind::Unsupported, 0u64, "a file of 2 GiB or more on the Apple GPU")
       );
     }
     return Result<ScanPlan, ParseError>::Ok(ScanPlan {

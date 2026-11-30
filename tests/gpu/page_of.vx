@@ -1,0 +1,82 @@
+// Checks `page_of` (src/exec_gpu.vx), the search that gives each GPU lane its page, in a kernel:
+// for every row of a table, the page it finds holds that row, and is the page that a linear
+// search finds. The tables have one page, many pages, and empty pages first, inside and last; an
+// empty page has the first row of the page after it. It prints "page_of: ok".
+import vinyl::exec_gpu;
+
+// The first rows of each table, back to back, and where each table starts and ends.
+const TABLES : i32 = 5;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn main() -> i32 {
+  // Page sizes: [7]; [3, 4, 1]; [0, 0, 5]; [2, 0, 0, 3, 0, 1]; [4, 4, 0, 0].
+  let mut sizes = Tensor<i32, [?]>::new([18]);
+  let mut starts = Tensor<i32, [?]>::new([TABLES + 1]);
+  sizes[0] = 7;
+  sizes[1] = 3; sizes[2] = 4; sizes[3] = 1;
+  sizes[4] = 0; sizes[5] = 0; sizes[6] = 5;
+  sizes[7] = 2; sizes[8] = 0; sizes[9] = 0; sizes[10] = 3; sizes[11] = 0; sizes[12] = 1;
+  sizes[13] = 4; sizes[14] = 4; sizes[15] = 0; sizes[16] = 0; sizes[17] = 0;
+  starts[0] = 0; starts[1] = 1; starts[2] = 4; starts[3] = 7; starts[4] = 13; starts[5] = 17;
+  let mut t : i32 = 0;
+  let mut checked : i32 = 0;
+  while t < TABLES {
+    let pages = starts[t + 1] - starts[t];
+    let mut first = Tensor<i32, [?]>::new([pages]);
+    let mut rows : i32 = 0;
+    let mut p : i32 = 0;
+    while p < pages {
+      first[p] = rows;
+      rows += sizes[starts[t] + p];
+      p += 1;
+    }
+    // The linear answer: the last page whose first row is at most the row.
+    let mut want = Tensor<i32, [?]>::new([rows]);
+    let mut r : i32 = 0;
+    while r < rows {
+      let mut q : i32 = 0;
+      let mut k : i32 = 0;
+      while k < pages {
+        if first[k] <= r {
+          q = k;
+        }
+        k += 1;
+      }
+      want[r] = q;
+      r += 1;
+    }
+    let d_first = transfer(first, Memory::HBM);
+    let mut got = Tensor<i32, [?], Memory::HBM>::new([rows]);
+    let n = rows;
+    let np = pages;
+    spawn on(Topology::Device) {
+      for g in 0..1 across blocks {
+        for l in 0..64 across lanes(64) {
+          if l < n {
+            got[l] = page_of(&d_first, np, l);
+          }
+        }
+      }
+    }
+    let host = transfer(got, Memory::CPU_DRAM);
+    let back = transfer(d_first, Memory::CPU_DRAM);
+    r = 0;
+    while r < rows {
+      let q = host[r];
+      check(q == want[r], "page_of finds another page than a linear search");
+      check(q >= 0 && q < pages, "page_of gives a page outside the table");
+      check(back[q] <= r && r < back[q] + sizes[starts[t] + q], "the page that page_of finds does not hold the row");
+      checked += 1;
+      r += 1;
+    }
+    t += 1;
+  }
+  check(checked == 7 + 8 + 5 + 6 + 8, "page_of checked another number of rows");
+  println!("page_of: ok");
+  return 0;
+}

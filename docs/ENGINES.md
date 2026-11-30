@@ -43,6 +43,7 @@ flowchart TB
 | R7 | Each engine passes the same reference tests, with exact bits. The GPU is also checked with its CPU copy (`VX_METAL=0`) and with Metal dispatch confirmed. | The same results on every engine is the contract. |
 | R8 | A count, an index and a buffer length are below 2^31 on every engine. | Both `Vec` (F3) and a Metal tensor index are 32-bit. |
 | R9 | In a kernel, each lane writes only at indices made from its block and lane numbers (`g * n + l`). A lane that needs data-dependent work finds it by reading: a search over page spans or prefix sums. No scatter, and no threadgroup per page. | Vx's race check refuses a write at an index read from a tensor, even when the host made the indices disjoint (E6032, FRICTION F19). Reads are free to depend on data. |
+| R10 | Use `requires`, `ensures` and loop `invariant`s where they prove index or offset arithmetic that nothing checks at run time, or a fact a caller relies on; not to restate a body, not as struct value invariants, and not on public API. | A proven contract costs nothing: at Vx `76d91b803741` the optimized IR is identical with and without one, and compile time is within noise. Struct value invariants are not enforced, and the prover does not prove a binary search's bounds (FRICTION F21), so the GPU's page search has none. |
 
 ## Layer 1: the work list
 
@@ -114,6 +115,17 @@ Built so far ([src/executor.vx](../src/executor.vx)): `type Output`, `engine()`,
 of the chunk in the mapping, with no copy. `capabilities()` is not on the trait:
 `explain(engine = apple_gpu)` must answer in a build without the GPU driver (R4), so the table
 stays in the core, as `engine_reads` in src/scan.vx, until a driver needs more than a type list.
+`engine_filters` and `engine_max_file` there say that the Apple GPU does not filter yet (step 3c)
+and reads files below 2 GiB (R8), so `plan` refuses those scans and `explain` says why.
+
+The GPU driver ([src/exec_gpu.vx](../src/exec_gpu.vx), `GpuExecutor`) transfers one view of the
+mapped file, then decodes each output column in one launch: one lane for each output row, which
+finds its page with `page_of`, a binary search over the column's page table (each page's file
+offset and first output row, over every row group). Its output is a `DeviceBatch` of device
+arrays; `to_host()` copies them into host arrays. `tests/gpu/collect_gpu.vx` checks that it gives
+the CPU driver's batches bit for bit, and `tests/gpu/page_of.vx` checks the search with empty
+pages; `scripts/test-gpu.sh` runs both on every code generator, on Metal (with the expected
+number of launches) and with `VX_METAL=0`.
 
 | | CPU driver (`exec_cpu`) | GPU driver (`exec_gpu`) |
 |---|---|---|
@@ -222,9 +234,9 @@ What this decides:
 3. `exec_gpu` and device arrays: the same tests on Metal and with `VX_METAL=0`.
    - Done (3a): the work list on the host, read from one mapping of the file; the CPU driver
      decodes from it.
-   - Next (3b): `GpuExecutor` without the filter: one view of the mapped file, transferred once
+   - Done (3b): `GpuExecutor` without the filter: one view of the mapped file, transferred once
      with no copy (E1), the spans as device tensors, one decode launch per column, device
      arrays and `to_host()`.
-   - Then (3c): the filter on the GPU: mask, prefix sum, search, gather (R9).
+   - Next (3c): the filter on the GPU: mask, prefix sum, search, gather (R9).
    - [TODO.md](TODO.md) tracks each step under "Decode the supported pages", Apple GPU.
 4. `batches(engine, memory_budget)`, export to Arrow C, `Auto`.

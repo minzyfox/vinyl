@@ -39,6 +39,7 @@ driver.
 | F18: A tensor from GPU memory dropped outside its scope | A tensor moved from GPU memory to CPU memory with `transfer` stops the program (SIGABRT) when it is dropped after its function returns it, or from a struct field. Worked around by copying it into a host tensor in the same scope. Vx#4267. |
 | F19: A kernel write at an index read from a tensor | A write in a loop of blocks at an index read from a tensor is E6032, even when the host made the indices disjoint. So no threadgroup per page and no scatter: each lane writes at `g * n + l` and finds its work by a search (ENGINES.md, R9). Vx#3450. |
 | F20: A view of a pointer from `?` | `tensor_view_1d` of a pointer that `?` took from a `Result`, passed on but never indexed where it is made, becomes a view of `f32` on the flat code generator. Its MLIR fails to parse and the whole program falls back to the AST code generator. Worked around by naming the pointer's type. Vx#4396. |
+| F21: Contracts: struct invariants and a search loop | A struct's value `invariant` is accepted but not enforced (Vx#3818 plans it). The prover does not prove the bounds invariant of a binary-search-shaped loop, even with a step of 1. Vinyl puts no contract on either (ENGINES.md, R10). |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices
 
@@ -582,6 +583,30 @@ driver.
 - **Issue:** [Vx#4396](https://github.com/vx-lang/Vx/issues/4396), open. Related to [Vx#4378](https://github.com/vx-lang/Vx/issues/4378), which has a different cause.
 - **Suggested change:** type a `?` expression from its `Result`'s `Ok` type; and report the
   function whose MLIR fails to parse, as for a declined function.
+
+### F21. Contracts: a struct's value invariant is not enforced, and a search loop is not proven
+
+- **Revision:** `76d91b803741`, found while deciding where Vinyl uses contracts (ENGINES.md, R10).
+  `requires` is checked at every call (E8006), `ensures` and loop invariants are proven over
+  linear integer arithmetic with overflow in mind, and a proven contract leaves the optimized IR
+  unchanged. Two gaps remain.
+- **(a) Reproducer:** `repros/struct_value_invariant.vx`. `struct Reader { len, pos, invariant
+  pos <= len }` is accepted; the literal `Reader { len: 4, pos: 9 }` and a method that moves
+  `pos` past `len` both compile, and the program prints `19`. Only `invariant true`, which keeps
+  construction in the type's file, has an effect. **Issue:** [Vx#3818](https://github.com/vx-lang/Vx/issues/3818),
+  open: "type invariants: the file of a type proves its invariant (step 2)".
+- **(b) Reproducer:** `repros/search_loop_invariant.vx`. A loop that moves `lo` up to `mid` or
+  `hi` down to `mid - 1`, with `mid = lo + 1` and `lo < hi` in the body, is E8009 for the
+  invariant `lo >= 0 && lo <= hi && hi < pages`, which holds. With the real midpoint
+  `lo + (hi - lo + 1) / 2` it is E8009 as well, also with a guard that bounds the half. A counting
+  loop with `invariant(i >= 0 && i <= n)` is proven. The cause has not been traced. **Issue:**
+  none found.
+- **Also:** contracts on `place_i32` and `place_u32` (src/exec_cpu.vx) were tried and dropped:
+  the loop invariants are accepted, but the `ensures` needs `Vec::len() >= 0`, which the prover
+  does not know, every caller must then prove `at <= len`, and the prover does not relate `len`
+  to the tensor's length, so the unchecked writes would not be proven in bounds anyway.
+- **Workaround:** no contract where it cannot be proven; the GPU's `page_of` is tested directly
+  (`tests/gpu/page_of.vx`) instead.
 
 ## Verification notes
 

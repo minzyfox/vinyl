@@ -1,0 +1,31 @@
+// F21 (b): the prover does not prove the bounds invariant of a binary-search-shaped loop, even
+// with a step of 1 and no division: `lo` moves up to `mid` or `hi` down to `mid - 1`, where
+// `mid = lo + 1` and `lo < hi` holds in the body.
+//
+//   scripts/vxc --run repros/search_loop_invariant.vx
+//
+// Expected: compiles (the invariant holds in linear integer arithmetic) and prints 4.
+// Actual: E8009, "this loop invariant ... may not hold after a pass through the loop body".
+// A counting loop with `invariant(i >= 0 && i <= n)` is proven, so loops in general are not the
+// problem; this shape is. The real search (src/exec_gpu.vx, page_of) has no contract for this.
+fn page_of(pages : i32, row : i32) -> i32
+requires pages >= 1
+ensures return >= 0 && return < pages
+{
+  let mut lo : i32 = 0;
+  let mut hi : i32 = pages - 1;
+  while lo < hi invariant(lo >= 0 && lo <= hi && hi < pages) {
+    let half : i32 = 1;
+    let mid = lo + half;
+    if mid <= row {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo;
+}
+fn main() -> i32 {
+  println!("{}", page_of(10, 4));
+  return 0;
+}

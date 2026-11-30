@@ -1,0 +1,208 @@
+// Checks the Apple GPU driver (src/exec_gpu.vx, step 3b of docs/ENGINES.md): for each fixture in
+// scope and each projection, `collect` through `GpuExecutor` gives the CPU driver's batch, with
+// the same names, rows and exact bits. The CPU batches match the pyarrow references
+// (tests/vx/collect_reference.vx), so the GPU's do as well. A filtered scan is refused on the GPU
+// until step 3c, before any page is read.
+//
+// It needs the machine file, so scripts/test-gpu.sh runs it, on Metal and with VX_METAL=0.
+// It prints "collect_gpu: ok".
+import core::ptr;
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::metadata;
+import vinyl::scan;
+import vinyl::arrow;
+import vinyl::executor;
+import vinyl::exec_cpu;
+import vinyl::exec_gpu;
+
+const UNSUPPORTED : i32 = 6;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn text(s : *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+fn same_text(a : *const i8, b : *const i8) -> bool {
+  let mut i : u64 = 0u64;
+  loop {
+    let x = unsafe { *add(a, i as usize) } as u8;
+    let y = unsafe { *add(b, i as usize) } as u8;
+    if x != y {
+      return false;
+    }
+    if x == 0u8 {
+      return true;
+    }
+    i += 1u64;
+  }
+}
+
+fn open(files : &Files, path : *const i8) -> Scan {
+  match scan(files, &text(path)) {
+    Result<Scan, ParseError>::Ok(s) => {
+      return s;
+    }
+    Result<Scan, ParseError>::Err(_e) => {
+      panic("a fixture does not open");
+    }
+  }
+}
+
+fn names(a : *const i8, b : *const i8) -> Vec<String> {
+  let mut v = Vec<String>::new();
+  let _a = v.push(text(a));
+  if !same_text(b, "") {
+    let _b = v.push(text(b));
+  }
+  return v;
+}
+
+fn cpu_batch(files : &Files, path : *const i8, select : Option<Vec<String>>) -> HostBatch {
+  let mut s = open(files, path);
+  match select {
+    Option<Vec<String>>::Some(v) => {
+      s.select(v);
+    }
+    Option<Vec<String>>::None() => {}
+  }
+  let mut cpu = CpuExecutor {};
+  match collect(&mut s, &mut cpu) {
+    Result<HostBatch, ParseError>::Ok(b) => {
+      return b;
+    }
+    Result<HostBatch, ParseError>::Err(_e) => {
+      panic("the CPU does not collect a fixture in scope");
+    }
+  }
+}
+
+fn gpu_batch(files : &Files, path : *const i8, select : Option<Vec<String>>) -> HostBatch {
+  let mut s = open(files, path);
+  match select {
+    Option<Vec<String>>::Some(v) => {
+      s.select(v);
+    }
+    Option<Vec<String>>::None() => {}
+  }
+  let mut gpu = GpuExecutor {};
+  match collect(&mut s, &mut gpu) {
+    Result<DeviceBatch, ParseError>::Ok(b) => {
+      return b.to_host();
+    }
+    Result<DeviceBatch, ParseError>::Err(e) => {
+      println!("kind {} at {}", error_kind_code(e.kind), e.offset);
+      panic("the GPU does not collect a fixture in scope");
+    }
+  }
+}
+
+fn same_array(a : &HostArray, b : &HostArray) -> bool {
+  match a {
+    HostArray::Int32(x) => {
+      match b {
+        HostArray::Int32(y) => {
+          if x.len != y.len {
+            return false;
+          }
+          let mut i : i32 = 0;
+          while i < x.len {
+            if x.values[i] != y.values[i] {
+              return false;
+            }
+            i += 1;
+          }
+          return true;
+        }
+        HostArray::Float32(_y) => {
+          return false;
+        }
+      }
+    }
+    HostArray::Float32(x) => {
+      match b {
+        HostArray::Int32(_y) => {
+          return false;
+        }
+        HostArray::Float32(y) => {
+          if x.len != y.len {
+            return false;
+          }
+          let mut i : i32 = 0;
+          while i < x.len {
+            if x.values[i] != y.values[i] {
+              return false;
+            }
+            i += 1;
+          }
+          return true;
+        }
+      }
+    }
+  }
+}
+
+// The GPU's batch of `path` with this projection is the CPU's. Returns its number of rows.
+fn agrees(files : &Files, path : *const i8, a : *const i8, b : *const i8) -> i64 {
+  let all = same_text(a, "");
+  let c = if all {
+    cpu_batch(files, path, Option<Vec<String>>::None())
+  } else {
+    cpu_batch(files, path, Option<Vec<String>>::Some(names(a, b)))
+  };
+  let g = if all {
+    gpu_batch(files, path, Option<Vec<String>>::None())
+  } else {
+    gpu_batch(files, path, Option<Vec<String>>::Some(names(a, b)))
+  };
+  check(g.num_rows == c.num_rows, "the GPU gives another number of rows");
+  check(g.num_columns() == c.num_columns(), "the GPU gives another number of columns");
+  let mut k : i32 = 0;
+  while k < c.num_columns() {
+    check(g.names.get_ref(k).eq(c.names.get_ref(k)), "the GPU names a column differently");
+    check(same_array(g.arrays.get_ref(k), c.arrays.get_ref(k)), "the GPU decodes other values");
+    k += 1;
+  }
+  return c.num_rows;
+}
+
+fn main(root : Root) -> i32 {
+  let files = &root.files;
+  let mut rows : i64 = 0;
+  // Every column (the reference case `full`), one column (`project_id`), the other column, and
+  // both in the order opposite to the file's.
+  rows += agrees(files, "fixtures/generated/multi_page_groups.parquet", "", "");
+  rows += agrees(files, "fixtures/generated/multi_page_groups.parquet", "id", "");
+  rows += agrees(files, "fixtures/generated/multi_page_groups.parquet", "value", "");
+  rows += agrees(files, "fixtures/generated/multi_page_groups.parquet", "value", "id");
+  rows += agrees(files, "fixtures/generated/edges.parquet", "", "");
+  rows += agrees(files, "fixtures/generated/edges.parquet", "value", "id");
+  rows += agrees(files, "fixtures/generated/single.parquet", "", "");
+  rows += agrees(files, "fixtures/generated/empty.parquet", "", "");
+  check(rows == 4 * 1025 + 2 * 36 + 1, "the fixtures have other row counts");
+
+  // A filter is refused on the GPU until step 3c.
+  let mut s = open(files, "fixtures/generated/multi_page_groups.parquet");
+  s.filter(compare(text("value"), CompareOp::Gt, float32_bits(0x41a0_0000u32)));
+  let mut gpu = GpuExecutor {};
+  match collect(&mut s, &mut gpu) {
+    Result<DeviceBatch, ParseError>::Ok(_b) => {
+      panic("the GPU collected a filtered scan before step 3c");
+    }
+    Result<DeviceBatch, ParseError>::Err(e) => {
+      check(error_kind_code(e.kind) == UNSUPPORTED && same_text(e.reason, "a filter on the Apple GPU needs step 3c"),
+      "the GPU refused a filtered scan for another reason");
+    }
+  }
+  println!("collect_gpu: ok");
+  return 0;
+}
