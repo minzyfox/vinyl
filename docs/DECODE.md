@@ -37,14 +37,16 @@ flowchart LR
   F --> S["selection per row group<br/>= rows where op holds"]
   S --> O{{"2. each output column<br/>in output order"}}
   O --> RG{{"each row group<br/>in file order"}}
-  RG --> R["read_range(chunk)<br/>then walk pages, decode"]
+  RG --> R["decode_spans over a view<br/>of the chunk in the mapping"]
   R --> G["gather at the<br/>row group's selection"]
   G --> A["HostArray<br/>in the HostBatch"]
 ```
 
 A required column has no levels, so row `i` of a row group is value `i` of every chunk in it.
 The filter column's row numbers select rows in all the other columns. The work goes one column
-at a time, so only one decoded chunk is in memory at once.
+at a time, so only one decoded chunk is in memory at once. The pages were walked and checked
+before the first decode, into the work list (src/work.vx); each chunk is read through a tensor
+view of the mapped file, with no copy.
 
 ## Types
 
@@ -161,9 +163,9 @@ rows in page order. The values match the fixture references (`*.reference.json`)
 | Name | Value | Why |
 |---|---|---|
 | `MAX_VALUES` (per chunk and per output column) | `2^31 - 1` | A `Vec` has `i32` lengths (FRICTION F3) |
-| One chunk read | `< 2^31` bytes | `read_range` returns one `Vec<u8>` (F3) |
-| Reads per chunk | 1 | Pages are regions of the chunk's buffer, not separate reads |
-| Memory | one decoded chunk and its bytes, the selections (4 bytes for each selected row), and the output. An output filter column is held twice while its `Vec` is copied into its tensor | `batches(memory_budget)` bounds this later |
+| One chunk | `< 2^31` bytes, else `Unsupported` | `MappedFile` checks each chunk's range before its reader or view is made. The decode reads the chunk through a tensor view, whose index is 32-bit (R8); `read_range`'s `Vec` has the same limit (F3) |
+| Reads per chunk | none: the file is mapped once | The page walk reads the chunk through a `ByteReader` over the mapping, and the decode through a tensor view of it. `read_range` now reads only the footer |
+| Memory | one decoded chunk, the selections (each row group's has room for its rows: 4 bytes a row), and the output. An output filter column is held twice while its `Vec` (room for every row) is copied into its tensor | `CpuExecutor::cost` counts this, and `batches` keeps it within a budget ([BATCHES.md](BATCHES.md)) |
 
 ## Tests
 

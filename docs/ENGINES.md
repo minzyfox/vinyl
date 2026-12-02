@@ -104,24 +104,30 @@ loop over them keeps its checks out (FRICTION F5). A Metal kernel takes them too
 trait Executor {
   fn engine(&self) -> Engine                        // for plan, explain and capabilities
   fn capabilities(&self) -> Capabilities
+  fn cost(&self, plan: &ScanPlan, g0: i32, g1: i32) -> u64   // bytes for row groups g0 .. g1
   fn run(&mut self, work: &WorkList, file: &MappedFile) -> Result<Self::Output, ParseError>
   type Output                                       // HostBatch for the CPU, DeviceBatch for a GPU
 }
 ```
 
-Built so far ([src/executor.vx](../src/executor.vx)): `type Output`, `engine()`, and
-`run(&mut self, work: &WorkList, file: &MappedFile)`, with `collect<E : Executor>(&mut Scan,
-&mut E)`. The CPU driver decodes each chunk's spans with `decode_spans`, through a tensor view
-of the chunk in the mapping, with no copy. `capabilities()` is not on the trait:
-`explain(engine = apple_gpu)` must answer in a build without the GPU driver (R4), so the table
-stays in the core, as `engine_reads` in src/scan.vx, until a driver needs more than a type list.
-`engine_max_file` there says that the Apple GPU reads files below 2 GiB (R8), so `plan` refuses
-a larger file for it and `explain` says why.
+Built so far ([src/executor.vx](../src/executor.vx)): `type Output`, `engine()`, `cost()` and
+`run(&mut self, work: &WorkList, file: &MappedFile)`, with `collect<E : Executor>(&mut Scan, &mut
+E)` and `batches<E : Executor>(&mut Scan, E, budget)`. `batches` gives a `Batches<E>`, a
+`core::iter::Iterator` of `Result<E::Output, ParseError>`: whole row groups in file order, each
+batch the longest run whose `cost()` fits the budget, read by the same `run`
+([BATCHES.md](BATCHES.md)). `cost()` counts what `run` holds for a run of row groups, from the
+metadata alone; each driver's count is beside it. The CPU driver decodes each chunk's spans with
+`decode_spans`, through a tensor view of the chunk in the mapping, with no copy. `capabilities()` is
+not on the trait: `explain(engine = apple_gpu)` must answer in a build without the GPU driver (R4),
+so the table stays in the core, as `engine_reads` in src/scan.vx, until a driver needs more than a
+type list. `engine_max_file` there says that the Apple GPU reads files below 2 GiB (R8), so `plan`
+refuses a larger file for it and `explain` says why.
 
 The GPU driver ([src/exec_gpu.vx](../src/exec_gpu.vx), `GpuExecutor`) transfers one view of the
-mapped file, then decodes each output column in one launch: one lane for each output row, which
-finds its page with `page_of`, a binary search over the column's page table (each page's file
-offset and first output row, over every row group). Its output is a `DeviceBatch` of device
+mapped file, made from a `*const u8`, which the GPU reads in place (Metal wraps the mapping's pages
+at each wait, with no copy), then decodes each output column in one launch: one lane for each output
+row, which finds its page with `page_of`, a binary search over the column's page table (each page's
+file offset and first output row, over every row group). Its output is a `DeviceBatch` of device
 arrays; `to_host()` copies them into host arrays.
 
 With a filter, one launch decodes the filter column and writes a mask of one byte per row (the
@@ -137,14 +143,16 @@ block-level prefix sum.
 `tests/gpu/collect_gpu.vx` checks that the GPU driver gives the CPU driver's batches bit for bit:
 five projections and, for every operator, the INT32 and FLOAT constants of `tests/vx/collect.vx`,
 on all four fixtures in scope. `tests/gpu/page_of.vx` checks the page search with empty pages,
-and `tests/gpu/select.vx` the compaction on 42 masks. `scripts/test-gpu.sh` runs them on every
+and `tests/gpu/select.vx` the compaction on 42 masks. `tests/gpu/runs_gpu.vx` checks a plan
+narrowed to a run of row groups, and `tests/gpu/batches_gpu.vx` the batches under a sweep of
+budgets, both against the CPU driver. `scripts/test-gpu.sh` runs them on every
 code generator, on Metal (each test predicts its launches, and the log must show exactly that
 many) and with `VX_METAL=0`.
 
 | | CPU driver (`exec_cpu`) | GPU driver (`exec_gpu`) |
 |---|---|---|
 | Built in | every build | builds with a machine file that declares the device (`--machine`) |
-| Bytes in | a tensor view (`tensor_view_1d`) of the chunk's `Vec`, with no copy | one page-aligned view of the whole mapped file, transferred once with no copy; kernels read each span at its file offset (E1) |
+| Bytes in | a tensor view (`tensor_view_1d`) of the chunk's `Vec`, with no copy | one page-aligned view of the whole mapped file, transferred at each `run`; the GPU reads it in place, as Metal wraps the mapping's pages at each wait, with no copy (`probes/engines/view_per_batch.vx`). Kernels read each span at its file offset (E1) |
 | Decode | `for` over the values of each span | one lane for each output row: `spawn on(Topology::Device)`, `across blocks`, `across lanes`. The lane finds its page by a binary search over the spans' first values (R9) |
 | Filter | a mask, then the selected row numbers | a mask of one byte per row; block ranks and counts, offsets on the host, then each selected row's lane searches for its row (`select_rows`, R9) |
 | Gather | each output column at the selected rows | one lane for each selected row, decoding that row only |
@@ -198,6 +206,8 @@ built it. If it is built, `Auto` can use it instead of its own policy.
 | A kernel can write where a tensor says, if the host made the places disjoint | [repros/across_blocks_indexed_write.vx](../repros/across_blocks_indexed_write.vx) | no: E6032, "an index of the write must fix `g`" (F19, Vx#3450). So no threadgroup per page and no scatter (R9) |
 | One lane per output row, finding its page by a search | [probes/engines/row_per_lane.vx](../probes/engines/row_per_lane.vx) | works: 328 words over 5 pages (one empty) agree with the CPU, on Metal and with `VX_METAL=0` |
 | Chunk bytes to each engine with no copy (E1) | [probes/engines/chunk_bytes.vx](../probes/engines/chunk_bytes.vx) | see E1 below |
+| The view of the file that `GpuExecutor::run` transfers is not copied, at any batch | [probes/engines/view_per_batch.vx](../probes/engines/view_per_batch.vx) | works: every transfer of a view from a `*const u8`, the first and every later one, is "made a buffer of N bytes for a batch", the mapping's own pages. A round trip over 64 MiB took 1.6 to 3.5 ms against 0.2 to 0.8 ms over 1 KiB, the cost of wrapping the pages at each wait |
+| A generic `Batches<E : Executor>` can implement `core::iter::Iterator` with an item from `E::Output` | [probes/batches_iterator.vx](../probes/batches_iterator.vx) | works: `next()`, `for`, the default `count()`, on both code generators; with a GPU tensor in the item, also on Metal and with `VX_METAL=0` |
 
 ## Experiments
 
@@ -233,6 +243,12 @@ What this decides:
   per chunk would copy. Instead, map the file once and transfer one page-aligned view of all of
   it, with no copy. Kernels then read each span at its file offset. Tensor indices are 32-bit,
   so a file of 2 GiB or more needs several page-aligned windows that do not overlap (R8).
+  Rechecked for `batches`, which transfers that view at every batch
+  (`probes/engines/view_per_batch.vx`, Vx `d0d9d25d5c98`): the driver's view, made from a
+  `*const u8` and passed by reference, is read in place every time, not copied. The table's
+  "later views of the same bytes are copied" is the path of a view moved into `transfer`
+  (`vx_metal_map_copy`), which never gives the same pages twice, even after the first tensor
+  is freed. The driver does not take that path.
 - **Choosing the engine:** on this unified-memory Mac, a plain INT32 decode that ends in CPU
   memory is about 18 times faster on the CPU. The GPU pays off only when the work per byte is
   larger (filters with compaction, decompression, dictionaries) or the result stays on the GPU
@@ -248,9 +264,12 @@ What this decides:
 3. `exec_gpu` and device arrays: the same tests on Metal and with `VX_METAL=0`.
    - Done (3a): the work list on the host, read from one mapping of the file; the CPU driver
      decodes from it.
-   - Done (3b): `GpuExecutor` without the filter: one view of the mapped file, transferred once
+   - Done (3b): `GpuExecutor` without the filter: one view of the mapped file, read in place
      with no copy (E1), the spans as device tensors, one decode launch per column, device
      arrays and `to_host()`.
    - Done (3c): the filter on the GPU: mask, `select_rows`, then decode at the selected rows.
    - [TODO.md](TODO.md) tracks each step under "Decode the supported pages", Apple GPU.
-4. `batches(engine, memory_budget)` ([BATCHES.md](BATCHES.md)), export to Arrow C, `Auto`.
+4. `batches(engine, memory_budget)`, export to Arrow C, `Auto`.
+   - Done (4a): `batches` on both drivers, with `Executor::cost`, packing of whole row groups
+     to the budget, `OverBudget`, and Hardwood's failure point ([BATCHES.md](BATCHES.md)).
+   - Export to Arrow C and `Auto` are open.

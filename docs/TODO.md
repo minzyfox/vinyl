@@ -304,7 +304,7 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
           decoding. PR #21.
     - [x] 3b: decode on the GPU, without the filter. `src/exec_gpu.vx` (`GpuExecutor`),
           imported only by builds with a machine file (R4). One view of the mapped file,
-          transferred once with no copy (E1); each column's spans over all row groups as
+          read in place with no copy (E1); each column's spans over all row groups as
           device tensors; one kernel launch per column, one lane per output row, finding its
           page by binary search (R9, `probes/engines/row_per_lane.vx`). Device arrays, one
           holder per memory kind (F17), and `to_host()` that copies into a host tensor in the
@@ -331,14 +331,30 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
       selection across columns, including when page boundaries differ.
       Both drivers select row numbers, not positions in a page: the CPU per row group, the GPU
       over the whole file. Every output column is read at those rows, whatever its pages.
-- [ ] Preserve row order across pages, row groups, and scheduled work.
-- [ ] Define owning, Arrow-compatible column batches with explicit execution
+- [x] Preserve row order across pages, row groups, and scheduled work.
+      Rows come in page order within a row group, row groups in file order, and batches in
+      file order, one at a time. Nothing is scheduled out of order yet; `tasks` across chunks
+      or a prefetch must keep this (BATCHES.md, "Failures", rule 3).
+- [x] Define owning, Arrow-compatible column batches with explicit execution
       location and backing-buffer lifetime.
-- [ ] Implement `batches(engine, memory_budget)` with bounded work in flight,
+      `HostBatch` (src/arrow.vx) and `DeviceBatch` (src/exec_gpu.vx): the type says where the
+      batch is. Each array owns its tensor, which neither driver makes as a view of the file,
+      so a batch outlives its scan and its mapping. `to_host()` copies a device batch into a
+      host one. One holder per memory kind while F17 stands.
+- [x] Implement `batches(engine, memory_budget)` with bounded work in flight,
       backpressure, and documented behavior when the budget cannot admit work.
       Distinguish reader working memory from batches retained by the caller.
-      The design is [BATCHES.md](BATCHES.md): whole row groups packed to the budget,
-      decoded bytes counted, and `OverBudget` for a row group that does not fit.
+      [BATCHES.md](BATCHES.md): `batches(&mut scan, executor, budget)` in src/executor.vx, an
+      `Iterator` of whole row groups packed to the budget by each driver's `cost`, counted in
+      decoded bytes from the metadata. One batch in flight, pulled by the caller. A row group
+      that does not fit is `OverBudget`, after the batches before it. A returned batch is the
+      caller's and is not counted. `tests/vx/batches.vx` and `tests/gpu/batches_gpu.vx`.
+  - [ ] The failure-point test on a real malformed file: a variant of
+        `multi_page_groups.parquet` whose last row group's first page header is cut short
+        (`scripts/parquet_fixture_variants.py`; needs pyarrow to generate).
+  - [ ] Check the count against the program's real peak memory (BATCHES.md, open questions).
+  - [ ] Measure a view of only the run's pages for the GPU, on a large file, against the view
+        of the whole file at each batch.
 - [ ] Implement `to_host()` and `collect(engine = cpu | apple_gpu)`. Collection
       returns a host table and necessarily retains the full result.
 - [ ] Run a Vx GPU consumer on decoded GPU batches without an obligatory host copy.
