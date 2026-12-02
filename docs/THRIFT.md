@@ -326,7 +326,22 @@ check aimed at them. Five changes run against the Thrift vectors; four fail, and
 
 ## Measurements
 
-Apple M4 Pro, Vx `c1c1398dd8ad` at `-O3`, pyarrow 26.0.1. The footer from
+Remeasured at Vx `c764af261852`, after F13's fix, with the same footer and medians of 20
+(FRICTION.md, I1):
+
+| What | Time | Rate |
+|---|---|---|
+| pyarrow `read_metadata`: read the file and decode the footer | 36 ms | 196 MB/s |
+| Vinyl: open the file and read the footer bytes | 0.7 ms | |
+| Vinyl: skip `FileMetaData`, sticky errors | 14.3–14.5 ms | 490 MB/s |
+| The same skip with a `Result` on every read (`benchmarks/thrift_result_skip.vx`) | 18.8–20.0 ms | 360 MB/s |
+| Vinyl: decode `FileMetaData` with `src/metadata.vx` | 14.1–14.2 ms | 500 MB/s |
+| Rust: the same skip, sticky / `Result` on every read (`benchmarks/thrift_result_skip.rs`) | 13.1 / 14.6 ms | |
+
+The decision below stands, for a smaller reason: a `Result` per read is now 1.3 to 1.4 times the
+sticky skip, not 9 times (1.1 times in Rust).
+
+The first measurements, at Vx `c1c1398dd8ad` at `-O3`, pyarrow 26.0.1. The footer from
 `scripts/generate-wide-footer.py` is 7,096,318 bytes (100,000 `ColumnChunk`s with statistics).
 Medians of 20 runs:
 
