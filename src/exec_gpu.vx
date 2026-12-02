@@ -336,6 +336,30 @@ impl Executor for GpuExecutor {
     return Engine::AppleGpu;
   }
 
+  // With `r` rows in the run and `o` output columns, as if the filter kept every row
+  // (docs/BATCHES.md, "Counting a batch"). Every tensor has room for at least one value, so `r`
+  // counts as at least 1:
+  //
+  // - each output column: a device tensor of `4 r` bytes;
+  // - with a filter, `select_rows`: the mask (`r`), the ranks (`4 r`), the selected rows
+  //   (`4 r`), and four tensors of one `i32` for each block of 256 rows (the counts on the
+  //   device and the host, the offsets on the host and the device).
+  //
+  // Not counted: each column's page table (12 bytes a page, on the host and the device), which
+  // grows with the pages, not the rows, and is unknown until the pages are walked.
+  fn cost(self : &GpuExecutor, plan : &ScanPlan, g0 : i32, g1 : i32) -> u64 {
+    let mut r = plan.run_rows(g0, g1) as u64;
+    if r == 0u64 {
+      r = 1u64;
+    }
+    let mut bytes = 4u64 * (plan.output.len() as u64) * r;
+    if plan.predicate.is_some() {
+      let blocks = r / 256u64 + 1u64;
+      bytes += 9u64 * r + 16u64 * blocks;
+    }
+    return bytes;
+  }
+
   fn run(self : &mut GpuExecutor, work : &WorkList, file : &MappedFile) -> Result<DeviceBatch, ParseError> {
     let plan = work.plan();
     if plan.num_rows > GPU_MAX_VALUES {

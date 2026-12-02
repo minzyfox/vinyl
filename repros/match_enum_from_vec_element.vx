@@ -1,0 +1,99 @@
+// F22: a `match` on an enum field of a `Vec` element, read through `get_ref`, is declined by the
+// flat code generator, so the whole program falls back to the AST code generator. Run it with:
+//
+//   VX_FLAT_DBG=1 scripts/vxc --run repros/match_enum_from_vec_element.vx
+//
+// Expected: prints "2 2 1", then "2", on the flat path. Actual: "declined direct: no flat lowering
+// for a match subject that is not a number or a bool", then "program outside the flat subset;
+// using the AST path", which prints the expected lines. The flat code generator reports only the
+// first function it declines; `copied` alone, with `direct` removed, is declined the same way, so
+// copying the field into a local first does not help. Matching a field of the holder itself
+// (`by_field`) stays flat, and so does passing the element's field to a function that matches
+// its parameter (`role_code`).
+import std::vec;
+
+enum Role {
+  A,
+  B,
+}
+
+impl Copy for Role {}
+
+struct Item {
+  role : Role,
+}
+
+struct Holder {
+  role : Role,
+  items : Vec<Item>,
+}
+
+fn role_code(r : Role) -> i32 {
+  match r {
+    Role::A() => {
+      return 1;
+    }
+    Role::B() => {
+      return 2;
+    }
+  }
+  return 0;
+}
+
+// Declined on the flat path.
+fn direct(h : &Holder) -> i32 {
+  match h.items.get_ref(0).role {
+    Role::A() => {
+      return 1;
+    }
+    Role::B() => {
+      return 2;
+    }
+  }
+  return 0;
+}
+
+// Declined on the flat path, though the subject is a local.
+fn copied(h : &Holder) -> i32 {
+  let r = h.items.get_ref(0).role;
+  match r {
+    Role::A() => {
+      return 1;
+    }
+    Role::B() => {
+      return 2;
+    }
+  }
+  return 0;
+}
+
+// Stays flat: the workaround.
+fn through_a_call(h : &Holder) -> i32 {
+  return role_code(h.items.get_ref(0).role);
+}
+
+// Stays flat: a field of the holder, not of an element.
+fn by_field(h : &Holder) -> i32 {
+  match h.role {
+    Role::A() => {
+      return 1;
+    }
+    Role::B() => {
+      return 2;
+    }
+  }
+  return 0;
+}
+
+fn main() -> i32 {
+  let mut items = Vec<Item>::new();
+  let _p = items.push(Item {
+    role: Role::B
+  });
+  let h = Holder {
+    role: Role::A, items: items
+  };
+  println!("{} {} {}", direct(&h), copied(&h), by_field(&h));
+  println!("{}", through_a_call(&h));
+  return 0;
+}

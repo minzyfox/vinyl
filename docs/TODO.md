@@ -337,6 +337,8 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
 - [ ] Implement `batches(engine, memory_budget)` with bounded work in flight,
       backpressure, and documented behavior when the budget cannot admit work.
       Distinguish reader working memory from batches retained by the caller.
+      The design is [BATCHES.md](BATCHES.md): whole row groups packed to the budget,
+      decoded bytes counted, and `OverBudget` for a row group that does not fit.
 - [ ] Implement `to_host()` and `collect(engine = cpu | apple_gpu)`. Collection
       returns a host table and necessarily retains the full result.
 - [ ] Run a Vx GPU consumer on decoded GPU batches without an obligatory host copy.

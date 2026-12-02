@@ -1,0 +1,118 @@
+// docs/BATCHES.md: can `Batches<E : Executor>` implement `core::iter::Iterator` with
+// `type Item = Result<E::Output, ParseError>`, own its executor and a resource with `Drop` (the
+// file mapping), and be read by `next()` and by `for`? It must print:
+//
+//   next: batch 0 +2 / 2 +2 / 4 +2, then "next: error 7", then "after the error: none = true"
+//   "drop resource 2" before "for: 2 batches"; "count: 2"; then "drop resource 3", "drop resource 1"
+//
+// Checked at Vx d0d9d25d5c98 on both code generators, and with a GPU tensor in the batch on
+// Metal and with VX_METAL=0 (the batch moved to the CPU in the loop, no SIGABRT).
+import core::iter::traits;
+import core::option;
+import core::result;
+import std::vec;
+
+struct Err {
+  code : i32,
+}
+
+trait Executor {
+  type Output;
+  fn run(self : &mut Self, first : i32, count : i32) -> Result<Self::Output, Err>;
+}
+
+struct Batch {
+  first : i32,
+  count : i32,
+}
+
+struct Cpu {}
+
+impl Executor for Cpu {
+  type Output = Batch;
+  fn run(self : &mut Cpu, first : i32, count : i32) -> Result<Batch, Err> {
+    if first == 6 {
+      return Result<Batch, Err>::Err(Err { code: 7 });
+    }
+    return Result<Batch, Err>::Ok(Batch { first: first, count: count });
+  }
+}
+
+// Stands in for the file mapping that `Batches` owns.
+struct Resource {
+  id : i32,
+}
+
+impl Drop for Resource {
+  fn drop(self : &mut Resource) -> void {
+    println!("drop resource {}", self.id);
+  }
+}
+
+struct Batches<E : Executor> {
+  exec : E,
+  res : Resource,
+  next_group : i32,
+  groups : i32,
+  failed : bool,
+}
+
+impl<E : Executor> Iterator for Batches<E> {
+  type Item = Result<E::Output, Err>;
+
+  fn next(self : &mut Batches<E>) -> Option<Result<E::Output, Err>> {
+    if self.failed || self.next_group >= self.groups {
+      return Option<Result<E::Output, Err>>::None();
+    }
+    let first = self.next_group;
+    self.next_group = first + 2;
+    let r = self.exec.run(first, 2);
+    if r.is_err() {
+      self.failed = true;
+    }
+    return Option<Result<E::Output, Err>>::Some(r);
+  }
+}
+
+fn batches<E : Executor>(e : E, groups : i32, id : i32) -> Batches<E> {
+  return Batches<E> {
+    exec: e, res: Resource { id: id }, next_group: 0, groups: groups, failed: false
+  };
+}
+
+fn main() -> i32 {
+  // 1. A loop over next(), matching the Result.
+  let mut b = batches(Cpu {}, 10, 1);
+  loop {
+    match b.next() {
+      Option<Result<Batch, Err>>::Some(r) => {
+        match r {
+          Result<Batch, Err>::Ok(x) => {
+            println!("next: batch {} +{}", x.first, x.count);
+          }
+          Result<Batch, Err>::Err(e) => {
+            println!("next: error {}", e.code);
+          }
+        }
+      }
+      Option<Result<Batch, Err>>::None() => {
+        break;
+      }
+    }
+  }
+  println!("after the error: none = {}", b.next().is_none());
+
+  // 2. A for loop over the iterator itself.
+  let mut n : i32 = 0;
+  for r in batches(Cpu {}, 4, 2) {
+    if r.is_ok() {
+      n += 1;
+    }
+  }
+  println!("for: {} batches", n);
+
+  // 3. A default method of the trait.
+  let mut c = batches(Cpu {}, 4, 3);
+  println!("count: {}", c.count());
+  return 0;
+}

@@ -18,8 +18,9 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 Rechecked at Vx `d0d9d25d5c98` (2026-12-01, 26 commits after `76d91b803741`). F5 is fixed
 (Vx PR #4411) and moves to [FIXED](#fixed). Vx#1341 (F7) was closed as complete; the two gaps F7
 still lists have no open issue. No commit touches `std/vec.vx`, `std/fs.vx`, `std/mmap.vx` or
-`core/slice.vx`, and every other reproducer and probe reports what its entry says. F5 was fixed
-at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
+`core/slice.vx`, and every other reproducer and probe reports what its entry says. F22 is new
+at this revision, found while writing `batches`. F5 was fixed at `d0d9d25d5c98`, F15 at
+`8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 
 | Entry | Status at the pinned revision |
 |---|---|
@@ -37,6 +38,7 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 | F19: A kernel write at an index read from a tensor | A write in a loop of blocks at an index read from a tensor is E6032, even when the host made the indices disjoint. So no threadgroup per page and no scatter: each lane writes at `g * n + l` and finds its work by a search (ENGINES.md, R9). Vx#3450. |
 | F20: A view of a pointer from `?` | `tensor_view_1d` of a pointer that `?` took from a `Result`, passed on but never indexed where it is made, becomes a view of `f32` on the flat code generator. Its MLIR fails to parse and the whole program falls back to the AST code generator. Worked around by naming the pointer's type. Vx#4396. |
 | F21: Contracts: struct invariants and a search loop | A struct's value `invariant` is accepted but not enforced (Vx#3818 plans it). The prover does not prove the bounds invariant of a binary-search-shaped loop, even with a step of 1. Vinyl puts no contract on either (ENGINES.md, R10). |
+| F22: A `match` on an enum from a `Vec` element | `match v.get_ref(i).role { .. }`, also through a local copy, is declined by the flat code generator, and the program falls back to the AST code generator. Worked around by passing the value to a function that matches its parameter. No Vx issue yet. |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices
 
@@ -567,6 +569,34 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   to the tensor's length, so the unchecked writes would not be proven in bounds anyway.
 - **Workaround:** no contract where it cannot be proven; the GPU's `page_of` is tested directly
   (`tests/gpu/page_of.vx`) instead.
+
+### F22. A `match` on an enum from a `Vec` element leaves the flat path
+
+- **Revision:** `d0d9d25d5c98`, found while writing `batches` (`ScanPlan::filter_is_output`,
+  src/scan.vx).
+- **Reproducer:** `repros/match_enum_from_vec_element.vx`:
+
+  ```sh
+  VX_FLAT_DBG=1 scripts/vxc --run repros/match_enum_from_vec_element.vx
+  ```
+
+- **Expected:** prints `2 2 1`, then `2`, on the flat path. `h.items.get_ref(0).role` is a
+  `Role`, a payload-free enum that is `Copy`, as `h.role` is.
+- **Actual:** the right output, but only after "declined direct: no flat lowering for a match
+  subject that is not a number or a bool" and "program outside the flat subset; using the AST
+  path". A `match` on `h.role`, a field of the holder, stays flat. A `match` on the element's
+  field is declined, also after `let r = h.items.get_ref(0).role;`. Passing that field to a
+  function that matches its parameter stays flat. In Vx, `lower_match` (`src/hir/flatten.rs`)
+  loads the tag of a subject read through a reference only when the subject's AST type is a
+  reference; here the AST type is `Role` and the lowered value is a pointer to the field, so the
+  subject is neither a number nor a bool.
+- **Workaround:** take the value as a parameter: `is_output_and_filter(c.role)` in src/scan.vx,
+  as `is_output` in src/exec_cpu.vx already did. `scripts/test-vx.sh` shows the fallback, which
+  is how this was found.
+- **Issue:** none found. Searches of the Vx issues for the decline message, a flat-path `match`
+  on an enum, and `get_ref` found only other shapes (Vx#4153 and Vx#2814, closed and open).
+- **Suggested change:** in the flat `match`, load the tag whenever the lowered subject is a
+  pointer to a payload-free enum, whatever the AST type says.
 
 ## Verification notes
 

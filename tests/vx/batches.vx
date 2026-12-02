@@ -1,0 +1,441 @@
+// Checks `batches` on the CPU driver (src/executor.vx, step 2 of docs/BATCHES.md):
+//
+// - concatenation: for each fixture in scope, four scans and a sweep of budgets, the batches,
+//   concatenated, are `collect`'s batch, bit for bit, and each batch holds whole row groups;
+// - packing: each batch is the longest run of row groups, from where the last one ended, whose
+//   cost fits the budget;
+// - the budget: the smallest budget reads the scan, and one byte less fails as `OverBudget` at
+//   the costly row group, then gives nothing;
+// - the failure point: through two test drivers, a row group over the budget and a run that fails
+//   inside the driver each fail after every batch before them, which are correct, and then give
+//   nothing;
+// - a `for` loop reads the batches.
+//
+// Run with scripts/test-vx.sh. It prints "batches: ok".
+import core::ptr;
+import core::iter::traits;
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::input;
+import vinyl::scan;
+import vinyl::work;
+import vinyl::arrow;
+import vinyl::executor;
+import vinyl::exec_cpu;
+
+// No filter, a filter on `id`, a filter on `value`.
+const NO_FILTER : i32 = 0;
+const ON_ID : i32 = 1;
+const ON_VALUE : i32 = 2;
+
+// A cost that no budget below admits.
+const HEAVY_BYTES : u64 = 1000000000u64;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn text(s : *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+fn same_text(a : *const i8, b : *const i8) -> bool {
+  let mut i : u64 = 0u64;
+  loop {
+    let x = unsafe { *add(a, i as usize) } as u8;
+    let y = unsafe { *add(b, i as usize) } as u8;
+    if x != y {
+      return false;
+    }
+    if x == 0u8 {
+      return true;
+    }
+    i += 1u64;
+  }
+}
+
+fn open(files : &Files, path : *const i8) -> Scan {
+  match scan(files, &text(path)) {
+    Result<Scan, ParseError>::Ok(s) => {
+      return s;
+    }
+    Result<Scan, ParseError>::Err(_e) => {
+      panic("a fixture does not open");
+    }
+  }
+}
+
+fn names(a : *const i8, b : *const i8) -> Vec<String> {
+  let mut v = Vec<String>::new();
+  let _a = v.push(text(a));
+  if !same_text(b, "") {
+    let _b = v.push(text(b));
+  }
+  return v;
+}
+
+// The scan of `path`: the projection `a`, `b` (every column when `a` is ""), and the filter.
+fn scan_of(files : &Files, path : *const i8, a : *const i8, b : *const i8, filter : i32, op : CompareOp, c : u32) -> Scan {
+  let mut s = open(files, path);
+  if !same_text(a, "") {
+    s.select(names(a, b));
+  }
+  if filter == ON_ID {
+    s.filter(compare(text("id"), op, int32(c as i32)));
+  }
+  if filter == ON_VALUE {
+    s.filter(compare(text("value"), op, float32_bits(c)));
+  }
+  return s;
+}
+
+fn plan_of(s : &Scan) -> ScanPlan {
+  match s.plan(Engine::Cpu) {
+    Result<ScanPlan, ParseError>::Ok(p) => {
+      return p;
+    }
+    Result<ScanPlan, ParseError>::Err(_e) => {
+      panic("a scan in scope does not plan");
+    }
+  }
+}
+
+fn collected(s : &mut Scan) -> HostBatch {
+  let mut cpu = CpuExecutor {};
+  match collect(s, &mut cpu) {
+    Result<HostBatch, ParseError>::Ok(b) => {
+      return b;
+    }
+    Result<HostBatch, ParseError>::Err(_e) => {
+      panic("the CPU does not collect a scan in scope");
+    }
+  }
+}
+
+fn batches_of<E : Executor>(s : &mut Scan, e : E, budget : u64) -> Batches<E> {
+  match batches(s, e, budget) {
+    Result<Batches<E>, ParseError>::Ok(b) => {
+      return b;
+    }
+    Result<Batches<E>, ParseError>::Err(_e) => {
+      panic("a scan in scope does not start its batches");
+    }
+  }
+}
+
+// The values of `part` are those of `whole` from row `at` on.
+fn same_slice(part : &HostArray, whole : &HostArray, at : i32) -> bool {
+  match part {
+    HostArray::Int32(x) => {
+      match whole {
+        HostArray::Int32(y) => {
+          if at < 0 || x.len > y.len - at {
+            return false;
+          }
+          let mut i : i32 = 0;
+          while i < x.len {
+            if x.values[i] != y.values[at + i] {
+              return false;
+            }
+            i += 1;
+          }
+          return true;
+        }
+        HostArray::Float32(_y) => {
+          return false;
+        }
+      }
+    }
+    HostArray::Float32(x) => {
+      match whole {
+        HostArray::Int32(_y) => {
+          return false;
+        }
+        HostArray::Float32(y) => {
+          if at < 0 || x.len > y.len - at {
+            return false;
+          }
+          let mut i : i32 = 0;
+          while i < x.len {
+            if x.values[i] != y.values[at + i] {
+              return false;
+            }
+            i += 1;
+          }
+          return true;
+        }
+      }
+    }
+  }
+}
+
+// The batch `part` is rows `at ..` of `whole`, with the same columns.
+fn is_slice(part : &HostBatch, whole : &HostBatch, at : i64) -> void {
+  check(part.num_columns() == whole.num_columns(), "a batch has another number of columns");
+  check(at + part.num_rows <= whole.num_rows, "a batch gives rows past the scan's");
+  let mut k : i32 = 0;
+  while k < whole.num_columns() {
+    check(part.names.get_ref(k).eq(whole.names.get_ref(k)), "a batch names a column differently");
+    check(part.arrays.get_ref(k).len() as i64 == part.num_rows, "a batch's column has another length");
+    check(same_slice(part.arrays.get_ref(k), whole.arrays.get_ref(k), at as i32),
+    "a batch gives other values than the scan's rows");
+    k += 1;
+  }
+}
+
+// The batch `b`, which must not be an error.
+fn ok_batch(r : Result<HostBatch, ParseError>) -> HostBatch {
+  match r {
+    Result<HostBatch, ParseError>::Ok(b) => {
+      return b;
+    }
+    Result<HostBatch, ParseError>::Err(_e) => {
+      panic("a batch in scope fails");
+    }
+  }
+}
+
+// Read every batch of one scan under `budget`: concatenated, they are `collect`'s batch. Returns
+// the number of batches.
+fn concatenates(files : &Files, path : *const i8, a : *const i8, b : *const i8, filter : i32, op : CompareOp, c : u32, budget : u64) -> i32 {
+  let mut cs = scan_of(files, path, a, b, filter, op, c);
+  let whole = collected(&mut cs);
+  let mut s = scan_of(files, path, a, b, filter, op, c);
+  let mut it = batches_of(&mut s, CpuExecutor {}, budget);
+  let mut rows : i64 = 0;
+  let mut n : i32 = 0;
+  loop {
+    match it.next() {
+      Option<Result<HostBatch, ParseError>>::Some(r) => {
+        let one = ok_batch(r);
+        is_slice(&one, &whole, rows);
+        rows += one.num_rows;
+        n += 1;
+      }
+      Option<Result<HostBatch, ParseError>>::None() => {
+        break;
+      }
+    }
+  }
+  check(rows == whole.num_rows, "the batches do not add up to the scan's rows");
+  check(it.next().is_none(), "the batches go on after their end");
+  return n;
+}
+
+// Every budget of the sweep for one scan: the smallest, the cost of each run from row group 0,
+// those plus one byte, and one that admits everything.
+fn sweep(files : &Files, path : *const i8, a : *const i8, b : *const i8, filter : i32, op : CompareOp, c : u32) -> void {
+  let mut s = scan_of(files, path, a, b, filter, op, c);
+  let p = plan_of(&s);
+  let cpu = CpuExecutor {};
+  let smallest = batches_of(&mut s, CpuExecutor {}, 0u64).smallest_budget();
+  let groups = p.row_groups.len();
+  let mut n = concatenates(files, path, a, b, filter, op, c, smallest);
+  check(n == groups, "at the smallest budget a row group fits with another");
+  let mut g1 : i32 = 1;
+  while g1 <= groups {
+    let budget = cpu.cost(&p, 0, g1);
+    if budget >= smallest {
+      n = concatenates(files, path, a, b, filter, op, c, budget);
+      check(n >= 1, "a budget that admits rows gives no batch");
+      let _plus = concatenates(files, path, a, b, filter, op, c, budget + 1u64);
+    }
+    g1 += 1;
+  }
+  n = concatenates(files, path, a, b, filter, op, c, HEAVY_BYTES);
+  check(n == if groups > 0 { 1 } else { 0 }, "a budget that admits every row group gives more than one batch");
+}
+
+fn sweep_fixture(files : &Files, path : *const i8) -> void {
+  sweep(files, path, "", "", NO_FILTER, CompareOp::Eq, 0u32);
+  sweep(files, path, "value", "id", NO_FILTER, CompareOp::Eq, 0u32);
+  // A filter-only column, and a filter column that is also output.
+  sweep(files, path, "value", "", ON_ID, CompareOp::Gt, 0u32);
+  sweep(files, path, "", "", ON_VALUE, CompareOp::Lt, 0x41A0_0000u32);
+}
+
+// Under `budget`, each batch of the unfiltered scan of `path` is the longest run, from where the
+// last batch ended, whose cost fits. The row groups of a batch are found from its rows, which
+// every row group has some of. Returns the number of batches.
+fn packs(files : &Files, path : *const i8, budget : u64) -> i32 {
+  let mut s = open(files, path);
+  let p = plan_of(&s);
+  let cpu = CpuExecutor {};
+  let groups = p.row_groups.len();
+  let mut it = batches_of(&mut s, CpuExecutor {}, budget);
+  let mut g0 : i32 = 0;
+  let mut n : i32 = 0;
+  loop {
+    match it.next() {
+      Option<Result<HostBatch, ParseError>>::Some(r) => {
+        let one = ok_batch(r);
+        let mut g1 = g0;
+        while g1 < groups && p.run_rows(g0, g1) < one.num_rows {
+          g1 += 1;
+        }
+        check(g1 > g0 && p.run_rows(g0, g1) == one.num_rows, "a batch does not hold whole row groups");
+        check(cpu.cost(&p, g0, g1) <= budget, "a batch costs more than the budget");
+        check(g1 == groups || cpu.cost(&p, g0, g1 + 1) > budget, "a batch leaves out a row group that fits");
+        g0 = g1;
+        n += 1;
+      }
+      Option<Result<HostBatch, ParseError>>::None() => {
+        break;
+      }
+    }
+  }
+  check(g0 == groups, "the batches stop before the last row group");
+  return n;
+}
+
+// The kind code of `r`, which must be an error.
+fn error_code(r : Option<Result<HostBatch, ParseError>>) -> i32 {
+  match r {
+    Option<Result<HostBatch, ParseError>>::Some(x) => {
+      match x {
+        Result<HostBatch, ParseError>::Ok(_b) => {
+          panic("a batch that must fail succeeds");
+        }
+        Result<HostBatch, ParseError>::Err(e) => {
+          return error_kind_code(e.kind);
+        }
+      }
+    }
+    Option<Result<HostBatch, ParseError>>::None() => {
+      panic("the batches end before the failure");
+    }
+  }
+  return 0;
+}
+
+// One byte below the smallest budget, the scan fails as `OverBudget` before any batch: in
+// `multi_page_groups`, the costliest row group is the first.
+fn below_smallest(files : &Files, path : *const i8) -> void {
+  let mut s = open(files, path);
+  let smallest = batches_of(&mut s, CpuExecutor {}, 0u64).smallest_budget();
+  let mut t = open(files, path);
+  let mut it = batches_of(&mut t, CpuExecutor {}, smallest - 1u64);
+  check(error_code(it.next()) == error_kind_code(ErrorKind::OverBudget), "a row group over the budget is not OverBudget");
+  check(it.next().is_none(), "the batches go on after OverBudget");
+}
+
+// The CPU driver, with row group `heavy` (its index in the file) costing more than any budget
+// below `HEAVY_BYTES`, and a run holding row group `broken` failing inside `run`.
+struct TestDriver {
+  cpu : CpuExecutor,
+  heavy : i32,
+  broken : i32,
+}
+
+fn holds(plan : &ScanPlan, g0 : i32, g1 : i32, group : i32) -> bool {
+  let mut g = g0;
+  while g < g1 {
+    if plan.row_groups.get_ref(g).row_group == group {
+      return true;
+    }
+    g += 1;
+  }
+  return false;
+}
+
+impl Executor for TestDriver {
+  type Output = HostBatch;
+
+  fn engine(self : &TestDriver) -> Engine {
+    return Engine::Cpu;
+  }
+
+  fn cost(self : &TestDriver, plan : &ScanPlan, g0 : i32, g1 : i32) -> u64 {
+    let c = self.cpu.cost(plan, g0, g1);
+    if holds(plan, g0, g1, self.heavy) {
+      return c + HEAVY_BYTES;
+    }
+    return c;
+  }
+
+  fn run(self : &mut TestDriver, work : &WorkList, file : &MappedFile) -> Result<HostBatch, ParseError> {
+    let p = work.plan();
+    if holds(p, 0, p.row_groups.len(), self.broken) {
+      return Result<HostBatch, ParseError>::Err(parse_error(ErrorKind::Malformed, 0u64, "a broken row group"));
+    }
+    return self.cpu.run(work, file);
+  }
+}
+
+// With row group 2 of `multi_page_groups` over the budget, or failing in the driver, the scan
+// gives row groups 0 and 1, the rows of `collect`, then the failure, then nothing.
+fn fails_at_group_2(files : &Files, heavy : i32, broken : i32, code : i32) -> void {
+  let path = "fixtures/generated/multi_page_groups.parquet";
+  let mut cs = open(files, path);
+  let whole = collected(&mut cs);
+  let mut s = open(files, path);
+  let p = plan_of(&s);
+  // Room for one row group at a time.
+  let budget = CpuExecutor {}.cost(&p, 0, 1);
+  let mut it = batches_of(&mut s, TestDriver {
+    cpu: CpuExecutor {}, heavy: heavy, broken: broken
+  }, budget);
+  let mut rows : i64 = 0;
+  let mut g : i32 = 0;
+  while g < 2 {
+    let one = match it.next() {
+      Option<Result<HostBatch, ParseError>>::Some(r) => {
+        ok_batch(r)
+      }
+      Option<Result<HostBatch, ParseError>>::None() => {
+        panic("the batches end before row group 2");
+      }
+    };
+    check(one.num_rows == p.row_groups.get_ref(g).num_rows, "a batch before the failure is not its row group");
+    is_slice(&one, &whole, rows);
+    rows += one.num_rows;
+    g += 1;
+  }
+  check(error_code(it.next()) == code, "row group 2 fails with another kind");
+  check(it.next().is_none(), "the batches go on after a failure");
+}
+
+// A `for` loop over the batches of `path`. Returns the rows it read.
+fn read_with_for(files : &Files, path : *const i8) -> i64 {
+  let mut s = open(files, path);
+  let mut rows : i64 = 0;
+  for r in batches_of(&mut s, CpuExecutor {}, HEAVY_BYTES) {
+    rows += ok_batch(r).num_rows;
+  }
+  return rows;
+}
+
+fn main(root : Root) -> i32 {
+  let files = &root.files;
+  let multi = "fixtures/generated/multi_page_groups.parquet";
+  sweep_fixture(files, multi);
+  sweep_fixture(files, "fixtures/generated/edges.parquet");
+  sweep_fixture(files, "fixtures/generated/single.parquet");
+  sweep_fixture(files, "fixtures/generated/empty.parquet");
+
+  // multi_page_groups has row groups of 257, 257, 257 and 254 rows. The costs of the runs from
+  // row group 0 give one, two, three and four row groups a batch.
+  let mut s = open(files, multi);
+  let p = plan_of(&s);
+  let cpu = CpuExecutor {};
+  check(p.row_groups.len() == 4, "multi_page_groups has another number of row groups");
+  check(packs(files, multi, cpu.cost(&p, 0, 1)) == 4, "one row group a batch packs differently");
+  check(packs(files, multi, cpu.cost(&p, 0, 2)) == 2, "two row groups a batch packs differently");
+  check(packs(files, multi, cpu.cost(&p, 0, 3)) == 2, "three row groups a batch packs differently");
+  check(packs(files, multi, cpu.cost(&p, 0, 4)) == 1, "four row groups a batch packs differently");
+  check(batches_of(&mut s, CpuExecutor {}, 0u64).smallest_budget() == cpu.cost(&p, 0, 1),
+  "the smallest budget is not the costliest row group's cost");
+
+  below_smallest(files, multi);
+  fails_at_group_2(files, 2, -1, error_kind_code(ErrorKind::OverBudget));
+  fails_at_group_2(files, -1, 2, error_kind_code(ErrorKind::Malformed));
+  check(read_with_for(files, multi) == 1025, "a for loop reads another number of rows");
+  println!("batches: ok");
+  return 0;
+}

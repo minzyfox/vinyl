@@ -24,6 +24,10 @@ enum ErrorKind {
   // The caller asked for something wrong, such as a column the file does not have. The file
   // may be fine.
   InvalidRequest,
+  // The request and the file are fine, but one row group needs more memory than the budget of
+  // `batches` (docs/BATCHES.md). A larger budget can read it; `Batches::smallest_budget` says
+  // how large.
+  OverBudget,
 }
 
 impl Copy for ErrorKind {}
@@ -68,6 +72,9 @@ pub fn error_kind_code(kind : ErrorKind) -> i32 {
     }
     ErrorKind::InvalidRequest() => {
       return 8;
+    }
+    ErrorKind::OverBudget() => {
+      return 9;
     }
   }
 }

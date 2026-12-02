@@ -253,4 +253,4 @@ What this decides:
      arrays and `to_host()`.
    - Done (3c): the filter on the GPU: mask, `select_rows`, then decode at the selected rows.
    - [TODO.md](TODO.md) tracks each step under "Decode the supported pages", Apple GPU.
-4. `batches(engine, memory_budget)`, export to Arrow C, `Auto`.
+4. `batches(engine, memory_budget)` ([BATCHES.md](BATCHES.md)), export to Arrow C, `Auto`.

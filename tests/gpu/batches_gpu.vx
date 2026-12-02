@@ -1,0 +1,330 @@
+// Checks `batches` on the Apple GPU driver (src/executor.vx, step 3 of docs/BATCHES.md): the checks
+// of tests/vx/batches.vx that depend on the driver, with each batch from `GpuExecutor` and the
+// expected rows from the CPU driver's `collect`, bit for bit:
+//
+// - concatenation, for each fixture in scope, four scans and a sweep of the GPU's budgets;
+// - packing, by `GpuExecutor::cost`: the batch counts that each budget gives on
+//   `multi_page_groups`;
+// - one byte below the smallest budget, `OverBudget` and then nothing;
+// - a `for` loop.
+//
+// The failure point does not depend on the driver; tests/vx/batches.vx checks it.
+//
+// It needs the machine file, so scripts/test-gpu.sh runs it, on Metal and with VX_METAL=0.
+// It prints the Metal launches it expects, then "batches_gpu: ok".
+import core::ptr;
+import core::iter::traits;
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::input;
+import vinyl::scan;
+import vinyl::work;
+import vinyl::arrow;
+import vinyl::executor;
+import vinyl::exec_cpu;
+import vinyl::exec_gpu;
+
+// No filter, a filter on `id`, a filter on `value`.
+const NO_FILTER : i32 = 0;
+const ON_ID : i32 = 1;
+const ON_VALUE : i32 = 2;
+
+// A cost that no budget below admits.
+const HEAVY_BYTES : u64 = 1000000000u64;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn text(s : *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+fn same_text(a : *const i8, b : *const i8) -> bool {
+  let mut i : u64 = 0u64;
+  loop {
+    let x = unsafe { *add(a, i as usize) } as u8;
+    let y = unsafe { *add(b, i as usize) } as u8;
+    if x != y {
+      return false;
+    }
+    if x == 0u8 {
+      return true;
+    }
+    i += 1u64;
+  }
+}
+
+fn open(files : &Files, path : *const i8) -> Scan {
+  match scan(files, &text(path)) {
+    Result<Scan, ParseError>::Ok(s) => {
+      return s;
+    }
+    Result<Scan, ParseError>::Err(_e) => {
+      panic("a fixture does not open");
+    }
+  }
+}
+
+fn names(a : *const i8, b : *const i8) -> Vec<String> {
+  let mut v = Vec<String>::new();
+  let _a = v.push(text(a));
+  if !same_text(b, "") {
+    let _b = v.push(text(b));
+  }
+  return v;
+}
+
+// The scan of `path`: the projection `a`, `b` (every column when `a` is ""), and the filter.
+fn scan_of(files : &Files, path : *const i8, a : *const i8, b : *const i8, filter : i32, op : CompareOp, c : u32) -> Scan {
+  let mut s = open(files, path);
+  if !same_text(a, "") {
+    s.select(names(a, b));
+  }
+  if filter == ON_ID {
+    s.filter(compare(text("id"), op, int32(c as i32)));
+  }
+  if filter == ON_VALUE {
+    s.filter(compare(text("value"), op, float32_bits(c)));
+  }
+  return s;
+}
+
+fn plan_of(s : &Scan) -> ScanPlan {
+  match s.plan(Engine::AppleGpu) {
+    Result<ScanPlan, ParseError>::Ok(p) => {
+      return p;
+    }
+    Result<ScanPlan, ParseError>::Err(_e) => {
+      panic("a scan in scope does not plan");
+    }
+  }
+}
+
+fn collected(s : &mut Scan) -> HostBatch {
+  let mut cpu = CpuExecutor {};
+  match collect(s, &mut cpu) {
+    Result<HostBatch, ParseError>::Ok(b) => {
+      return b;
+    }
+    Result<HostBatch, ParseError>::Err(_e) => {
+      panic("the CPU does not collect a scan in scope");
+    }
+  }
+}
+
+fn batches_of<E : Executor>(s : &mut Scan, e : E, budget : u64) -> Batches<E> {
+  match batches(s, e, budget) {
+    Result<Batches<E>, ParseError>::Ok(b) => {
+      return b;
+    }
+    Result<Batches<E>, ParseError>::Err(_e) => {
+      panic("a scan in scope does not start its batches");
+    }
+  }
+}
+
+// The values of `part` are those of `whole` from row `at` on.
+fn same_slice(part : &HostArray, whole : &HostArray, at : i32) -> bool {
+  match part {
+    HostArray::Int32(x) => {
+      match whole {
+        HostArray::Int32(y) => {
+          if at < 0 || x.len > y.len - at {
+            return false;
+          }
+          let mut i : i32 = 0;
+          while i < x.len {
+            if x.values[i] != y.values[at + i] {
+              return false;
+            }
+            i += 1;
+          }
+          return true;
+        }
+        HostArray::Float32(_y) => {
+          return false;
+        }
+      }
+    }
+    HostArray::Float32(x) => {
+      match whole {
+        HostArray::Int32(_y) => {
+          return false;
+        }
+        HostArray::Float32(y) => {
+          if at < 0 || x.len > y.len - at {
+            return false;
+          }
+          let mut i : i32 = 0;
+          while i < x.len {
+            if x.values[i] != y.values[at + i] {
+              return false;
+            }
+            i += 1;
+          }
+          return true;
+        }
+      }
+    }
+  }
+}
+
+// The batch `part` is rows `at ..` of `whole`, with the same columns.
+fn is_slice(part : &HostBatch, whole : &HostBatch, at : i64) -> void {
+  check(part.num_columns() == whole.num_columns(), "a batch has another number of columns");
+  check(at + part.num_rows <= whole.num_rows, "a batch gives rows past the scan's");
+  let mut k : i32 = 0;
+  while k < whole.num_columns() {
+    check(part.names.get_ref(k).eq(whole.names.get_ref(k)), "a batch names a column differently");
+    check(part.arrays.get_ref(k).len() as i64 == part.num_rows, "a batch's column has another length");
+    check(same_slice(part.arrays.get_ref(k), whole.arrays.get_ref(k), at as i32),
+    "a batch gives other values than the scan's rows");
+    k += 1;
+  }
+}
+
+// The batch of `r` in CPU memory, which must not be an error.
+fn ok_batch(r : Result<DeviceBatch, ParseError>) -> HostBatch {
+  match r {
+    Result<DeviceBatch, ParseError>::Ok(d) => {
+      return d.to_host();
+    }
+    Result<DeviceBatch, ParseError>::Err(_e) => {
+      panic("a batch in scope fails on the GPU");
+    }
+  }
+}
+
+// The Metal launches of one batch of a scan: one for each output column, and three more with a
+// filter (mask, rank and select).
+fn launches_per_batch(p : &ScanPlan) -> i32 {
+  return p.output.len() + if p.predicate.is_some() { 3 } else { 0 };
+}
+
+// Read every batch of one scan under `budget`: concatenated, they are the CPU's `collect`. Adds
+// the scan's batches to `n` and returns their launches.
+fn concatenates(files : &Files, path : *const i8, a : *const i8, b : *const i8, filter : i32, op : CompareOp, c : u32, budget : u64, n : &mut i32) -> i32 {
+  let mut cs = scan_of(files, path, a, b, filter, op, c);
+  let whole = collected(&mut cs);
+  let mut s = scan_of(files, path, a, b, filter, op, c);
+  let per = launches_per_batch(&plan_of(&s));
+  let mut it = batches_of(&mut s, GpuExecutor {}, budget);
+  let mut rows : i64 = 0;
+  let mut count : i32 = 0;
+  loop {
+    match it.next() {
+      Option<Result<DeviceBatch, ParseError>>::Some(r) => {
+        let one = ok_batch(r);
+        is_slice(&one, &whole, rows);
+        rows += one.num_rows;
+        count += 1;
+      }
+      Option<Result<DeviceBatch, ParseError>>::None() => {
+        break;
+      }
+    }
+  }
+  check(rows == whole.num_rows, "the batches do not add up to the scan's rows");
+  check(it.next().is_none(), "the batches go on after their end");
+  *n = count;
+  return count * per;
+}
+
+// Every budget of the sweep for one scan: the smallest, the GPU's cost of each run from row group
+// 0, those plus one byte, and one that admits everything. Returns the launches.
+fn sweep(files : &Files, path : *const i8, a : *const i8, b : *const i8, filter : i32, op : CompareOp, c : u32) -> i32 {
+  let mut s = scan_of(files, path, a, b, filter, op, c);
+  let p = plan_of(&s);
+  let gpu = GpuExecutor {};
+  let smallest = batches_of(&mut s, GpuExecutor {}, 0u64).smallest_budget();
+  let groups = p.row_groups.len();
+  let mut n : i32 = 0;
+  let mut launches = concatenates(files, path, a, b, filter, op, c, smallest, &mut n);
+  check(n == groups, "at the smallest budget a row group fits with another");
+  let mut g1 : i32 = 1;
+  while g1 <= groups {
+    let budget = gpu.cost(&p, 0, g1);
+    if budget >= smallest {
+      launches += concatenates(files, path, a, b, filter, op, c, budget, &mut n);
+      check(n >= 1, "a budget that admits rows gives no batch");
+      launches += concatenates(files, path, a, b, filter, op, c, budget + 1u64, &mut n);
+    }
+    g1 += 1;
+  }
+  launches += concatenates(files, path, a, b, filter, op, c, HEAVY_BYTES, &mut n);
+  check(n == if groups > 0 { 1 } else { 0 }, "a budget that admits every row group gives more than one batch");
+  return launches;
+}
+
+fn sweep_fixture(files : &Files, path : *const i8) -> i32 {
+  let mut launches = sweep(files, path, "", "", NO_FILTER, CompareOp::Eq, 0u32);
+  launches += sweep(files, path, "value", "id", NO_FILTER, CompareOp::Eq, 0u32);
+  // A filter-only column, and a filter column that is also output.
+  launches += sweep(files, path, "value", "", ON_ID, CompareOp::Gt, 0u32);
+  launches += sweep(files, path, "", "", ON_VALUE, CompareOp::Lt, 0x41A0_0000u32);
+  return launches;
+}
+
+// The number of batches of the unfiltered scan of `path` under `budget`.
+fn batch_count(files : &Files, path : *const i8, budget : u64) -> i32 {
+  let mut s = open(files, path);
+  let mut n : i32 = 0;
+  for r in batches_of(&mut s, GpuExecutor {}, budget) {
+    let _b = ok_batch(r);
+    n += 1;
+  }
+  return n;
+}
+
+fn main(root : Root) -> i32 {
+  let files = &root.files;
+  let multi = "fixtures/generated/multi_page_groups.parquet";
+  let mut launches = sweep_fixture(files, multi);
+  launches += sweep_fixture(files, "fixtures/generated/edges.parquet");
+  launches += sweep_fixture(files, "fixtures/generated/single.parquet");
+  launches += sweep_fixture(files, "fixtures/generated/empty.parquet");
+
+  // multi_page_groups has row groups of 257, 257, 257 and 254 rows. The GPU's costs of the runs
+  // from row group 0 give one, two, three and four row groups a batch. Two launches a batch.
+  let mut s = open(files, multi);
+  let p = plan_of(&s);
+  let gpu = GpuExecutor {};
+  check(p.row_groups.len() == 4, "multi_page_groups has another number of row groups");
+  check(batch_count(files, multi, gpu.cost(&p, 0, 1)) == 4, "one row group a batch packs differently");
+  check(batch_count(files, multi, gpu.cost(&p, 0, 2)) == 2, "two row groups a batch packs differently");
+  check(batch_count(files, multi, gpu.cost(&p, 0, 3)) == 2, "three row groups a batch packs differently");
+  check(batch_count(files, multi, gpu.cost(&p, 0, 4)) == 1, "four row groups a batch packs differently");
+  launches += 2 * (4 + 2 + 2 + 1);
+  let smallest = batches_of(&mut s, GpuExecutor {}, 0u64).smallest_budget();
+  check(smallest == gpu.cost(&p, 0, 1), "the smallest budget is not the costliest row group's cost");
+
+  // One byte below the smallest budget: OverBudget before any launch, then nothing.
+  let mut t = open(files, multi);
+  let mut it = batches_of(&mut t, GpuExecutor {}, smallest - 1u64);
+  match it.next() {
+    Option<Result<DeviceBatch, ParseError>>::Some(r) => {
+      match r {
+        Result<DeviceBatch, ParseError>::Ok(_d) => {
+          panic("a row group over the budget is read");
+        }
+        Result<DeviceBatch, ParseError>::Err(e) => {
+          check(error_kind_code(e.kind) == error_kind_code(ErrorKind::OverBudget), "a row group over the budget is not OverBudget");
+        }
+      }
+    }
+    Option<Result<DeviceBatch, ParseError>>::None() => {
+      panic("the batches end before the row group over the budget");
+    }
+  }
+  check(it.next().is_none(), "the batches go on after OverBudget");
+  println!("launches: {}", launches);
+  println!("batches_gpu: ok");
+  return 0;
+}

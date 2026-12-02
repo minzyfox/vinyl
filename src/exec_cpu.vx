@@ -51,8 +51,9 @@ fn decode_planned(work : &WorkList, file : &MappedFile, g : i32, c : i32) -> Res
 }
 
 // The rows of `v` where `v[i] op c` holds, ascending.
+// The room is the row group's rows, so the selection never grows: `cost` counts 4 bytes a row.
 fn select_i32(v : &Vec<i32>, op : i32, c : i32) -> Vec<i32> {
-  let mut sel = Vec<i32>::new();
+  let mut sel = Vec<i32>::with_capacity(v.len());
   let mut i : i32 = 0;
   while i < v.len() {
     if i32_matches(v.get(i), op, c) {
@@ -64,7 +65,7 @@ fn select_i32(v : &Vec<i32>, op : i32, c : i32) -> Vec<i32> {
 }
 
 fn select_f32_bits(v : &Vec<u32>, op : i32, c : u32) -> Vec<i32> {
-  let mut sel = Vec<i32>::new();
+  let mut sel = Vec<i32>::with_capacity(v.len());
   let mut i : i32 = 0;
   while i < v.len() {
     if f32_bits_matches(v.get(i), op, c) {
@@ -76,8 +77,9 @@ fn select_f32_bits(v : &Vec<u32>, op : i32, c : u32) -> Vec<i32> {
 }
 
 // Append `v` to `out` at the rows of `sel`. Step 1 uses this for an output filter column, whose
-// length is known only once every row group is filtered. `out` grows at most once per call. The
-// caller checks that the new length stays below 2^31, or `reserve` panics.
+// length is known only once every row group is filtered. `filter_rows` makes `out` with room for
+// every row of the work, so it never grows. The caller checks that the new length stays below
+// 2^31, or `reserve` panics.
 fn gather_i32(out : &mut Vec<i32>, v : &Vec<i32>, sel : &Vec<i32>) -> void {
   out.reserve(sel.len());
   let mut k : i32 = 0;
@@ -156,8 +158,17 @@ fn filter_rows(work : &WorkList, file : &MappedFile, p : Predicate, output : boo
   let plan = work.plan();
   let op = op_code(p.op);
   let mut sels = Vec<Vec<i32>>::new();
-  let mut ints = Vec<i32>::new();
-  let mut bits = Vec<u32>::new();
+  // An output filter column has room for every row of the work, so it never grows and `cost`
+  // can count it: 4 bytes a row. A work of 2^31 rows or more gets no room: it fails below, as
+  // soon as its selected rows pass 2^31, and its values grow until then.
+  let room = if !output || plan.num_rows > CPU_MAX_VALUES {
+    0
+  } else {
+    plan.num_rows as i32
+  };
+  let is_int = plan.columns.get_ref(p.column).physical_type == TYPE_INT32;
+  let mut ints = Vec<i32>::with_capacity(if is_int { room } else { 0 });
+  let mut bits = Vec<u32>::with_capacity(if is_int { 0 } else { room });
   let mut count : i64 = 0;
   let mut g : i32 = 0;
   while g < plan.row_groups.len() {
@@ -303,6 +314,27 @@ impl Executor for CpuExecutor {
 
   fn engine(self : &CpuExecutor) -> Engine {
     return Engine::Cpu;
+  }
+
+  // With `r` rows in the run, `o` output columns and `m` rows in its largest row group, as if the
+  // filter kept every row (docs/BATCHES.md, "Counting a batch"):
+  //
+  // - each output column: a tensor of `4 r` bytes;
+  // - with a filter, the selected rows of each row group: `4 r` (`select_*` gives each the room
+  //   of its row group);
+  // - with a filter column that is also output, its values before they move into their tensor:
+  //   `4 r` more (`filter_rows` gives them room for every row);
+  // - one decoded chunk at a time: `4 m`.
+  fn cost(self : &CpuExecutor, plan : &ScanPlan, g0 : i32, g1 : i32) -> u64 {
+    let r = plan.run_rows(g0, g1) as u64;
+    let mut bytes = 4u64 * (plan.output.len() as u64) * r;
+    if plan.predicate.is_some() {
+      bytes += 4u64 * r;
+      if plan.filter_is_output() {
+        bytes += 4u64 * r;
+      }
+    }
+    return bytes + 4u64 * (plan.largest_group(g0, g1) as u64);
   }
 
   fn run(self : &mut CpuExecutor, work : &WorkList, file : &MappedFile) -> Result<HostBatch, ParseError> {

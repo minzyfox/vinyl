@@ -1,0 +1,97 @@
+// docs/BATCHES.md, step 3: what the GPU driver pays to give each batch its view of the mapped
+// file. `GpuExecutor::run` transfers a view of the whole mapping, made from a `*const u8`, once per
+// batch. This probe maps a 64 MiB file and times the same round trip as one launch of `run`
+// (transfer the view, one launch reading its last byte, wait): five times over the whole file,
+// five times over 1 KiB of it, then two halves that share no page.
+//
+// At Vx d0d9d25d5c98, Apple M4 Pro, VX_DISPATCH_VERBOSE=1 shows no copy of the file: every
+// transfer gives "made a buffer of N bytes for a batch", Metal wrapping the mapping's own pages
+// at each wait, the first time and every later time. The transfer itself takes under 1 us. Over
+// two quiet runs, the round trip over 64 MiB took 1.6 to 3.5 ms against 0.2 to 0.8 ms over 1 KiB
+// (a busy run was 2 to 15 ms for both). So a batch pays the wrap of the whole file at each wait,
+// about 1.5 to 3 ms for 64 MiB, which grows with the file, not with the batch; it copies
+// nothing.
+//
+// Not this path: a view moved into `transfer` by value goes through `vx_metal_map_copy`, which
+// maps a read-only file with no copy the first time only. Vx never gives the same pages a second
+// time, even after the first tensor is freed, so later transfers copy (E1, "map 0").
+//
+//   scripts/vxc -O3 --host default --machine "$(scripts/vx-dir.sh)/fleet/m4-uma.vx" --run probes/engines/view_per_batch.vx
+import core::ptr;
+import core::result;
+import std::fs;
+import std::string;
+import std::time;
+import std::vec;
+
+const BYTES : i32 = 67108864;
+
+fn us(t : Instant) -> u64 {
+  return t.elapsed().as_nanos() / 1000u64;
+}
+
+// Transfer `n` bytes from `p` to the GPU, read one byte there, and drop it. Returns microseconds.
+fn once(p : *const u8, n : i32) -> u64 {
+  let t = Instant::now();
+  let v = unsafe { tensor_view_1d(p, n) };
+  let d = transfer(&v, Memory::HBM);
+  let mut out = Tensor<i32, [?], Memory::HBM>::new([1]);
+  spawn on(Topology::Device) {
+    for g in 0..1 across blocks {
+      out[0] = d[n - 1] as i32;
+    }
+  }
+  let h = transfer(&out, Memory::CPU_DRAM);
+  assert(h[0] >= 0, "read");
+  return us(t);
+}
+
+fn main(root : Root) -> i32 {
+  let path = String::from_bytes("view_per_batch_probe.bin", 24).unwrap();
+  let mut data = unsafe { Vec<u8>::zeroed(BYTES) };
+  for i in 0..BYTES {
+    data[i] = ((i * 7) % 251) as u8;
+  }
+  match File::open(&root.files, &path, OpenMode::ReadWriteCreate()) {
+    Result<File, FileError>::Ok(f) => {
+      let mut f = f;
+      let _w = f.write(&data);
+    }
+    Result<File, FileError>::Err(_e) => {
+      panic("cannot write the probe file");
+    }
+  }
+  let file = match File::open(&root.files, &path, OpenMode::Read()) {
+    Result<File, FileError>::Ok(f) => { f }
+    Result<File, FileError>::Err(_e) => { panic("cannot open"); }
+  };
+  let mapping = match file.map() {
+    Result<Mapping, FileError>::Ok(m) => { m }
+    Result<Mapping, FileError>::Err(_e) => { panic("cannot map"); }
+  };
+  let base = mapping.as_ptr();
+  // Warm the kernel on a heap view.
+  let _w = once(data.as_mut_ptr() as *const u8, 1024);
+  eprintln!("--- the whole file, five times");
+  let mut i : i32 = 0;
+  while i < 5 {
+    eprintln!("--- whole {}", i);
+    println!("whole {}: {} us", i, once(base, BYTES));
+    i += 1;
+  }
+  i = 0;
+  while i < 5 {
+    println!("1 KiB {}: {} us", i, once(base, 1024));
+    i += 1;
+  }
+  eprintln!("--- two halves that share no page, each twice");
+  let half = BYTES / 2;
+  eprintln!("--- half A 0");
+  println!("half A 0: {} us", once(base, half));
+  eprintln!("--- half B 0");
+  println!("half B 0: {} us", once(unsafe { add(base, half as usize) }, half));
+  eprintln!("--- half A 1");
+  println!("half A 1: {} us", once(base, half));
+  let _removed = remove_file(&root.files, &path);
+  return 0;
+}
