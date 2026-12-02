@@ -529,8 +529,10 @@ here; the Zig comparisons say what to run.
 
 ### I1. After F13: do sticky errors still pay for themselves?
 
-- **Measured** at Vx `c764af261852`, medians of 5 runs of `probes/result_hot_loop.vx` and its
-  Rust twin `probes/result_hot_loop.rs` (20 million reads through a method that is not inlined):
+**Answered at `c764af261852`: yes, keep them. What is left is I6.**
+
+- **The probe:** medians of 5 runs of `probes/result_hot_loop.vx` and its Rust twin
+  `probes/result_hot_loop.rs` (20 million reads through a method that is not inlined):
 
   | Return type | Vx | Rust |
   |---|---|---|
@@ -540,20 +542,34 @@ here; the Zig comparisons say what to run.
   | `Result<u64, Box<BigError>>` | 40 ms | 40 ms |
 
   Vx now matches Rust in every row. Before the fix the 40-byte row was 134 ms.
-- **Not known:** whether the protocol layer's sticky errors (THRIFT.md, "Decision") still earn
-  their cost in clarity. A `Result` from a call that is not inlined costs about 3.3 times a
-  plain value in both languages, so the gap that remains is the shape of the probe, not Vx.
-  But the Thrift skip went from 130 ms to 14.4 ms, and F13 was only part of that; the rest
-  came from the `_status` forms of `ByteReader`'s reads. How much of the 14.4 ms a `Result`
-  per read would give back at `c764af261852` is not measured.
-- **Rust and Zig:** the Rust `thrift` crate's protocol readers return a `thrift::Result` per read;
-  how much of that cost inlining removes in parquet-rs has not been measured here. Zig's error
-  unions carry only an error code, a `u16`; a payload such as an offset travels through a separate
-  diagnostics value, which is close to Vinyl's sticky reader. A Zig version of the probe with `!u64`
-  would show the cost of that shape.
-- **Would settle it:** THRIFT.md's wide-footer benchmark (`benchmarks/thrift_footer_speed.vx`)
-  with a `Result`-per-read variant of the skip, at the pinned revision. The footer comes from
-  `scripts/generate-wide-footer.py`, which needs pyarrow.
+- **The reader:** `benchmarks/thrift_result_skip.vx` skips the wide footer (7,096,318 bytes,
+  from `scripts/generate-wide-footer.py`) three ways with the same checks, interleaved, medians
+  of 20: the sticky `CompactReader::skip_value`; A, a `Result` from every read down to the
+  bytes (THRIFT.md's "before"); and B, a `Result` from every reader method over the `_status`
+  byte reads. Before timing, the three must fail the same way (kind and offset) on 4,168 cuts
+  of the metadata and 11,607 single-byte changes, and succeed on the whole of it; they do.
+  `benchmarks/thrift_result_skip.rs` is the same in Rust (a 40-byte error, a cut check), run
+  with `arch -arm64` on the same machine. Ranges of the medians over 6 Vx runs and 3 Rust runs:
+
+  | Skip | Vx | Rust 1.94 |
+  |---|---|---|
+  | sticky | 14.3–14.4 ms | 13.1–13.2 ms |
+  | `Result` per read (A) | 18.8–20.0 ms | 14.6 ms |
+  | `Result` per read over `_status` bytes (B) | 18.5–19.3 ms | |
+  | `Result` / sticky | 1.3–1.4 | 1.1 |
+
+  Before F13's fix, A took 130 ms, 9 times the sticky skip.
+- **Decision:** keep the sticky reader. It is 30% faster than a `Result` per read in Vx, and
+  11% faster in Rust as well, so it is a sound design in either language, not only a
+  workaround; Zig's error codes with a separate diagnostics value are the same shape. Its cost
+  is a discipline, not speed: every decoder checks `status()` before it returns `Ok`
+  (THRIFT.md, "Decision").
+- **Left open:** Vx's `Result` skip is 27 to 37% slower than Rust's, though its sticky skip is
+  within 9%. That is [I6](#i6-why-is-a-result-per-read-slower-in-vx-than-in-rust).
+- **Also seen:** `benchmarks/thrift_footer_speed.vx` now decodes the footer in 14.1 to 14.2 ms,
+  against 19.5 ms at `c1c1398dd8ad`, with no change to src/metadata.vx; the skip is unchanged at
+  14.5 ms. Not traced; the nested decoders return plain structs, so F13's fix may not be the
+  cause.
 
 ### I2. After F5: where does the CPU decode spend its time?
 
@@ -620,6 +636,33 @@ here; the Zig comparisons say what to run.
 - **Would settle it:** a reproducer that tries to read the `Vec` while a `SliceMut` of it is
   alive; if the checker refuses it, a Vx issue for `read` into a writable slice and
   `read_exact`.
+
+### I6. Why is a `Result` per read slower in Vx than in Rust?
+
+- **Measured** at `c764af261852` (I1): the same skip of the wide footer, with the same checks
+  and a 40-byte error, medians of 20, interleaved.
+
+  | Skip | Vx | Rust 1.94 | Vx / Rust |
+  |---|---|---|---|
+  | sticky | 14.3–14.4 ms | 13.1–13.2 ms | 1.09 |
+  | `Result` per read | 18.8–20.0 ms | 14.6 ms | 1.27–1.37 |
+
+  The walk itself costs about the same in both languages, so the gap is in the `Result` path:
+  Vx pays 4.4 to 5.6 ms for the `Result`s, Rust 1.4 ms.
+- **Not known:** where those milliseconds go. F13's notes saw two things before its fix, on the
+  same kind of code: each `?` copying the whole `Result` through stack memory (195 `alloca`s in
+  `CompactReader::skip_value`, where rustc's version keeps one and writes only the tag and the
+  value on success), and each `?` adding a "no match arm produced a value" abort path. F13's fix
+  changed how the payload is stored; whether either of those is still there is not checked.
+- **Rust and Zig:** rustc returns the 40-byte `Result` through a slot that the caller passes
+  (`sret`) and writes only the tag and the value on success; `?` is a compare and a branch.
+  Zig's `!T` returns a `u16` error code beside the value, with no payload, so it would be
+  closer to the sticky shape.
+- **Would settle it:** the optimized IR of `ResultReaderA::skip_value`
+  (`benchmarks/thrift_result_skip.vx`, `--emit-llvm` then `opt -O3`, as for F5) against rustc's
+  `Checked::skip_value` (`benchmarks/thrift_result_skip.rs`, `--emit=llvm-ir`): `alloca`s,
+  copies of the `Result`, and abort paths per `?`. If Vx keeps copies or aborts that rustc does
+  not, it is a new open item, with that function as its reproducer.
 
 ## Verification notes
 
