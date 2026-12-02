@@ -712,6 +712,57 @@ impl Scan {
 }
 
 impl ScanPlan {
+  // The plan of planned row groups `g0 .. g1` only, which a driver reads as one batch
+  // (docs/BATCHES.md). The columns, output and filter are the same. Each row group keeps its
+  // index in the file, and its `first_row` counts from the run's first row, so the run's first
+  // row is output row 0. Panics when the run is empty or not inside the plan.
+  pub fn run_of(self : &ScanPlan, g0 : i32, g1 : i32) -> ScanPlan {
+    if g0 < 0 || g1 <= g0 || g1 > self.row_groups.len() {
+      panic("run_of: the run is empty or not inside the plan");
+    }
+    let mut columns = Vec<PlannedColumn>::new();
+    let mut i : i32 = 0;
+    while i < self.columns.len() {
+      let c = self.columns.get_ref(i);
+      let mut name = String::new();
+      name.push_str(&c.name);
+      let _pushed = columns.push(PlannedColumn {
+        name: name, column: c.column, physical_type: c.physical_type, role: c.role
+      });
+      i += 1;
+    }
+    let mut output = Vec<i32>::new();
+    i = 0;
+    while i < self.output.len() {
+      let _pushed = output.push(self.output.get(i));
+      i += 1;
+    }
+    let mut row_groups = Vec<PlannedRowGroup>::new();
+    let mut first_row : i64 = 0;
+    let mut read_bytes : u64 = 0u64;
+    let mut g = g0;
+    while g < g1 {
+      let rg = self.row_groups.get_ref(g);
+      let mut chunks = Vec<ChunkRange>::new();
+      let mut k : i32 = 0;
+      while k < rg.chunks.len() {
+        let chunk = rg.chunks.get(k);
+        let _pushed = chunks.push(chunk);
+        read_bytes += chunk.len;
+        k += 1;
+      }
+      let _pushed = row_groups.push(PlannedRowGroup {
+        row_group: rg.row_group, first_row: first_row, num_rows: rg.num_rows, chunks: chunks
+      });
+      first_row += rg.num_rows;
+      g += 1;
+    }
+    return ScanPlan {
+      engine: self.engine, columns: columns, output: output, predicate: self.predicate,
+      row_groups: row_groups, num_rows: first_row, read_bytes: read_bytes
+    };
+  }
+
   // The plan, one fact per line. `explain` adds the engine line first.
   pub fn describe(self : &ScanPlan) -> String {
     let mut s = text("rows: ");

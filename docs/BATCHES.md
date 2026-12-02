@@ -4,9 +4,10 @@ How a planned scan is delivered in parts, each part within a memory budget the c
 `batches(engine, memory_budget)` from [ARCHITECTURE.md](ARCHITECTURE.md#first-milestone-one-useful-scan-on-cpu-and-apple-gpu),
 step 4 of [ENGINES.md](ENGINES.md#order-of-work).
 
-Status: design. Nothing here is built yet. `collect` ([src/executor.vx](../src/executor.vx))
-returns the whole scan as one batch, and both drivers read it from one work list
-([src/work.vx](../src/work.vx)).
+Status: step 1 of the [order of work](#order-of-work) is built: a plan narrowed to a run of row
+groups, which both drivers read unchanged. `batches` itself is not built yet. `collect`
+([src/executor.vx](../src/executor.vx)) returns the whole scan as one batch, and both drivers
+read it from one work list ([src/work.vx](../src/work.vx)).
 
 ## Decisions
 
@@ -57,9 +58,10 @@ loop {
 The drivers do not change. `Executor::run(&WorkList, &MappedFile)` already reads whatever row
 groups its work list holds, so a batch is a work list made for a run of row groups:
 
-- `work_list` takes the run `g0 .. g1` and walks only its chunks: the plan's row groups in that
-  range, their page spans, and `num_rows` the sum of theirs. `collect` passes every row group.
-  Each row group's `first_row` is rebased to
+- `ScanPlan::run_of(g0, g1)` (src/scan.vx) gives the plan of the run: the same columns, output
+  and filter, the row groups `g0 .. g1`, and `num_rows` the sum of theirs. `work_list` is
+  unchanged: given that plan, it walks only the run's chunks. `collect` plans every row group,
+  as before. Each row group keeps its index in the file, and its `first_row` is rebased to
   count from the batch's first row. The GPU's page table builds each page's first output row
   from `first_row` (`page_table`, src/exec_gpu.vx), and output row 0 must be the batch's first
   row, so a view that kept the file's row numbers would index past its outputs.
@@ -171,9 +173,13 @@ prefetch window or several batches in flight before they are measured; unordered
 
 ## Order of work
 
-1. `work_list` for a run of row groups, with `first_row` rebased. `collect` uses the whole
-   range; every existing test passes unchanged, and a new test runs both drivers on each
-   single row group of `multi_page_groups.parquet` against the matching rows of `collect`.
+1. Done: `ScanPlan::run_of`, a plan for a run of row groups, with `first_row` rebased.
+   `collect` and the drivers are unchanged. `tests/vx/runs.vx` (CPU) and
+   `tests/gpu/runs_gpu.vx` (Apple GPU) run every single row group and every longer run of the
+   four fixtures, for four scans (two projections, a filter-only column, an output filter
+   column): the single runs' batches, concatenated, are `collect`'s, bit for bit, and a longer
+   run's batch is the matching slice of its rows. With `first_row` left at the file's row
+   numbers, the GPU test fails on its values, on Metal and with `VX_METAL=0`.
 2. `batches` and the CPU driver's cost function, with `OverBudget`, and the CPU tests.
 3. The GPU driver's cost function and the GPU tests. Measure the transfer per batch.
 4. Docs: this file's status, ENGINES.md step 4, TODO.md ("Preserve row order", "Define owning

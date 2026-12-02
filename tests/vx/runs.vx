@@ -1,0 +1,270 @@
+// Checks a plan narrowed to a run of row groups (`ScanPlan::run_of`, step 1 of docs/BATCHES.md)
+// on the CPU driver. For each fixture in scope and each scan below, the driver runs the work list
+// of every single row group, and of every longer run, with no change to the driver:
+//
+// - the single row groups' batches, concatenated, are `collect`'s batch, bit for bit;
+// - a longer run's batch is the matching slice of `collect`'s rows;
+// - the narrowed plan counts its rows from the run's first row and keeps each row group's index.
+//
+// tests/gpu/runs_gpu.vx checks the same on the Apple GPU. Run with scripts/test-vx.sh. It prints
+// "runs: ok".
+import core::ptr;
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::input;
+import vinyl::scan;
+import vinyl::work;
+import vinyl::arrow;
+import vinyl::executor;
+import vinyl::exec_cpu;
+
+// No filter, a filter on `id`, a filter on `value`.
+const NO_FILTER : i32 = 0;
+const ON_ID : i32 = 1;
+const ON_VALUE : i32 = 2;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn text(s : *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+fn same_text(a : *const i8, b : *const i8) -> bool {
+  let mut i : u64 = 0u64;
+  loop {
+    let x = unsafe { *add(a, i as usize) } as u8;
+    let y = unsafe { *add(b, i as usize) } as u8;
+    if x != y {
+      return false;
+    }
+    if x == 0u8 {
+      return true;
+    }
+    i += 1u64;
+  }
+}
+
+fn open(files : &Files, path : *const i8) -> Scan {
+  match scan(files, &text(path)) {
+    Result<Scan, ParseError>::Ok(s) => {
+      return s;
+    }
+    Result<Scan, ParseError>::Err(_e) => {
+      panic("a fixture does not open");
+    }
+  }
+}
+
+fn names(a : *const i8, b : *const i8) -> Vec<String> {
+  let mut v = Vec<String>::new();
+  let _a = v.push(text(a));
+  if !same_text(b, "") {
+    let _b = v.push(text(b));
+  }
+  return v;
+}
+
+// The scan of `path`: the projection `a`, `b` (every column when `a` is ""), and the filter.
+fn scan_of(files : &Files, path : *const i8, a : *const i8, b : *const i8, filter : i32, op : CompareOp, c : u32) -> Scan {
+  let mut s = open(files, path);
+  if !same_text(a, "") {
+    s.select(names(a, b));
+  }
+  if filter == ON_ID {
+    s.filter(compare(text("id"), op, int32(c as i32)));
+  }
+  if filter == ON_VALUE {
+    s.filter(compare(text("value"), op, float32_bits(c)));
+  }
+  return s;
+}
+
+// The values of `part` are those of `whole` from row `at` on.
+fn same_slice(part : &HostArray, whole : &HostArray, at : i32) -> bool {
+  match part {
+    HostArray::Int32(x) => {
+      match whole {
+        HostArray::Int32(y) => {
+          if at < 0 || x.len > y.len - at {
+            return false;
+          }
+          let mut i : i32 = 0;
+          while i < x.len {
+            if x.values[i] != y.values[at + i] {
+              return false;
+            }
+            i += 1;
+          }
+          return true;
+        }
+        HostArray::Float32(_y) => {
+          return false;
+        }
+      }
+    }
+    HostArray::Float32(x) => {
+      match whole {
+        HostArray::Int32(_y) => {
+          return false;
+        }
+        HostArray::Float32(y) => {
+          if at < 0 || x.len > y.len - at {
+            return false;
+          }
+          let mut i : i32 = 0;
+          while i < x.len {
+            if x.values[i] != y.values[at + i] {
+              return false;
+            }
+            i += 1;
+          }
+          return true;
+        }
+      }
+    }
+  }
+}
+
+// The batch of `part` is rows `at ..` of `whole`, with the same columns.
+fn is_slice(part : &HostBatch, whole : &HostBatch, at : i64) -> void {
+  check(part.num_columns() == whole.num_columns(), "a run gives another number of columns");
+  check(at + part.num_rows <= whole.num_rows, "a run gives rows past the scan's");
+  let mut k : i32 = 0;
+  while k < whole.num_columns() {
+    check(part.names.get_ref(k).eq(whole.names.get_ref(k)), "a run names a column differently");
+    check(part.arrays.get_ref(k).len() as i64 == part.num_rows, "a run's column has another length");
+    check(same_slice(part.arrays.get_ref(k), whole.arrays.get_ref(k), at as i32),
+    "a run gives other values than the scan's rows");
+    k += 1;
+  }
+}
+
+// The CPU driver's batch for planned row groups `g0 .. g1` of `s`.
+fn run_batch(s : &Scan, m : &MappedFile, g0 : i32, g1 : i32) -> HostBatch {
+  let p = match s.plan(Engine::Cpu) {
+    Result<ScanPlan, ParseError>::Ok(p) => {
+      p
+    }
+    Result<ScanPlan, ParseError>::Err(_e) => {
+      panic("a scan in scope does not plan");
+    }
+  };
+  let run = p.run_of(g0, g1);
+  check(run.row_groups.len() == g1 - g0, "a run holds another number of row groups");
+  let mut rows : i64 = 0;
+  let mut g : i32 = 0;
+  while g < run.row_groups.len() {
+    let rg = run.row_groups.get_ref(g);
+    check(rg.first_row == rows, "a run does not count its rows from its first row");
+    check(rg.row_group == p.row_groups.get_ref(g0 + g).row_group, "a run loses a row group's index");
+    rows += rg.num_rows;
+    g += 1;
+  }
+  check(run.num_rows == rows, "a run's num_rows is not the sum of its row groups'");
+  let w = match work_list(run, m) {
+    Result<WorkList, ParseError>::Ok(w) => {
+      w
+    }
+    Result<WorkList, ParseError>::Err(_e) => {
+      panic("a run's work list fails");
+    }
+  };
+  let mut cpu = CpuExecutor {};
+  match cpu.run(&w, m) {
+    Result<HostBatch, ParseError>::Ok(b) => {
+      return b;
+    }
+    Result<HostBatch, ParseError>::Err(_e) => {
+      panic("the CPU does not run a run in scope");
+    }
+  }
+}
+
+// Every run of one scan agrees with `collect`. Returns the number of runs checked.
+fn runs_agree(files : &Files, path : *const i8, a : *const i8, b : *const i8, filter : i32, op : CompareOp, c : u32) -> i32 {
+  let mut cs = scan_of(files, path, a, b, filter, op, c);
+  let mut cpu = CpuExecutor {};
+  let whole = match collect(&mut cs, &mut cpu) {
+    Result<HostBatch, ParseError>::Ok(w) => {
+      w
+    }
+    Result<HostBatch, ParseError>::Err(_e) => {
+      panic("the CPU does not collect a scan in scope");
+    }
+  };
+  let s = scan_of(files, path, a, b, filter, op, c);
+  let m = match s.file.map() {
+    Result<MappedFile, ParseError>::Ok(m) => {
+      m
+    }
+    Result<MappedFile, ParseError>::Err(_e) => {
+      panic("a fixture does not map");
+    }
+  };
+  let groups = match s.plan(Engine::Cpu) {
+    Result<ScanPlan, ParseError>::Ok(p) => {
+      p.row_groups.len()
+    }
+    Result<ScanPlan, ParseError>::Err(_e) => {
+      panic("a scan in scope does not plan");
+    }
+  };
+  // `at[g]` is the first row of `collect`'s batch that row group `g` gives.
+  let mut at = Vec<i64>::new();
+  let mut rows : i64 = 0;
+  let mut g : i32 = 0;
+  while g < groups {
+    let _pushed = at.push(rows);
+    let one = run_batch(&s, &m, g, g + 1);
+    is_slice(&one, &whole, rows);
+    rows += one.num_rows;
+    g += 1;
+  }
+  let _end = at.push(rows);
+  check(rows == whole.num_rows, "the row groups' batches do not add up to the scan's rows");
+  let mut checked = groups;
+  // Every run of two or more row groups.
+  let mut g0 : i32 = 0;
+  while g0 < groups {
+    let mut g1 = g0 + 2;
+    while g1 <= groups {
+      let more = run_batch(&s, &m, g0, g1);
+      check(more.num_rows == at.get(g1) - at.get(g0), "a run gives another number of rows");
+      is_slice(&more, &whole, at.get(g0));
+      checked += 1;
+      g1 += 1;
+    }
+    g0 += 1;
+  }
+  return checked;
+}
+
+// Every scan below on one fixture. Returns the number of runs checked.
+fn fixture_agrees(files : &Files, path : *const i8) -> i32 {
+  let mut n = runs_agree(files, path, "", "", NO_FILTER, CompareOp::Eq, 0u32);
+  n += runs_agree(files, path, "value", "id", NO_FILTER, CompareOp::Eq, 0u32);
+  // A filter-only column, and a filter column that is also output.
+  n += runs_agree(files, path, "value", "", ON_ID, CompareOp::Gt, 0u32);
+  n += runs_agree(files, path, "", "", ON_VALUE, CompareOp::Lt, 0x41A0_0000u32);
+  return n;
+}
+
+fn main(root : Root) -> i32 {
+  let files = &root.files;
+  // multi_page_groups has four row groups: 4 single runs and 6 longer ones, for each of 4 scans.
+  check(fixture_agrees(files, "fixtures/generated/multi_page_groups.parquet") == 4 * 10,
+  "multi_page_groups has another number of runs");
+  let _e = fixture_agrees(files, "fixtures/generated/edges.parquet");
+  let _s = fixture_agrees(files, "fixtures/generated/single.parquet");
+  let _z = fixture_agrees(files, "fixtures/generated/empty.parquet");
+  println!("runs: ok");
+  return 0;
+}
