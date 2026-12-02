@@ -4,9 +4,10 @@ How a planned scan is delivered in parts, each part within a memory budget the c
 `batches(engine, memory_budget)` from [ARCHITECTURE.md](ARCHITECTURE.md#first-milestone-one-useful-scan-on-cpu-and-apple-gpu),
 step 4 of [ENGINES.md](ENGINES.md#order-of-work).
 
-Status: steps 1 to 3 of the [order of work](#order-of-work) are built: a plan narrowed to a run
-of row groups, and `batches` ([src/executor.vx](../src/executor.vx)) with both drivers' cost
-functions and `OverBudget`, tested on the CPU and on the Apple GPU.
+Status: built ([order of work](#order-of-work)): a plan narrowed to a run of row groups, and
+`batches` ([src/executor.vx](../src/executor.vx)) with both drivers' cost functions and
+`OverBudget`, tested on the CPU and on the Apple GPU. Open: the failure-point test on a real
+malformed file, and the [open questions](#open-questions).
 
 ## Decisions
 
@@ -215,8 +216,9 @@ prefetch window or several batches in flight before they are measured; unordered
    predicts each batch's launches (one for each output column, three more with a filter): 473,
    all confirmed on Metal. The failure point does not depend on the driver, so the CPU test
    covers it. The transfer of the file per batch copies nothing (above).
-4. Docs: this file's status, ENGINES.md step 4, TODO.md ("Preserve row order", "Define owning
-   column batches", `batches`), and DECODE.md's memory row.
+4. Done: this file's status, ENGINES.md (the trait, step 4, the evidence, and E1's view of the
+   file, rechecked), TODO.md ("Preserve row order", "Define owning column batches", `batches`,
+   with the open follow-ups), and DECODE.md's memory row.
 
 ## Open questions
 

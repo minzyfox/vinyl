@@ -163,7 +163,7 @@ rows in page order. The values match the fixture references (`*.reference.json`)
 | `MAX_VALUES` (per chunk and per output column) | `2^31 - 1` | A `Vec` has `i32` lengths (FRICTION F3) |
 | One chunk read | `< 2^31` bytes | `read_range` returns one `Vec<u8>` (F3) |
 | Reads per chunk | 1 | Pages are regions of the chunk's buffer, not separate reads |
-| Memory | one decoded chunk and its bytes, the selections (4 bytes for each selected row), and the output. An output filter column is held twice while its `Vec` is copied into its tensor | `batches(memory_budget)` bounds this later |
+| Memory | one decoded chunk, the selections (each row group's has room for its rows: 4 bytes a row), and the output. An output filter column is held twice while its `Vec` (room for every row) is copied into its tensor | `CpuExecutor::cost` counts this, and `batches` keeps it within a budget ([BATCHES.md](BATCHES.md)) |
 
 ## Tests
 
