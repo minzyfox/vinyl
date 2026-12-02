@@ -46,9 +46,10 @@ selection and one numeric comparison filter.
 | Refusing unsupported columns that a scan reads | Done |
 | Decoding a column chunk's `PLAIN` pages on CPU | Done |
 | Row selection and `collect` on CPU, into Arrow-layout host arrays | Done |
-| `batches`, Arrow C Data Interface export | Not started |
-| Apple GPU execution | Probed and designed ([docs/ENGINES.md](docs/ENGINES.md)); not built |
-| Benchmarks and published timings | Not started |
+| Apple GPU execution: decode, filter and `collect` into device arrays | Done ([docs/ENGINES.md](docs/ENGINES.md)) |
+| `batches` under a memory budget, on CPU and Apple GPU | Done ([docs/BATCHES.md](docs/BATCHES.md)) |
+| Arrow C Data Interface export | Not started |
+| Benchmarks against pyarrow and Polars | First data-read table ([docs/BENCHMARKS.md](docs/BENCHMARKS.md)) |
 
 Later milestones add more types, nullable columns, dictionaries and V2 pages; then compression;
 then strings, more encodings and logical types; then statistics, page pruning and parallel
@@ -89,8 +90,8 @@ silicon.
 | `tests/` | Vx tests, the corpus manifest and the Python fixture tests |
 | `fixtures/` | Small generated Parquet files with reference output |
 | `probes/`, `repros/` | Vx feature probes, and minimal reproductions of Vx issues |
-| `benchmarks/` | Micro-benchmarks for footer parsing and decoding |
-| `docs/` | [Architecture](docs/ARCHITECTURE.md), [engines](docs/ENGINES.md), [decode](docs/DECODE.md), [Thrift](docs/THRIFT.md), [plan](docs/TODO.md), [friction log](docs/FRICTION.md) |
+| `benchmarks/` | Micro-benchmarks for footer parsing and decoding, and the data-read benchmarks against pyarrow and Polars |
+| `docs/` | [Architecture](docs/ARCHITECTURE.md), [engines](docs/ENGINES.md), [decode](docs/DECODE.md), [Thrift](docs/THRIFT.md), [batches](docs/BATCHES.md), [benchmarks](docs/BENCHMARKS.md), [plan](docs/TODO.md), [friction log](docs/FRICTION.md) |
 
 ## License
 

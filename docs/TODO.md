@@ -375,6 +375,33 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
 - [ ] Set up repeatable small-file and large-scan benchmarks for the initial scope.
       Record pyarrow, arrow-rs, and Polars CPU baselines with pinned versions.
       Add cuDF GPU comparisons when compatible hardware is available.
+      So far only the footer is compared with another reader, and not like for like: pyarrow's
+      `read_metadata` (36 ms on the wide footer) reads the file and decodes every field, while
+      Vinyl's decode (14.1 ms) skips the statistics and the fields it does not use
+      ([THRIFT.md](THRIFT.md#measurements)). No reader has been timed on column data. pyarrow
+      26.0.1 runs on the Apple machine through `uv` since 2026-12-02.
+  - [x] Generate a large file in scope with pinned pyarrow, about 1 GB: required `INT32` and
+        `FLOAT` columns, `PLAIN`, uncompressed, several row groups, written by a script beside
+        `scripts/generate-wide-footer.py`, not kept in the repository.
+        `scripts/generate-scan-file.py`: 125,000,000 rows in 16 row groups, 1.0 GB.
+  - [x] Time the same scans in each reader: every column, a projection, and a filter that keeps
+        about 1%, 50% and all rows. pyarrow `read_table(columns=, filters=)`, Polars
+        `scan_parquet(..).select(..).filter(..).collect()`, and Vinyl's `collect` and `batches`
+        on the CPU and the Apple GPU. Each reader's output checked against the others'.
+        `benchmarks/scan_report.sh` (`scan_baselines.py`, `scan_speed.vx`,
+        `scan_speed_gpu.vx`); every reader gives the same rows and checksum on every scan.
+  - [x] Report time to first batch, throughput and peak memory for each, with the Vx revision,
+        reader versions and hardware, and whether the file was in the page cache. Keep Vx's
+        first-use compilation apart from the steady state (the item above).
+        [BENCHMARKS.md](BENCHMARKS.md). The memory numbers are recorded but not comparable yet.
+  - [ ] Trace Vinyl's CPU filter: `lt1` takes 436 ms against 193 for Polars on one thread,
+        while an unfiltered read matches it. Candidate: the bit-level FLOAT comparison
+        (`f32_bits_matches`) chosen per value.
+  - [ ] Give each GPU batch a view of only its pages (FRICTION.md, I4): the GPU's `batches`
+        take 1,123 ms for `lt1` against 186 for its `collect`.
+  - [ ] Measure memory that compares across readers: Vinyl's working memory apart from the
+        mapping, or every reader's peak under the same conditions.
+  - [ ] Threads in the CPU driver (`tasks` across chunks), then the same table.
 
 Done when: all proposed milestone APIs work on CPU and Apple GPU for the stated
 scope, both engines match references, malformed inputs return errors, and a GPU

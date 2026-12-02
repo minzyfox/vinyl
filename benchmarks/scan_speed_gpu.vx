@@ -1,0 +1,254 @@
+// Times Vinyl's Apple GPU driver on one scan of a file from scripts/generate-scan-file.py, as
+// benchmarks/scan_speed.vx times the CPU driver, with the same scans and checksum:
+//
+//   full   both columns, no filter
+//   id     the `id` column only
+//   lt1    both columns where value < 1.0  (about 1% of the rows)
+//   lt50   both columns where value < 50.0 (about half)
+//
+// Modes: `collect`, the whole scan as one batch, and `batches`, read under a budget of 256 MiB,
+// which also gives the time to the first batch. A time ends with the batch in GPU memory, where
+// a GPU consumer would use it. `collect` also gives the time of `to_host()`, the copy to CPU
+// memory; the checksum is taken from that copy and is not timed. The first run includes the
+// first use of each kernel. Peak memory is as in benchmarks/scan_speed.vx; on this unified
+// memory, the GPU's buffers count too.
+//
+//   scripts/vxc -O3 --package vinyl=src --host default --machine "$(scripts/vx-dir.sh)/fleet/m4-uma.vx" \
+//     --run benchmarks/scan_speed_gpu.vx -- /tmp/scan.parquet lt1 collect
+import core::ptr;
+import core::iter::traits;
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::time;
+import std::vec;
+import vinyl::error;
+import vinyl::scan;
+import vinyl::arrow;
+import vinyl::executor;
+import vinyl::exec_cpu;
+import vinyl::exec_gpu;
+
+extern { fn getrusage(who : i32, usage : *mut u8) -> i32; }
+
+const SCAN_RUNS : i32 = 5;
+
+// The peak resident memory of this process, in bytes: `ru_maxrss`, at byte 32 of macOS's
+// `struct rusage`, after two `struct timeval`s, in bytes.
+fn peak_bytes() -> i64 {
+  let mut buf = unsafe { Vec<u8>::zeroed(256) };
+  let rc = unsafe { getrusage(0, buf.as_mut_ptr()) };
+  assert(rc == 0, "getrusage failed");
+  let mut v : i64 = 0;
+  let mut k : i32 = 7;
+  while k >= 0 {
+    v = (v << 8) | (buf.get(32 + k) as i64);
+    k -= 1;
+  }
+  return v;
+}
+
+fn text(s : *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+fn ms_since(t : Instant) -> i64 {
+  return (t.elapsed().as_nanos() / 1000u64) as i64;
+}
+
+// The scan of `path` named `which`.
+fn scan_of(files : &Files, path : &String, which : &String) -> Scan {
+  let mut s = match scan(files, path) {
+    Result<Scan, ParseError>::Ok(s) => {
+      s
+    }
+    Result<Scan, ParseError>::Err(_e) => {
+      panic("the file does not open");
+    }
+  };
+  if which.eq(&text("id")) {
+    let mut names = Vec<String>::new();
+    let _p = names.push(text("id"));
+    s.select(names);
+  } else if which.eq(&text("lt1")) {
+    s.filter(compare(text("value"), CompareOp::Lt, float32(1.0f32)));
+  } else if which.eq(&text("lt50")) {
+    s.filter(compare(text("value"), CompareOp::Lt, float32(50.0f32)));
+  } else if !which.eq(&text("full")) {
+    panic("the scan is full, id, lt1 or lt50");
+  }
+  return s;
+}
+
+// The rows, the sum of `id`, and the wrapping sum of the bits of `value`, over batches.
+struct Checksum {
+  rows : i64,
+  id_sum : i64,
+  bits : u64,
+}
+
+fn add_batch(c : &mut Checksum, b : &HostBatch) -> void {
+  c.rows += b.num_rows;
+  let mut k : i32 = 0;
+  while k < b.num_columns() {
+    match b.arrays.get_ref(k) {
+      HostArray::Int32(a) => {
+        for i in 0..a.len {
+          c.id_sum += i64::from(a.values[i]);
+        }
+      }
+      HostArray::Float32(a) => {
+        for i in 0..a.len {
+          c.bits += u64::from(a.values[i]);
+        }
+      }
+    }
+    k += 1;
+  }
+}
+
+fn sorted_median(v : &mut Vec<i64>) -> i64 {
+  let n = v.len();
+  let mut i : i32 = 1;
+  while i < n {
+    let x = v.get(i);
+    let mut j = i - 1;
+    while j >= 0 && v.get(j) > x {
+      v.set(j + 1, v.get(j));
+      j -= 1;
+    }
+    v.set(j + 1, x);
+    i += 1;
+  }
+  return v.get(n / 2);
+}
+
+// One run of `collect`. Returns microseconds to the batch in GPU memory, and those of
+// `to_host()` in `host`; the checksum is of the last run.
+fn collect_once(files : &Files, path : &String, which : &String, c : &mut Checksum, host : &mut i64) -> i64 {
+  let mut s = scan_of(files, path, which);
+  let t = Instant::now();
+  let d = match collect(&mut s, &mut GpuExecutor {}) {
+    Result<DeviceBatch, ParseError>::Ok(d) => {
+      d
+    }
+    Result<DeviceBatch, ParseError>::Err(_e) => {
+      panic("collect fails");
+    }
+  };
+  let us = ms_since(t);
+  let h = Instant::now();
+  let b = d.to_host();
+  *host = ms_since(h);
+  *c = Checksum {
+    rows: 0i64, id_sum: 0i64, bits: 0u64
+  };
+  add_batch(c, &b);
+  return us;
+}
+
+// One run of `batches`: microseconds to the last batch, and to the first in `first`.
+fn batches_once(files : &Files, path : &String, which : &String, budget : u64, c : &mut Checksum, first : &mut i64, count : &mut i32) -> i64 {
+  let mut s = scan_of(files, path, which);
+  *c = Checksum {
+    rows: 0i64, id_sum: 0i64, bits: 0u64
+  };
+  *count = 0;
+  let t = Instant::now();
+  let it = match batches(&mut s, GpuExecutor {}, budget) {
+    Result<Batches<GpuExecutor>, ParseError>::Ok(it) => {
+      it
+    }
+    Result<Batches<GpuExecutor>, ParseError>::Err(_e) => {
+      panic("batches does not start");
+    }
+  };
+  // The checksums are not timed: their time is taken out of every later reading.
+  let mut total : i64 = 0;
+  let mut untimed : i64 = 0;
+  for r in it {
+    match r {
+      Result<DeviceBatch, ParseError>::Ok(d) => {
+        total = ms_since(t) - untimed;
+        if *count == 0 {
+          *first = total;
+        }
+        let u = Instant::now();
+        add_batch(c, &d.to_host());
+        untimed += ms_since(u);
+        *count += 1;
+      }
+      Result<DeviceBatch, ParseError>::Err(_e) => {
+        panic("a batch fails");
+      }
+    }
+  }
+  return total;
+}
+
+fn main(root : Root, args : Vec<String>) -> i32 {
+  if args.len() < 4 {
+    panic("give the file, the scan (full, id, lt1, lt50) and the mode (collect, batches)");
+  }
+  let path = args.get_ref(1);
+  let which = args.get_ref(2);
+  let mode = args.get_ref(3);
+  let budget_mib : u64 = 256u64;
+  let budget = budget_mib * 1048576u64;
+  let base = peak_bytes();
+  let mut times = Vec<i64>::new();
+  let mut firsts = Vec<i64>::new();
+  let mut c = Checksum {
+    rows: 0i64, id_sum: 0i64, bits: 0u64
+  };
+  let mut count : i32 = 0;
+  let mut hosts = Vec<i64>::new();
+  let mut run : i32 = 0;
+  while run <= SCAN_RUNS {
+    if mode.eq(&text("collect")) {
+      let mut host : i64 = 0;
+      let _t = times.push(collect_once(&root.files, path, which, &mut c, &mut host));
+      let _h = hosts.push(host);
+    } else if mode.eq(&text("batches")) {
+      let mut first : i64 = 0;
+      let _t = times.push(batches_once(&root.files, path, which, budget, &mut c, &mut first, &mut count));
+      let _f = firsts.push(first);
+    } else {
+      panic("the mode is collect or batches");
+    }
+    run += 1;
+  }
+  let peak = peak_bytes() - base;
+  let first_us = times.get(0);
+  let mut rest = Vec<i64>::new();
+  let mut firsts_rest = Vec<i64>::new();
+  let mut i : i32 = 1;
+  while i < times.len() {
+    let _r = rest.push(times.get(i));
+    if firsts.len() > 0 {
+      let _f = firsts_rest.push(firsts.get(i));
+    }
+    i += 1;
+  }
+  let median = sorted_median(&mut rest);
+  print!("vinyl gpu {} {}: first {}.{} ms, median {}.{} ms of {}", mode, which, first_us / 1000,
+  (first_us % 1000) / 100, median / 1000, (median % 1000) / 100, SCAN_RUNS);
+  if hosts.len() > 1 {
+    let mut hosts_rest = Vec<i64>::new();
+    let mut j : i32 = 1;
+    while j < hosts.len() {
+      let _h = hosts_rest.push(hosts.get(j));
+      j += 1;
+    }
+    let hm = sorted_median(&mut hosts_rest);
+    print!(", to_host {}.{} ms", hm / 1000, (hm % 1000) / 100);
+  }
+  if firsts_rest.len() > 0 {
+    let f = sorted_median(&mut firsts_rest);
+    print!(", first batch {}.{} ms, {} batches of {} MiB budget", f / 1000, (f % 1000) / 100, count,
+    budget_mib);
+  }
+  println!(", rows {}, checksum {} {}, peak +{} MiB", c.rows, c.id_sum, c.bits, peak / 1048576);
+  return 0;
+}

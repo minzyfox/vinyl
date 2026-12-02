@@ -523,9 +523,11 @@ or a decision rests on an old measurement. Each one says what is measured, what 
 how Rust or Zig does it, and what would settle it. None of them blocks the reader. An answer
 moves into the entry it belongs to; a new gap in Vx becomes an open item.
 
-Rust numbers are from `rustc 1.94.0` at `-C opt-level=3` on the same Apple M4 Pro. This shell
-runs under Rosetta, so Rust programs are built and run with `arch -arm64`. No Zig is installed
-here; the Zig comparisons say what to run.
+Rust numbers are from `rustc 1.94.0` at `-C opt-level=3`. The measurements in this section from
+2026-12-02 ran on an Apple M2 Pro (Mac14,9: 6 performance and 4 efficiency cores, a 16-core GPU, 16
+GB); older entries ran on an Apple M4 Pro, so compare times only within one machine. This shell runs
+under Rosetta, so Rust programs are built and run with `arch -arm64`. No Zig is installed here; the
+Zig comparisons say what to run.
 
 ### I1. After F13: do sticky errors still pay for themselves?
 
@@ -610,10 +612,13 @@ here; the Zig comparisons say what to run.
   moved into `transfer` takes `vx_metal_map_copy`, which maps a read-only file with no copy
   the first time only (E1, "map 0"): Vx records the pages it gave and never gives them again,
   even after that tensor is freed (`runtime/metal_dispatch.mm`, `FileCopy::given`).
+- **On a large file** (BENCHMARKS.md, 1 GB, Apple M2 Pro, `c764af261852`): the GPU's
+  `batches` take 1,123 ms for a 1% filter in 15 batches, against 186 ms for one `collect` of the
+  same scan. Each batch wraps the whole file at each of its waits.
 - **Not known:** whether never giving pages back is intended (two live tensors over the same
-  file pages must not alias, but a freed one no longer counts); and whether wrapping only the
-  pages of a batch's row groups, in place of the whole file at every wait, is worth it on a
-  large file. TODO.md lists the second.
+  file pages must not alias, but a freed one no longer counts); and how much a view of only the
+  pages of a batch's row groups saves, which the large file above now makes worth doing. TODO.md
+  lists it.
 - **Rust and Zig:** neither has a GPU path in its standard library. With `metal-rs`, the same
   choice is `newBufferWithBytesNoCopy` once per mapping, kept for the life of the mapping,
   which is what a view kept across batches would give.
