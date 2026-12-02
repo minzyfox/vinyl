@@ -4,9 +4,9 @@ How a planned scan is delivered in parts, each part within a memory budget the c
 `batches(engine, memory_budget)` from [ARCHITECTURE.md](ARCHITECTURE.md#first-milestone-one-useful-scan-on-cpu-and-apple-gpu),
 step 4 of [ENGINES.md](ENGINES.md#order-of-work).
 
-Status: steps 1 and 2 of the [order of work](#order-of-work) are built: a plan narrowed to a run
+Status: steps 1 to 3 of the [order of work](#order-of-work) are built: a plan narrowed to a run
 of row groups, and `batches` ([src/executor.vx](../src/executor.vx)) with both drivers' cost
-functions and `OverBudget`, tested on the CPU. The GPU driver's batches are tested in step 3.
+functions and `OverBudget`, tested on the CPU and on the Apple GPU.
 
 ## Decisions
 
@@ -73,9 +73,14 @@ groups its work list holds, so a batch is a work list made for a run of row grou
   row group's rows (`select_i32`, `select_f32_bits`), and an output filter column's values have
   room for every row of the run (`filter_rows`). Before, both grew by doubling, and a `Vec`
   that grows holds its old and new buffers at once.
-- The GPU driver transfers the view of the mapped file once per `run`. The transfer copies
-  nothing (E1), so once per batch should cost little; this is measured in step 3 below, and if
-  it is not small, the transfer moves into `Batches`.
+- The GPU driver transfers a view of the whole mapped file once per `run`, so once per batch.
+  The view is made from a `*const u8`, which the GPU reads in place: Metal wraps the mapping's
+  own pages at each wait, every time, and nothing is copied (`probes/engines/view_per_batch.vx`,
+  measured in step 3). What a batch pays is that wrap: over two quiet runs, a round trip took
+  1.6 to 3.5 ms over a 64 MiB file against 0.2 to 0.8 ms over 1 KiB, at each wait. It grows with the file, not with the batch. A
+  view of only the run's pages would make it grow with the batch instead; that is later work,
+  worth measuring on a large file. E1's "later views of the same bytes are copied" is another
+  path, a view moved into `transfer`, which `run` does not take.
 
 ## Counting a batch
 
@@ -203,7 +208,13 @@ prefetch window or several batches in flight before they are measured; unordered
    that wraps the CPU driver: row group 2 over the budget, or failing in the driver, gives row
    groups 0 and 1, correct, then the error, then `None`. The real malformed-page fixture still
    needs the new variant above, which needs pyarrow to generate.
-3. The GPU driver's cost function and the GPU tests. Measure the transfer per batch.
+3. Done: `tests/gpu/batches_gpu.vx` checks the GPU driver's batches against the CPU's
+   `collect`, bit for bit: concatenation for four scans on every fixture over a sweep of the
+   GPU's budgets, packing by `GpuExecutor::cost` (4, 2, 2 and 1 batches on
+   `multi_page_groups`), `OverBudget` one byte below the smallest budget, and a `for` loop. It
+   predicts each batch's launches (one for each output column, three more with a filter): 473,
+   all confirmed on Metal. The failure point does not depend on the driver, so the CPU test
+   covers it. The transfer of the file per batch copies nothing (above).
 4. Docs: this file's status, ENGINES.md step 4, TODO.md ("Preserve row order", "Define owning
    column batches", `batches`), and DECODE.md's memory row.
 
