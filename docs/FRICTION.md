@@ -15,20 +15,17 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 
 ## Open items
 
-Rechecked at Vx `76d91b803741` (2026-11-30, 27 commits after `8b955de6e2e5`). F3 gains
-`reserve`, `set_len`, `truncate` and `clear`. F7 gains `File::seek_to` with a `FileError`, and
-`FileError::InvalidInput`. F10's second case no longer reproduces: `std::fs` made its fallible
-bridge calls private, and a program that declares a public one again runs on both code
-generators. F17 and F18 have Vx issues (#4264, #4267). No other entry changed. F15 was fixed at
-`8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`. F19 is new at this revision, found while designing the GPU
-driver.
+Rechecked at Vx `d0d9d25d5c98` (2026-12-01, 26 commits after `76d91b803741`). F5 is fixed
+(Vx PR #4411) and moves to [FIXED](#fixed). Vx#1341 (F7) was closed as complete; the two gaps F7
+still lists have no open issue. No commit touches `std/vec.vx`, `std/fs.vx`, `std/mmap.vx` or
+`core/slice.vx`, and every other reproducer and probe reports what its entry says. F5 was fixed
+at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 
 | Entry | Status at the pinned revision |
 |---|---|
 | F3: `Vec` sizes and buffer methods | Partly addressed: `zeroed`, `extend_from_raw`, `reserve`, `set_len`, `truncate` and `clear` exist. Lengths are still `i32`; `resize` and `extend_from_slice` are absent. Vx#3271. |
-| F5: `i32` range-loop optimization | Still present: the `i32` `for` retains its assertion and does not vectorize. A `for` over `0..s.len()` of a `Slice` loses its index check and vectorizes. |
 | F6: Metal subnormal FLOAT comparisons | Native comparisons flush subnormal inputs on Metal; all six bit-based IEEE predicates are implemented and verified. |
-| F7: File errors | Mostly addressed: `File::open`, `read`, `write` and `seek_to` return `Result<_, FileError>`. Most failure categories still become `Os(code)`, and `read` always fills from the start of its buffer. `FileError` gained `InvalidInput`, so a full `match` needs a new arm. Vx#1341. |
+| F7: File errors | Mostly addressed: `File::open`, `read`, `write` and `seek_to` return `Result<_, FileError>`. Most failure categories still become `Os(code)`, and `read` always fills from the start of its buffer. `FileError` gained `InvalidInput`, so a full `match` needs a new arm. Vx#1341 is closed; no open issue tracks these two gaps. |
 | F8: Bounded byte slices | Partly addressed: `core::slice::Slice<T>` and `Vec::slice` give a checked, borrowing view with an `i32` length; tasks may share one, and `Slice<u8>::find_byte` exists. `&[u8]` still does not parse. A struct cannot keep a `Slice` into bytes that its own owner holds, so `ByteReader` stays. Vx#534. |
 | F9: Shared `MAP_FAILED` helper | Partly addressed: `File::map` maps a whole file, returns `Result<Mapping, FileError>` and unmaps on drop. Raw `mmap` still has no failure helper, and the Vx#714 comments are stale. Vx#3547. |
 | F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator. A program that declares a bridge call of `std::fs` again now runs on both. Vx#3547. |
@@ -44,6 +41,7 @@ driver.
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices
 
 - **Original revision:** `df51035d`
+- **Rechecked at `d0d9d25d5c98`:** unchanged; no commit touches `std/vec.vx`. Vx#3271 is open.
 - **Rechecked at `76d91b803741`:** Vx PRs #4351 and #4355 add four of the methods that Vx#3271
   asks for: `reserve(extra : i32)`, `unsafe set_len(len : i32)`, `truncate`, `clear`, and also
   `capacity()`. `reserve` panics when the new length would not fit in an `i32`. `resize` and
@@ -79,62 +77,11 @@ driver.
 - **Issue:** [Vx#3271](https://github.com/vx-lang/Vx/issues/3271), open.
 - **Suggested change:** `i64` lengths and indices, `resize` and `extend_from_slice`.
 
-### F5. Still present: `for i in 0..n` over `i32` keeps checks that a `while` loop removes, and does not vectorize
-
-- **Original revision:** `df51035d`
-- **Rechecked at `76d91b803741`:** unchanged; only `for_i32` keeps its `abort` and stays scalar.
-  Vx PR #4300 changes `u8` loops on the legacy generator only.
-- **Rechecked at `8b955de6e2e5`:** the table below is unchanged: only `for_i32` keeps its `abort` and has
-  no vector code. Vx PRs #4288 and #4291 change how a `for` over a range is lowered, but on the
-  legacy (AST) code generator only; the probe uses the default flat one.
-- **Rechecked at `b7c41ef05dfb`:** the four rows below are unchanged. The probe now also has
-  `for_slice` and `while_slice`, which sum a `core::slice::Slice<i64>` through `s[i]`; `s[i]`
-  checks the index itself. Both lose that check and vectorize, also the `for` over an `i32`
-  range (the last two rows). Why `for_slice` optimizes and `for_i32` does not has not been
-  traced: the check in `for_i32` is an `assert` against a parameter, and in `for_slice` it is
-  in an inlined `index` against the slice's length.
-- **Rechecked at `c1c1398dd8ad`:** the table below still holds with LLVM 22,
-  targeting `arm64-apple-macosx` / `apple-m1`. All four functions return `523776`
-  with both code generators and with `-O3`; correctness alone does not expose this gap.
-- **Reproducer:** `probes/range_check_elimination.vx`, with `assert(i < n, ..)`
-  inside each loop. To inspect optimization (LLVM tools must be on `PATH`):
-
-  ```sh
-  scripts/vxc -O3 --emit-llvm probes/range_check_elimination.vx > /tmp/range.mlir
-  mlir-translate --mlir-to-llvmir /tmp/range.mlir > /tmp/range.ll
-  opt '-passes=default<O3>' -mtriple=arm64-apple-macosx -mcpu=apple-m1 \
-    -S /tmp/range.ll -o /tmp/range-opt.ll
-  ```
-
-  Inspect `for_i32`, `while_i32`, `for_i64`, `while_i64`, `for_slice` and `while_slice` in the
-  output. Only `for_i32` retains a call to `abort`; the other five contain vector loads.
-
-  | Loop | Check removed | Vectorized |
-  |---|---|---|
-  | `for i in 0..n`, `i32` | no | no |
-  | `while i < n`, `i32` | yes | yes |
-  | `for i in 0..n`, `i64` | yes | yes |
-  | `while i < n`, `i64` | yes | yes |
-  | `for i in 0..s.len()`, `Slice`, `i32` | yes | yes |
-  | `while i < s.len()`, `Slice`, `i32` | yes | yes |
-
-- **Expected:** the `for` loop optimizes as well as the `while` loop. `i < n` is always true
-  in `0..n`, so LLVM removes the check.
-- **Actual:** a `for` over an `i32` range is lowered to an `i64` counter that is truncated to
-  `i32` at each use, inside an extra inner loop of one pass. After the truncation, LLVM
-  cannot prove `i < n`. The check stays, and a possible `abort` in the loop stops the
-  vectorizer.
-- **Workaround:** use `while` loops or `i64` indices in hot loops. A loop over a `Slice` needs
-  neither.
-- **Issue:** [Vx#3269](https://github.com/vx-lang/Vx/issues/3269)
-- **Suggested change:** lower a `for` over an `i32` range with an `i32` counter (or add the
-  range facts that LLVM needs), and with one loop, not two.
-
 ### F6. Native Metal FLOAT comparisons flush subnormal inputs
 
 - **Revision / hardware:** `76d68d306ed4`, Apple M4 Pro, actual Metal dispatch;
-  rechecked unchanged at `c1c1398dd8ad`, `b7c41ef05dfb`, `8b955de6e2e5` and `76d91b803741` (still prints
-  `positive subnormal > 0: 0` on actual Metal).
+  rechecked unchanged at `c1c1398dd8ad`, `b7c41ef05dfb`, `8b955de6e2e5`, `76d91b803741` and
+  `d0d9d25d5c98` (still prints `positive subnormal > 0: 0` on actual Metal).
 - **Reproducer:** `repros/apple_gpu_subnormal_compare.vx`:
 
   ```sh
@@ -218,6 +165,9 @@ driver.
   `_write`, `_seek`, `_open_options`) are now private to `std::fs`, so `probes/file_input/io.vx`
   no longer calls `vx_file_try_read`. `src/input.vx` and `probes/file_input/safe_api.vx` use
   `seek_to` and name `InvalidInput`; the probe checks that a seek before the start gives it.
+- **Rechecked at `d0d9d25d5c98`:** the probes pass unchanged; no commit touches `std/fs.vx`.
+  Vx#1341 was closed as complete on 2026-11-30, after PR #3613; its closing comment records
+  `Os(code)` for the other failures as the shipped design. The two gaps under **Still missing** remain.
 - **Still missing:**
   - `FileError` drops most of the bridge's categories. Only bridge statuses 1
     (`NotFound`), 2 (`PermissionDenied`), 3 (`AlreadyExists`), 4 (`InvalidInput`) and 13
@@ -236,8 +186,9 @@ driver.
 - **Workaround:** use the safe API for opening and reading. Treat `Os(code)` as an
   unclassified failure and keep the code for the message. Read into a scratch `Vec` and
   copy into the output until reads at an offset are available. Seek with `seek_to`.
-- **Issue:** [Vx#1341](https://github.com/vx-lang/Vx/issues/1341), open. It asks for
-  structured errors from open, read and write.
+- **Issue:** [Vx#1341](https://github.com/vx-lang/Vx/issues/1341), closed as complete on
+  2026-11-30. It asked for structured errors from open, read and write. No open issue covers
+  the two gaps above.
 
 ### F8. Partly addressed: `Slice<T>` is a checked view of part of a `Vec`; `&[u8]` does not parse
 
@@ -255,6 +206,8 @@ driver.
   can share one (Vx PR #4346). `Slice<u8>::find_byte` searches as `memchr` does (PR #4352), and
   `Vec` and `Slice` read SIMD lanes (PR #4379). `&[u8]` still does not parse, and the reason
   Vinyl keeps `ByteReader` is unchanged.
+- **Rechecked at `d0d9d25d5c98`:** unchanged; `&[u8]` still does not parse, and no commit
+  touches `core/slice.vx`.
 - **Reproducer:** `repros/byte_slice_parameter.vx`. `&[u8]` still fails parsing with
   `Expected type identifier`, on both code generators and with `-O3`.
 - **Why Vinyl keeps `ByteReader`:** a `Slice` borrows its owner. `Scan` owns the footer
@@ -274,8 +227,8 @@ driver.
 ### F9. Partly addressed: `File::map` checks its own failure; raw `mmap` has no `MAP_FAILED` helper
 
 - **Revision / host:** `a488cc3d976e`, 64-bit macOS; rechecked at `c1c1398dd8ad`,
-  `b7c41ef05dfb`, `8b955de6e2e5` and `76d91b803741` (source and probe unchanged; the Vx#714
-  comments are still in `std/mmap.vx` and `std/fs.vx`).
+  `b7c41ef05dfb`, `8b955de6e2e5`, `76d91b803741` and `d0d9d25d5c98` (source and probe
+  unchanged; the Vx#714 comments are still in `std/mmap.vx` and `std/fs.vx`).
 - **New at `f6870935d3d7`:** [Vx PR #4007](https://github.com/vx-lang/Vx/pull/4007)
   adds `File::map(&self) -> Result<Mapping, FileError>`, which maps the whole file
   read-only. A failed map is a `FileError` (a write-only file gives `PermissionDenied`),
@@ -323,6 +276,8 @@ driver.
   2026-11-28 (`bf5216a6`, a side branch) also runs the rewritten reproducer, so the old failure
   may have been particular to `vx_file_try_read`; it was not traced. A declaration with another
   type is E3072.
+  Rechecked at `d0d9d25d5c98`: unchanged; the first reproducer still fails on the AST generator with
+  "redefinition of symbol named 'mmap'", and the rewritten second one runs on both.
 - **Reproducers:**
   - `repros/mmap_duplicate_imports.vx` imports `std::fs` and `std::mmap`, then calls
     `mmap`.
@@ -356,6 +311,8 @@ driver.
   | `Result<u64, i32>` | 41 |
   | `Result<u64, BigError>` | 136 |
 
+- **Rechecked at `d0d9d25d5c98`:** unchanged: 12, 40, 134 and 40 ms (`Box`), medians of 5
+  runs; the sums agree.
 - **Rechecked at `76d91b803741`:** unchanged: 12, 43, 136 and 41 ms (`Box`), one run of
   `scripts/probe.sh`.
 - **Rechecked at `8b955de6e2e5`:** unchanged: 12, 42, 138 and 41 ms (`Box`), medians of 5 runs.
@@ -426,7 +383,7 @@ driver.
 ### F14. A `const` cannot be private to its file
 
 - **Revision:** `c1c1398dd8ad`, found while writing `src/metadata.vx`; rechecked unchanged at
-  `b7c41ef05dfb`, `8b955de6e2e5` and `76d91b803741` (E6012 on both code generators).
+  `b7c41ef05dfb`, `8b955de6e2e5`, `76d91b803741` and `d0d9d25d5c98` (E6012 on both code generators).
 - **Reproducer:** `repros/const_name_clash.vx` with `repros/const_name_clash/a.vx` and `b.vx`:
 
   ```sh
@@ -452,7 +409,7 @@ driver.
 ### F16. A `match` that gives a field of its binding fails code generation without a type
 
 - **Revision:** `b7c41ef05dfb`, found while writing `src/decode.vx`; rechecked unchanged at
-  `8b955de6e2e5` and `76d91b803741` on both code generators.
+  `8b955de6e2e5`, `76d91b803741` and `d0d9d25d5c98` on both code generators.
 - **Reproducer:** `repros/match_payload_field_type.vx`:
 
   ```sh
@@ -478,7 +435,7 @@ driver.
 ### F17. A struct cannot be generic over the memory of a tensor field
 
 - **Revision:** `b7c41ef05dfb`, found while designing the engine layers ([ENGINES.md](ENGINES.md));
-  rechecked unchanged at `8b955de6e2e5` and `76d91b803741` (the same three errors).
+  rechecked unchanged at `8b955de6e2e5`, `76d91b803741` and `d0d9d25d5c98` (the same three errors).
 - **Reproducer:** `repros/struct_generic_over_memory.vx`:
 
   ```sh
@@ -501,7 +458,8 @@ driver.
 ### F18. A tensor moved from GPU memory to CPU memory stops the program when dropped outside its scope
 
 - **Revision / hardware:** `b7c41ef05dfb`, Apple M4 Pro with `fleet/m4-uma.vx`, found while
-  trying the `Executor` trait (ENGINES.md, E2); rechecked unchanged at `8b955de6e2e5` and `76d91b803741` (SIGABRT).
+  trying the `Executor` trait (ENGINES.md, E2); rechecked unchanged at `8b955de6e2e5`,
+  `76d91b803741` and `d0d9d25d5c98` (SIGABRT).
 - **Reproducer:** `repros/transferred_tensor_leaves_its_scope.vx`:
 
   ```sh
@@ -527,7 +485,7 @@ driver.
 
 - **Revision / hardware:** `76d91b803741`, Apple M4 Pro with `fleet/m4-uma.vx`, found while
   checking cuDF's page-per-block decode ([references/cudf.md](references/cudf.md)) for the GPU
-  driver.
+  driver; rechecked unchanged at `d0d9d25d5c98` (E6032 on both code generators).
 - **Reproducer:** `repros/across_blocks_indexed_write.vx`:
 
   ```sh
@@ -562,7 +520,8 @@ driver.
 ### F20. A tensor view of a pointer from `?` gets the wrong element type on the flat path
 
 - **Revision:** `76d91b803741`, found while writing the work list (`src/exec_cpu.vx`,
-  `decode_planned`).
+  `decode_planned`); rechecked unchanged at `d0d9d25d5c98` (the flat MLIR fails to parse, and the
+  program falls back to the AST code generator).
 - **Reproducer:** `repros/view_of_pointer_from_question_mark.vx`:
 
   ```sh
@@ -586,7 +545,8 @@ driver.
 
 ### F21. Contracts: a struct's value invariant is not enforced, and a search loop is not proven
 
-- **Revision:** `76d91b803741`, found while deciding where Vinyl uses contracts (ENGINES.md, R10).
+- **Revision:** `76d91b803741`, found while deciding where Vinyl uses contracts (ENGINES.md, R10);
+  rechecked unchanged at `d0d9d25d5c98`: (a) prints `19`, (b) is E8009.
   `requires` is checked at every call (E8006), `ensures` and loop invariants are proven over
   linear integer arithmetic with overflow in mind, and a proven contract leaves the optimized IR
   unchanged. Two gaps remain.
@@ -609,6 +569,14 @@ driver.
   (`tests/gpu/page_of.vx`) instead.
 
 ## Verification notes
+
+Built the pinned compiler (`d0d9d25d5c98`, 2026-12-01, 26 commits after `76d91b803741`) in the
+shared snapshot (`$VX_SNAPSHOT/build.sh`). `scripts/test-all.sh` ran the Vx tests and the corpus
+walk with no failures, and `scripts/test-gpu.sh`, `scripts/probe.sh`,
+`scripts/probe-file-input.sh` and every reproducer ran, on both code generators and with the
+Apple machine file where the entry asks. The F5 IR check was redone on both code generators, and
+the F13 probe was timed (medians of 5 runs). The Python fixture tests did not run: no Python with
+pyarrow 26.0.1 on this machine. No Vinyl source or test needed a change.
 
 Built the pinned compiler (`76d91b803741`, 2026-11-30, 27 commits after `8b955de6e2e5`) in the
 shared snapshot (`$VX_SNAPSHOT/build.sh`). `scripts/test-vx.sh` (16 tests, 48 runs), the corpus
@@ -788,6 +756,44 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 - **Issue:** [Vx#3270](https://github.com/vx-lang/Vx/issues/3270)
 - **Fix:** [#3294](https://github.com/vx-lang/Vx/pull/3294) (`0b2d4c2b`) makes unary
   operators bind tighter than `as`, matching Rust.
+
+### F5. Fixed: `for i in 0..n` over `i32` kept checks that a `while` loop removes, and did not vectorize
+
+- **Original revision:** `df51035d`; unchanged through `76d91b803741`.
+- **Verified fixed at `d0d9d25d5c98`:** in the unchanged probe, `for_i32` no longer calls
+  `abort` and has vector code, like the other five loops, on both code generators (LLVM 22,
+  `arm64-apple-macosx` / `apple-m1`). All six functions still return `523776`.
+
+  | Loop | Check removed | Vectorized | At `76d91b803741` |
+  |---|---|---|---|
+  | `for i in 0..n`, `i32` | yes | yes | no / no |
+  | `while i < n`, `i32` | yes | yes | yes / yes |
+  | `for i in 0..n`, `i64` | yes | yes | yes / yes |
+  | `while i < n`, `i64` | yes | yes | yes / yes |
+  | `for i in 0..s.len()`, `Slice`, `i32` | yes | yes | yes / yes |
+  | `while i < s.len()`, `Slice`, `i32` | yes | yes | yes / yes |
+
+- **Reproducer:** `probes/range_check_elimination.vx`, with `assert(i < n, ..)` inside each
+  loop. To inspect optimization (LLVM tools must be on `PATH`; add `--legacy-codegen` for the
+  AST code generator):
+
+  ```sh
+  scripts/vxc -O3 --emit-llvm probes/range_check_elimination.vx > /tmp/range.mlir
+  mlir-translate --mlir-to-llvmir /tmp/range.mlir > /tmp/range.ll
+  opt '-passes=default<O3>' -mtriple=arm64-apple-macosx -mcpu=apple-m1 \
+    -S /tmp/range.ll -o /tmp/range-opt.ll
+  ```
+
+- **Expected:** the `for` loop optimizes as well as the `while` loop. `i < n` is always true
+  in `0..n`, so LLVM removes the check.
+- **Original behavior:** a `for` over an `i32` range was lowered to an `i64` counter that was
+  truncated to `i32` at each use, inside an extra inner loop of one pass. After the truncation,
+  LLVM could not prove `i < n`. The check stayed, and a possible `abort` in the loop stopped the
+  vectorizer. A loop over a `Slice` was not affected.
+- **Former workaround (now optional):** use `while` loops or `i64` indices in hot loops.
+- **Issue:** [Vx#3269](https://github.com/vx-lang/Vx/issues/3269), closed.
+- **Fix:** [#4411](https://github.com/vx-lang/Vx/pull/4411) (`08150f13`) marks the narrowing of
+  a signed `i32` loop counter as exact in both code generators, so LLVM keeps the range facts.
 
 ### F11. Fixed: `assert(false, ..)` failed the compile, also on a branch that may never run
 
