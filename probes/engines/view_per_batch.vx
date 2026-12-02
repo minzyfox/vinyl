@@ -4,7 +4,7 @@
 // (transfer the view, one launch reading its last byte, wait): five times over the whole file,
 // five times over 1 KiB of it, then two halves that share no page.
 //
-// At Vx d0d9d25d5c98, Apple M4 Pro, VX_DISPATCH_VERBOSE=1 shows no copy of the file: every
+// At Vx d0d9d25d5c98, Apple M2 Pro, VX_DISPATCH_VERBOSE=1 shows no copy of the file: every
 // transfer gives "made a buffer of N bytes for a batch", Metal wrapping the mapping's own pages
 // at each wait, the first time and every later time. The transfer itself takes under 1 us. Over
 // two quiet runs, the round trip over 64 MiB took 1.6 to 3.5 ms against 0.2 to 0.8 ms over 1 KiB
