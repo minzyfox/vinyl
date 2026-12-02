@@ -333,6 +333,22 @@ pub fn type_name(t : i32) -> *const i8 {
   return "UNKNOWN";
 }
 
+// The role is taken as a parameter: the flat code generator declines a `match` on an enum read
+// from a `Vec` element, such as `self.columns.get_ref(i).role` (docs/FRICTION.md, F22).
+fn is_output_and_filter(role : ColumnRole) -> bool {
+  match role {
+    ColumnRole::OutputAndFilter() => {
+      return true;
+    }
+    ColumnRole::Output() => {
+      return false;
+    }
+    ColumnRole::FilterOnly() => {
+      return false;
+    }
+  }
+}
+
 fn role_name(role : ColumnRole) -> *const i8 {
   match role {
     ColumnRole::Output() => {
@@ -761,6 +777,43 @@ impl ScanPlan {
       engine: self.engine, columns: columns, output: output, predicate: self.predicate,
       row_groups: row_groups, num_rows: first_row, read_bytes: read_bytes
     };
+  }
+
+  // The rows of planned row groups `g0 .. g1`.
+  pub fn run_rows(self : &ScanPlan, g0 : i32, g1 : i32) -> i64 {
+    let mut rows : i64 = 0;
+    let mut g = g0;
+    while g < g1 {
+      rows += self.row_groups.get_ref(g).num_rows;
+      g += 1;
+    }
+    return rows;
+  }
+
+  // The rows of the largest of planned row groups `g0 .. g1`, 0 for an empty run.
+  pub fn largest_group(self : &ScanPlan, g0 : i32, g1 : i32) -> i64 {
+    let mut most : i64 = 0;
+    let mut g = g0;
+    while g < g1 {
+      let n = self.row_groups.get_ref(g).num_rows;
+      if n > most {
+        most = n;
+      }
+      g += 1;
+    }
+    return most;
+  }
+
+  // True when the plan has a filter whose column is also output.
+  pub fn filter_is_output(self : &ScanPlan) -> bool {
+    let mut i : i32 = 0;
+    while i < self.columns.len() {
+      if is_output_and_filter(self.columns.get_ref(i).role) {
+        return true;
+      }
+      i += 1;
+    }
+    return false;
   }
 
   // The plan, one fact per line. `explain` adds the engine line first.

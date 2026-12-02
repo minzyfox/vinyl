@@ -4,10 +4,9 @@ How a planned scan is delivered in parts, each part within a memory budget the c
 `batches(engine, memory_budget)` from [ARCHITECTURE.md](ARCHITECTURE.md#first-milestone-one-useful-scan-on-cpu-and-apple-gpu),
 step 4 of [ENGINES.md](ENGINES.md#order-of-work).
 
-Status: step 1 of the [order of work](#order-of-work) is built: a plan narrowed to a run of row
-groups, which both drivers read unchanged. `batches` itself is not built yet. `collect`
-([src/executor.vx](../src/executor.vx)) returns the whole scan as one batch, and both drivers
-read it from one work list ([src/work.vx](../src/work.vx)).
+Status: steps 1 and 2 of the [order of work](#order-of-work) are built: a plan narrowed to a run
+of row groups, and `batches` ([src/executor.vx](../src/executor.vx)) with both drivers' cost
+functions and `OverBudget`, tested on the CPU. The GPU driver's batches are tested in step 3.
 
 ## Decisions
 
@@ -52,6 +51,10 @@ loop {
   batch moved to the CPU inside the loop.
 - `budget` is in bytes (`u64`). There is no "no limit" value: a caller who wants one batch
   calls `collect`.
+- `Batches::smallest_budget()` is the cost of the most costly row group: the smallest budget
+  that reads the whole scan. It reads no page.
+- `Executor` gains `cost(&self, plan, g0, g1) -> u64`, each driver's count below. `next()`
+  extends a run while its rows stay below `2^31` and its cost stays within the budget.
 
 ## Batches and the drivers
 
@@ -65,7 +68,11 @@ groups its work list holds, so a batch is a work list made for a run of row grou
   count from the batch's first row. The GPU's page table builds each page's first output row
   from `first_row` (`page_table`, src/exec_gpu.vx), and output row 0 must be the batch's first
   row, so a view that kept the file's row numbers would index past its outputs.
-- The CPU driver keeps its per-row-group selections; nothing changes.
+- The CPU driver keeps its per-row-group selections. Two of its buffers now get their room
+  when they are made, so `cost` can count them: each row group's selection has room for the
+  row group's rows (`select_i32`, `select_f32_bits`), and an output filter column's values have
+  room for every row of the run (`filter_rows`). Before, both grew by doubling, and a `Vec`
+  that grows holds its old and new buffers at once.
 - The GPU driver transfers the view of the mapped file once per `run`. The transfer copies
   nothing (E1), so once per batch should cost little; this is measured in step 3 below, and if
   it is not small, the transfer moves into `Batches`.
@@ -80,16 +87,19 @@ the count and the allocations change together. For milestone 1 (required `INT32`
 |---|---|---|
 | Output columns | `4 · O · S` | `4 · O · S` |
 | Without a filter, `S = R` | as above | as above |
-| Filter: the mask or selection | `4 · S` (row numbers per row group) | `1 · R` (mask) `+ 4 · R` (block ranks) `+ 4 · S` (rows) |
+| Filter: the mask or selection | `4 · R` (each row group's selection has room for its rows) | `1 · R` (mask) `+ 4 · R` (block ranks) `+ 4 · S` (rows) `+ 16` for each block of 256 rows (counts and offsets, on the host and the device) |
 | Filter column, when it is also output | its values twice while the `Vec` is copied into its tensor: `+ 4 · R` | none: it is gathered like any column |
-| Decode scratch | one decoded chunk: `4 ·` the largest chunk's rows | the page table of each column: 12 bytes a page, on the host and again on the device |
+| Decode scratch | one decoded chunk: `4 ·` the largest chunk's rows | none counted (below) |
 
 `S` is not known before the filter runs, so admission takes `S = R`: the count is an upper
-bound, exact when nothing is filtered out. Not counted, and said so in the API: the file
-mapping (pages of the file that the system can drop and read again), the footer metadata,
-which is held for the whole scan, the batch's page list, which grows with its pages, not its
-values, and a batch once it is returned, which belongs to the caller. A host copy made by
-`to_host()` is the caller's.
+bound, exact when nothing is filtered out. Every GPU tensor has room for at least one value,
+so the GPU counts `R` as at least 1. Not counted, and said so in the API: the file mapping
+(pages of the file that the system can drop and read again), the footer metadata, which is
+held for the whole scan, the batch's page list and the GPU's page table of each column (12
+bytes a page, on the host and the device), which grow with the pages, not the values, and are
+not known until the pages are walked, and a batch once it is returned, which belongs to the
+caller. A host copy made by `to_host()` is the caller's. The counts are
+`CpuExecutor::cost` (src/exec_cpu.vx) and `GpuExecutor::cost` (src/exec_gpu.vx).
 
 The cut at `2^31 - 1` rows (`i32` lengths, FRICTION F3; GPU indices, ENGINES.md R8) applies
 to every batch, with or without a budget: a run never holds more rows than that.
@@ -121,15 +131,19 @@ pass of row groups before decoding it, so an error would come at the first chunk
 
 ## Over budget
 
-`OverBudget` is a new `ErrorKind`: the request was valid and the file is well formed, but one
-row group needs more than the budget. Its reason gives the row group and the bytes it needs, so
-the caller can retry with that budget. It is neither `Unsupported` nor `Malformed`; Polars
-keeps it apart for the same reason (`WouldOverAllocate`,
-[polars.md §2](references/polars.md#2-errors)).
+`OverBudget` is a new `ErrorKind` (code 9): the request was valid and the file is well formed,
+but one row group needs more than the budget. Its offset is the row group's first planned
+chunk. Its reason is a fixed text, as every `ParseError`'s is, so it cannot hold the bytes the
+row group needs; `smallest_budget()` gives the budget that reads the whole scan, and the caller
+can retry with it. It is neither `Unsupported` nor `Malformed`; Polars keeps it apart for the
+same reason (`WouldOverAllocate`, [polars.md §2](references/polars.md#2-errors)).
 
 Like a malformed page, it comes from the `next()` that reaches the row group, not from
 `batches()`. The cost needs only the metadata, so a caller that wants to refuse up front can
-compare the budget with the largest row group's cost, which `explain` can report.
+compare the budget with `smallest_budget()`.
+
+A row group of `2^31` rows or more fits no batch by its rows. When its cost is within the
+budget, it is run alone, and the driver refuses it as `Unsupported`, as `collect` does.
 
 Splitting a row group into row ranges (cuDF's output chunks, which skip into a page and stop
 after its last row) would remove most refusals for flat columns. It is later work, not needed
@@ -180,7 +194,15 @@ prefetch window or several batches in flight before they are measured; unordered
    column): the single runs' batches, concatenated, are `collect`'s, bit for bit, and a longer
    run's batch is the matching slice of its rows. With `first_row` left at the file's row
    numbers, the GPU test fails on its values, on Metal and with `VX_METAL=0`.
-2. `batches` and the CPU driver's cost function, with `OverBudget`, and the CPU tests.
+2. Done: `batches`, `Executor::cost` for both drivers, `smallest_budget` and `OverBudget`.
+   `tests/vx/batches.vx` checks on the CPU: concatenation against `collect` for four scans on
+   every fixture over a sweep of budgets (the smallest, the cost of each run from row group 0,
+   those plus one byte, and one that admits everything); packing, with the batch counts that
+   each budget must give on `multi_page_groups.parquet` (4, 2, 2 and 1); `OverBudget` one byte
+   below the smallest budget; a `for` loop. The failure point is checked through a test driver
+   that wraps the CPU driver: row group 2 over the budget, or failing in the driver, gives row
+   groups 0 and 1, correct, then the error, then `None`. The real malformed-page fixture still
+   needs the new variant above, which needs pyarrow to generate.
 3. The GPU driver's cost function and the GPU tests. Measure the transfer per batch.
 4. Docs: this file's status, ENGINES.md step 4, TODO.md ("Preserve row order", "Define owning
    column batches", `batches`), and DECODE.md's memory row.
