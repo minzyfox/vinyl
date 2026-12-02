@@ -343,7 +343,7 @@ The skip decodes nothing, so it is not comparable with pyarrow's full decode. Th
 the fields in the struct table and skips the rest (statistics, encoding stats), which pyarrow
 decodes too, so it does less work than pyarrow's; it takes 19.5 ms against pyarrow's 35 ms.
 With `Result` on every read, the skip was 3.6 times slower than pyarrow's decode. The cause is
-[F13](FRICTION.md#f13-a-result-with-a-large-error-type-is-slow-when-the-call-is-not-inlined)
+[F13](FRICTION.md#f13-fixed-a-result-with-a-large-error-type-was-slow-when-the-call-was-not-inlined)
 ([Vx#4138](https://github.com/vx-lang/Vx/issues/4138)): Vx passes `Result<_, ParseError>`
 through memory as a byte-array union, and LLVM does not split it into registers, even when the
 call is inlined.
@@ -373,7 +373,7 @@ struct decoders exist.
 | [F1](FRICTION.md#f1-fixed-a-result-whose-error-struct-has-an-option-field-left-the-flat-code-generator) (fixed) | `Result<_, ParseError>` stays on the flat code generator. Every test checks this. |
 | [F11](FRICTION.md#f11-fixed-assertfalse--failed-the-compile-also-on-a-branch-that-may-never-run) (fixed) | `assert` now works in error branches, but bad input returns a `ParseError`; `assert` is only for the parser's own invariants. |
 | [F12](FRICTION.md#f12-fixed-no-hexadecimal-integer-literals) (fixed) | Masks and magic numbers are hex literals. Type codes stay decimal, as the spec numbers them; tests build byte sequences with `hex("..")`. |
-| [F13](FRICTION.md#f13-a-result-with-a-large-error-type-is-slow-when-the-call-is-not-inlined) `Result` cost | The protocol layer uses sticky errors and `_status` byte reads, not a `Result` per read, and nested struct decoders return plain structs: 14.4 ms for the skip instead of 130 ms, and 19.5 ms for the decode instead of 45 ms. See [Measurements](#measurements). |
+| [F13](FRICTION.md#f13-fixed-a-result-with-a-large-error-type-was-slow-when-the-call-was-not-inlined) (fixed at `c764af261852`) | The protocol layer uses sticky errors and `_status` byte reads, not a `Result` per read, and nested struct decoders return plain structs: 14.4 ms for the skip instead of 130 ms, and 19.5 ms for the decode instead of 45 ms, measured before the fix. Since the fix, a large error costs what a small one does, but any `Result` from a call that is not inlined still costs about 3 times a plain value, in Rust too. Whether to keep the sticky reader is [FRICTION I1](FRICTION.md#i1-after-f13-do-sticky-errors-still-pay-for-themselves), to be settled on the wide footer. |
 | [F14](FRICTION.md#f14-a-const-cannot-be-private-to-its-file) private constants | Each constant has a name no other file uses. `src/support.vx` reads the enum constants of `src/metadata.vx` with no `pub`, which works only because a `const` is global. |
 
 New friction found while implementing goes into [FRICTION.md](FRICTION.md), with a reproducer.

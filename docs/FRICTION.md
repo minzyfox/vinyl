@@ -3,6 +3,8 @@
 Each entry is one thing in Vx that made the reader harder to write, slower, or less safe.
 Each entry records the original reproduction and the status at the pinned revision.
 Open items come first; resolved entries are archived under [FIXED](#fixed).
+[Investigations](#investigations) holds open questions about entries that are fixed or settled
+but not understood: what is left after the fix, and how Vx compares with Rust or Zig there.
 Historical measurements retain their original revision; they are not current benchmarks.
 
 Run a probe or a reproducer with the pinned compiler:
@@ -15,12 +17,13 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 
 ## Open items
 
-Rechecked at Vx `d0d9d25d5c98` (2026-12-01, 26 commits after `76d91b803741`). F5 is fixed
-(Vx PR #4411) and moves to [FIXED](#fixed). Vx#1341 (F7) was closed as complete; the two gaps F7
-still lists have no open issue. No commit touches `std/vec.vx`, `std/fs.vx`, `std/mmap.vx` or
-`core/slice.vx`, and every other reproducer and probe reports what its entry says. F22 is new
-at this revision, found while writing `batches`. F5 was fixed at `d0d9d25d5c98`, F15 at
-`8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
+Rechecked at Vx `c764af261852` (2026-12-02, 13 commits after `d0d9d25d5c98`). F13 is fixed
+(Vx PR #4263) and moves to [FIXED](#fixed): a `Result` with a 40-byte error now costs what a
+small one does, as in Rust. No other commit touches the code behind an open entry, and every
+other reproducer and probe reports what its entry says. [Investigations](#investigations) is
+new: open questions about fixed or settled entries, starting with whether the sticky errors
+that F13 led to still pay for themselves (I1). F13 was fixed at `c764af261852`, F5 at
+`d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 
 | Entry | Status at the pinned revision |
 |---|---|
@@ -30,7 +33,6 @@ at this revision, found while writing `batches`. F5 was fixed at `d0d9d25d5c98`,
 | F8: Bounded byte slices | Partly addressed: `core::slice::Slice<T>` and `Vec::slice` give a checked, borrowing view with an `i32` length; tasks may share one, and `Slice<u8>::find_byte` exists. `&[u8]` still does not parse. A struct cannot keep a `Slice` into bytes that its own owner holds, so `ByteReader` stays. Vx#534. |
 | F9: Shared `MAP_FAILED` helper | Partly addressed: `File::map` maps a whole file, returns `Result<Mapping, FileError>` and unmaps on drop. Raw `mmap` still has no failure helper, and the Vx#714 comments are stale. Vx#3547. |
 | F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator. A program that declares a bridge call of `std::fs` again now runs on both. Vx#3547. |
-| F13: `Result` with a large error type | A non-inlined call returning a `Result` with a 40-byte error costs about 11x a plain return (Rust: 3x, the same as a small `Result`); worked around in Vinyl with sticky errors (the Thrift skip went from 130 ms to 14.4 ms, the metadata decode from 45 ms to 19.5 ms). A `Box`ed error costs the same as a small one (41 ms against 136 ms). Vx#4138. |
 | F14: Private constants | A `const` is visible in every file, and `pub const` does not parse: two files cannot each have a private constant of one name (E6012). No Vx issue for constants. |
 | F16: A `match` value from a binding's field | A `let n = match o { Some(d) => { d.count } None => { return -1; } }` fails code generation on both code generators. Naming the type compiles, but the flat code generator still declines it. Worked around by giving the whole binding and reading the field after the `match`. Related to Vx#2814. |
 | F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). Vx#4264. |
@@ -298,90 +300,6 @@ at this revision, found while writing `batches`. F5 was fixed at `d0d9d25d5c98`,
   new bridge call in `std` otherwise breaks programs that declared it before.
 - **Issue:** [Vx#3547](https://github.com/vx-lang/Vx/issues/3547), open. It covers F9 and F10.
 
-### F13. A `Result` with a large error type is slow when the call is not inlined
-
-- **Revision:** `f6870935d3d7`, Apple M4 Pro, `-O3`.
-- **Reproducer:** `probes/result_hot_loop.vx` (`scripts/vxc -O3 --run`). The same 20 million
-  byte reads through a recursive (so not inlined) method that returns the value,
-  `Result<u64, i32>`, or `Result<u64, BigError>`, where `BigError` has the shape of
-  `ParseError` (40 bytes: a kind, an offset, two `Option<i32>` and a pointer), each through
-  `?`. Medians of 5 runs, in milliseconds; all sums agree:
-
-  | Return type | Time |
-  |---|---|
-  | `u64` | 12 |
-  | `Result<u64, i32>` | 41 |
-  | `Result<u64, BigError>` | 136 |
-
-- **Rechecked at `d0d9d25d5c98`:** unchanged: 12, 40, 134 and 40 ms (`Box`), medians of 5
-  runs; the sums agree.
-- **Rechecked at `76d91b803741`:** unchanged: 12, 43, 136 and 41 ms (`Box`), one run of
-  `scripts/probe.sh`.
-- **Rechecked at `8b955de6e2e5`:** unchanged: 12, 42, 138 and 41 ms (`Box`), medians of 5 runs.
-  Vx PR #4292 lets LLVM inline `Box::new`; the boxed case stays at the cost of a small error.
-- **Rechecked at `b7c41ef05dfb`:** unchanged: 13, 41 and 136 ms. The probe now also returns
-  `Result<u64, Box<BigError>>`, the same error behind a pointer: 41 ms, the cost of a small
-  error. Medians of 5 runs; all four sums agree on both code generators. Vx PR #4220
-  (`Box::get`, `get_mut` and `into_inner`) lets code read a boxed error with no `unsafe`.
-- **Rechecked at `c1c1398dd8ad`:** unchanged. Medians of 5 runs: 12, 40 and 133 ms, the
-  same as `f6870935d3d7` measured side by side. The reader measurements below are with
-  `Result` on every read; the reader now uses the workaround.
-- **In the reader:** `benchmarks/thrift_footer_speed.vx` skips the 7.1 MB footer that
-  `scripts/generate-wide-footer.py` writes (100 row groups x 1,000 columns) in 130 ms, 54 MB/s.
-  pyarrow 26.0.1's `read_metadata` reads the file and decodes the same footer in 36 ms. A scratch
-  copy of the skip that keeps a sticky error flag in the reader and returns plain integers
-  (with slightly fewer checks) skips it in 10 ms. At `c1c1398dd8ad`, the reader with sticky
-  errors and every check skips it in 14.4 ms; the `Result` version still takes 130 ms.
-- **Cause, from the IR:** a `Result<T, ParseError>` is lowered to `{ i32, { i64, [32 x i8] } }`,
-  a tag and a byte-array union. After `opt -O3`, the recursive `CompactReader::skip_value` keeps
-  195 `alloca`s, so the payload stays in stack memory rather than registers; LLVM's SROA pass
-  does not split it, but why has not been traced. Each `?` also adds a "no match arm produced a
-  value" abort path.
-- **In Rust:** `probes/result_hot_loop.rs` is the same probe in Rust (rustc 1.94.0,
-  `-C opt-level=3`, same machine). Medians of 5 runs, in milliseconds, next to Vx:
-
-  | Return type | Rust | Vx |
-  |---|---|---|
-  | `u64` | 12 | 12 |
-  | `Result<u64, i32>` | 40 | 41 |
-  | `Result<u64, BigError>` (40 bytes in both) | 40 | 136 |
-  | `Result<u64, Box<BigError>>` | 40 | 41 (at `b7c41ef05dfb`) |
-
-  A small `Result` costs the same in both, about 3x a plain return: the caller checks the tag
-  after every call. Only the large error is slower in Vx; in Rust its size does not change the
-  time of the success path.
-- **Why Rust does not pay it, from rustc's IR:** Rust also returns the 40-byte `Result` through
-  memory. The caller passes a pointer to a 40-byte slot (`sret`, as C returns a large struct),
-  and the callee is left with one `alloca`. On success it writes only the tag and the `u64`, as
-  two typed stores; the other 32 bytes are written only on the error path. So going through
-  memory is not the cost. Vx's 195 `alloca`s and untyped 32-byte payload suggest that it copies
-  the whole value on every return and every `?`. Which lowering step makes those copies has not
-  been traced.
-- **Rust practice for large errors:** keep the error small, often a `Box<E>` or a
-  pointer-sized error such as `anyhow::Error`; Clippy's `result_large_err` lint warns from 128
-  bytes. As the table shows, rustc does not need this for speed here.
-- **Expected:** a `Result` lowered as Rust lowers it: the success path writes only the tag and
-  the value, so a large error type costs nothing until an error happens, and `?` costs a
-  compare and a branch.
-- **Boxing the error in Vinyl:** a `Box<ParseError>` would make each failed read allocate,
-  and the success path would still check the tag after every call. The sticky reader stays
-  faster (14.4 ms). `Box` is an option for the struct-level decoders, which still return a
-  `Result`; this has not been measured in the reader.
-- **What a fix gives Vinyl:** the probe's large-error case would drop from 136 ms to about
-  40 ms. The per-call tag check remains, in Rust as well, so the sticky-error reader (14.4 ms
-  on the wide footer) stays faster than per-value `Result` either way.
-- **Workaround (applied in `src/thrift.vx`):** keep `Result` at struct boundaries and out of
-  per-value reads: a reader with a sticky error (the first error is stored in the reader, later
-  reads return 0 and stop every loop). An inlined call is not enough: LLVM keeps an inlined
-  `Result` in stack memory too, so `ByteReader` has `_status` forms of `read_u8`, `skip` and
-  `read_uleb128` that report failure in a code. See [THRIFT.md](THRIFT.md#measurements).
-- **In the metadata decoders** (`src/metadata.vx`): the same cost per struct. With a
-  `Result<ColumnMetaData, ParseError>` (and the other nested structs) returned from each
-  decoder, and two small `Vec`s per column chunk, the wide footer took 45 ms to decode; with
-  nested decoders that report to the sticky reader and return plain structs, and no allocation
-  per chunk, 19.5 ms. Only the two public entry points return a `Result`.
-- **Issue:** [Vx#4138](https://github.com/vx-lang/Vx/issues/4138), open.
-
 ### F14. A `const` cannot be private to its file
 
 - **Revision:** `c1c1398dd8ad`, found while writing `src/metadata.vx`; rechecked unchanged at
@@ -598,7 +516,121 @@ at this revision, found while writing `batches`. F5 was fixed at `d0d9d25d5c98`,
 - **Suggested change:** in the flat `match`, load the tag whenever the lowered subject is a
   pointer to a payload-free enum, whatever the AST type says.
 
+## Investigations
+
+Questions about entries that are fixed or settled, where the fix leaves something unexplained
+or a decision rests on an old measurement. Each one says what is measured, what is not known,
+how Rust or Zig does it, and what would settle it. None of them blocks the reader. An answer
+moves into the entry it belongs to; a new gap in Vx becomes an open item.
+
+Rust numbers are from `rustc 1.94.0` at `-C opt-level=3` on the same Apple M4 Pro. This shell
+runs under Rosetta, so Rust programs are built and run with `arch -arm64`. No Zig is installed
+here; the Zig comparisons say what to run.
+
+### I1. After F13: do sticky errors still pay for themselves?
+
+- **Measured** at Vx `c764af261852`, medians of 5 runs of `probes/result_hot_loop.vx` and its
+  Rust twin `probes/result_hot_loop.rs` (20 million reads through a method that is not inlined):
+
+  | Return type | Vx | Rust |
+  |---|---|---|
+  | `u64` | 12 ms | 12 ms |
+  | `Result<u64, i32>` | 40 ms | 40 ms |
+  | `Result<u64, BigError>` (40 bytes, the shape of `ParseError`) | 40 ms | 41 ms |
+  | `Result<u64, Box<BigError>>` | 40 ms | 40 ms |
+
+  Vx now matches Rust in every row. Before the fix the 40-byte row was 134 ms.
+- **Not known:** whether the protocol layer's sticky errors (THRIFT.md, "Decision") still earn
+  their cost in clarity. A `Result` from a call that is not inlined costs about 3.3 times a
+  plain value in both languages, so the gap that remains is the shape of the probe, not Vx.
+  But the Thrift skip went from 130 ms to 14.4 ms, and F13 was only part of that; the rest
+  came from the `_status` forms of `ByteReader`'s reads. How much of the 14.4 ms a `Result`
+  per read would give back at `c764af261852` is not measured.
+- **Rust and Zig:** the Rust `thrift` crate's protocol readers return a `thrift::Result` per read;
+  how much of that cost inlining removes in parquet-rs has not been measured here. Zig's error
+  unions carry only an error code, a `u16`; a payload such as an offset travels through a separate
+  diagnostics value, which is close to Vinyl's sticky reader. A Zig version of the probe with `!u64`
+  would show the cost of that shape.
+- **Would settle it:** THRIFT.md's wide-footer benchmark (`benchmarks/thrift_footer_speed.vx`)
+  with a `Result`-per-read variant of the skip, at the pinned revision. The footer comes from
+  `scripts/generate-wide-footer.py`, which needs pyarrow.
+
+### I2. After F5: where does the CPU decode spend its time?
+
+- **Measured** at `c764af261852`: `benchmarks/decode_speed.vx` decodes 64 MiB of `PLAIN` INT32
+  in 8 ms against 1 ms for a plain copy of the same bytes. `decode_spans` with `for` loops in
+  place of `while` takes the same 8 ms, so F5's fix costs nothing here and the loop is not the
+  difference. E1 suggested that most of the time is allocating and zeroing the output.
+- **Not known:** how the 7 ms divide between `Vec::zeroed` (a 64 MiB allocation and fill),
+  page faults on the output, and the per-value `plain_i32_at` reads; and whether those reads
+  vectorize.
+- **Rust and Zig:** the Rust form is `bytes.chunks_exact(4).map(|c|
+  i32::from_le_bytes(c.try_into().unwrap()))` into a `Vec::with_capacity`, which writes each value
+  once with no zero fill; Zig's `std.mem.bytesAsSlice(i32, bytes)` on a little-endian machine is a
+  view with no copy at all, when the bytes are 4-byte aligned. Both would bound what Vx could reach.
+- **Would settle it:** a Rust `decode_speed.rs` beside the Vx benchmark, and the Vx benchmark
+  split into allocation, fill and decode, with the optimized IR of the decode loop checked for
+  vector loads as F5's probe does.
+
+### I3. After F2: what does a checked `Vec` access cost its caller?
+
+- **Measured** at `c1c1398dd8ad` (F2): `get` and `set` cost the same as a raw pointer in a
+  counted loop, and the loop vectorizes. Vx's fix moved the failure message out of line, but
+  each `panic` still costs its caller about 9 calls (F2, "Fix").
+- **Not known:** whether those calls matter where a loop does not vectorize, for example a
+  `get` inside a branchy decoder: the code they add can push a caller past LLVM's inlining
+  threshold, which is how F2 started.
+- **Rust and Zig:** Rust's `v[i]` calls one `#[cold]` function, `panic_bounds_check`, with the
+  index, the length and a static location. Zig's safety check calls one `panic` with a message
+  in safe builds, and nothing in `ReleaseFast`.
+- **Would settle it:** the instructions and calls per checked access in the optimized IR of a
+  small function, in Vx and in Rust.
+
+### I4. The GPU's view of the mapped file
+
+- **Measured** at `d0d9d25d5c98` (`probes/engines/view_per_batch.vx`, BATCHES.md step 3): a
+  view made from a `*const u8` and passed to `transfer` by reference is read in place every
+  time; Metal wraps the mapping's pages at each wait, about 1.5 to 3 ms over 64 MiB. A view
+  moved into `transfer` takes `vx_metal_map_copy`, which maps a read-only file with no copy
+  the first time only (E1, "map 0"): Vx records the pages it gave and never gives them again,
+  even after that tensor is freed (`runtime/metal_dispatch.mm`, `FileCopy::given`).
+- **Not known:** whether never giving pages back is intended (two live tensors over the same
+  file pages must not alias, but a freed one no longer counts); and whether wrapping only the
+  pages of a batch's row groups, in place of the whole file at every wait, is worth it on a
+  large file. TODO.md lists the second.
+- **Rust and Zig:** neither has a GPU path in its standard library. With `metal-rs`, the same
+  choice is `newBufferWithBytesNoCopy` once per mapping, kept for the life of the mapping,
+  which is what a view kept across batches would give.
+- **Would settle it:** a reproducer that moves a view of the same pages twice, the first
+  tensor freed before the second transfer, for a Vx issue if the copy is not intended; and
+  `view_per_batch` over a file of several GiB, whole file against a window per batch.
+
+### I5. After Vx#1341: reading into part of a buffer
+
+- **Settled:** Vx#1341 closed as complete (F7). `File::read` takes a whole `Vec<u8>` and writes
+  from its start, so a loop that fills a buffer in parts reads into a scratch `Vec` and copies
+  (`LocalFile::read_range`, src/input.vx). There is no `read_exact`.
+- **Not known:** whether a writable slice can be written in the library, as `Slice<T>` is:
+  `SliceMut<T> { ptr : *mut T, len : i32, borrows : PhantomData<&mut T> }`, made by
+  `Vec::slice_mut(&mut self, from, to)`. It is safe only if the checker treats
+  `PhantomData<&mut T>` as an exclusive borrow of the `Vec`, which nothing in Vinyl has tested.
+- **Rust and Zig:** Rust's `read(&mut buf[filled..])` and `read_exact` write into the tail in
+  place; Zig's `file.read(buf[filled..])` and `readAll` do the same with a slice, which in Zig
+  carries no borrow at all.
+- **Would settle it:** a reproducer that tries to read the `Vec` while a `SliceMut` of it is
+  alive; if the checker refuses it, a Vx issue for `read` into a writable slice and
+  `read_exact`.
+
 ## Verification notes
+
+Built the pinned compiler (`c764af261852`, 2026-12-02, 13 commits after `d0d9d25d5c98`) in the
+shared snapshot. `scripts/test-all.sh` (60 Vx test runs, none off the flat path, and the
+corpus walk), `scripts/test-gpu.sh` (30 of 30), `scripts/probe.sh`,
+`scripts/probe-file-input.sh` and every reproducer, on both code generators with the flags its
+header gives, ran. The F13 probe was timed against its Rust twin. The Python fixture tests did
+not run: no Python with pyarrow 26.0.1 on this machine. One change in Vinyl: `decode_spans`
+(src/decode.vx) uses `for` loops, as F5's fix allows; `benchmarks/decode_speed.vx` is unchanged
+at 8 ms for 64 MiB.
 
 Built the pinned compiler (`d0d9d25d5c98`, 2026-12-01, 26 commits after `76d91b803741`) in the
 shared snapshot (`$VX_SNAPSHOT/build.sh`). `scripts/test-all.sh` ran the Vx tests and the corpus
@@ -871,6 +903,106 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
   `0b1010_1010u8` and `1_000_000` parse. A prefixed literal is an integer: a fraction, a
   float suffix or a digit outside its base is a parse error. An out-of-range literal is
   E3045 at its line and column, named as written (`0x1FF`).
+
+### F13. Fixed: a `Result` with a large error type was slow when the call was not inlined
+
+- **Revision:** `f6870935d3d7`, Apple M4 Pro, `-O3`.
+- **Reproducer:** `probes/result_hot_loop.vx` (`scripts/vxc -O3 --run`). The same 20 million
+  byte reads through a recursive (so not inlined) method that returns the value,
+  `Result<u64, i32>`, or `Result<u64, BigError>`, where `BigError` has the shape of
+  `ParseError` (40 bytes: a kind, an offset, two `Option<i32>` and a pointer), each through
+  `?`. Medians of 5 runs, in milliseconds; all sums agree:
+
+  | Return type | Time |
+  |---|---|
+  | `u64` | 12 |
+  | `Result<u64, i32>` | 41 |
+  | `Result<u64, BigError>` | 136 |
+
+- **Verified fixed at `c764af261852`:** medians of 5 runs of the same probe, with its Rust twin
+  run side by side (rustc 1.94.0, `-C opt-level=3`); all sums agree:
+
+  | Return type | Vx | Rust |
+  |---|---|---|
+  | `u64` | 12 | 12 |
+  | `Result<u64, i32>` | 40 | 40 |
+  | `Result<u64, BigError>` | 40 | 41 |
+  | `Result<u64, Box<BigError>>` | 40 | 40 |
+
+  The large error now costs what a small one does, as in Rust. Whether the reader's sticky
+  errors still pay for themselves is [I1](#i1-after-f13-do-sticky-errors-still-pay-for-themselves).
+  The IR below (195 `alloca`s) was not rechecked.
+- **Fix:** [Vx PR #4263](https://github.com/vx-lang/Vx/pull/4263) (`c764af26`), "store the rest
+  of an enum payload slot as words, not bytes". It was merged on 2026-12-02 into
+  `vx-lang/Vx`, one commit ahead of the fork that `~/dev/vx` fetched from.
+- **Rechecked at `d0d9d25d5c98`:** unchanged: 12, 40, 134 and 40 ms (`Box`), medians of 5
+  runs; the sums agree.
+- **Rechecked at `76d91b803741`:** unchanged: 12, 43, 136 and 41 ms (`Box`), one run of
+  `scripts/probe.sh`.
+- **Rechecked at `8b955de6e2e5`:** unchanged: 12, 42, 138 and 41 ms (`Box`), medians of 5 runs.
+  Vx PR #4292 lets LLVM inline `Box::new`; the boxed case stays at the cost of a small error.
+- **Rechecked at `b7c41ef05dfb`:** unchanged: 13, 41 and 136 ms. The probe now also returns
+  `Result<u64, Box<BigError>>`, the same error behind a pointer: 41 ms, the cost of a small
+  error. Medians of 5 runs; all four sums agree on both code generators. Vx PR #4220
+  (`Box::get`, `get_mut` and `into_inner`) lets code read a boxed error with no `unsafe`.
+- **Rechecked at `c1c1398dd8ad`:** unchanged. Medians of 5 runs: 12, 40 and 133 ms, the
+  same as `f6870935d3d7` measured side by side. The reader measurements below are with
+  `Result` on every read; the reader now uses the workaround.
+- **In the reader:** `benchmarks/thrift_footer_speed.vx` skips the 7.1 MB footer that
+  `scripts/generate-wide-footer.py` writes (100 row groups x 1,000 columns) in 130 ms, 54 MB/s.
+  pyarrow 26.0.1's `read_metadata` reads the file and decodes the same footer in 36 ms. A scratch
+  copy of the skip that keeps a sticky error flag in the reader and returns plain integers
+  (with slightly fewer checks) skips it in 10 ms. At `c1c1398dd8ad`, the reader with sticky
+  errors and every check skips it in 14.4 ms; the `Result` version still takes 130 ms.
+- **Cause, from the IR:** a `Result<T, ParseError>` is lowered to `{ i32, { i64, [32 x i8] } }`,
+  a tag and a byte-array union. After `opt -O3`, the recursive `CompactReader::skip_value` keeps
+  195 `alloca`s, so the payload stays in stack memory rather than registers; LLVM's SROA pass
+  does not split it, but why has not been traced. Each `?` also adds a "no match arm produced a
+  value" abort path.
+- **In Rust:** `probes/result_hot_loop.rs` is the same probe in Rust (rustc 1.94.0,
+  `-C opt-level=3`, same machine). Medians of 5 runs, in milliseconds, next to Vx:
+
+  | Return type | Rust | Vx |
+  |---|---|---|
+  | `u64` | 12 | 12 |
+  | `Result<u64, i32>` | 40 | 41 |
+  | `Result<u64, BigError>` (40 bytes in both) | 40 | 136 |
+  | `Result<u64, Box<BigError>>` | 40 | 41 (at `b7c41ef05dfb`) |
+
+  A small `Result` costs the same in both, about 3x a plain return: the caller checks the tag
+  after every call. Only the large error is slower in Vx; in Rust its size does not change the
+  time of the success path.
+- **Why Rust does not pay it, from rustc's IR:** Rust also returns the 40-byte `Result` through
+  memory. The caller passes a pointer to a 40-byte slot (`sret`, as C returns a large struct),
+  and the callee is left with one `alloca`. On success it writes only the tag and the `u64`, as
+  two typed stores; the other 32 bytes are written only on the error path. So going through
+  memory is not the cost. Vx's 195 `alloca`s and untyped 32-byte payload suggest that it copies
+  the whole value on every return and every `?`. Which lowering step makes those copies has not
+  been traced.
+- **Rust practice for large errors:** keep the error small, often a `Box<E>` or a
+  pointer-sized error such as `anyhow::Error`; Clippy's `result_large_err` lint warns from 128
+  bytes. As the table shows, rustc does not need this for speed here.
+- **Expected:** a `Result` lowered as Rust lowers it: the success path writes only the tag and
+  the value, so a large error type costs nothing until an error happens, and `?` costs a
+  compare and a branch.
+- **Boxing the error in Vinyl:** a `Box<ParseError>` would make each failed read allocate,
+  and the success path would still check the tag after every call. The sticky reader stays
+  faster (14.4 ms). `Box` is an option for the struct-level decoders, which still return a
+  `Result`; this has not been measured in the reader.
+- **What a fix gives Vinyl:** the probe's large-error case would drop from 136 ms to about
+  40 ms. The per-call tag check remains, in Rust as well, so the sticky-error reader (14.4 ms
+  on the wide footer) stays faster than per-value `Result` either way.
+- **Former workaround, kept as the design (`src/thrift.vx`):** keep `Result` at struct boundaries
+  and out of per-value reads: a reader with a sticky error (the first error is stored in the reader,
+  later reads return 0 and stop every loop). An inlined call is not enough: LLVM keeps an inlined
+  `Result` in stack memory too, so `ByteReader` has `_status` forms of `read_u8`, `skip` and
+  `read_uleb128` that report failure in a code. See [THRIFT.md](THRIFT.md#measurements).
+- **In the metadata decoders** (`src/metadata.vx`): the same cost per struct. With a
+  `Result<ColumnMetaData, ParseError>` (and the other nested structs) returned from each
+  decoder, and two small `Vec`s per column chunk, the wide footer took 45 ms to decode; with
+  nested decoders that report to the sticky reader and return plain structs, and no allocation
+  per chunk, 19.5 ms. Only the two public entry points return a `Result`.
+- **Issue:** [Vx#4138](https://github.com/vx-lang/Vx/issues/4138), closed by the fix.
 
 ### F15. Fixed: a direct import did not win over a name seen through another import
 
