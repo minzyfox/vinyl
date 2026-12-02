@@ -179,10 +179,8 @@ pub fn decode_spans(bytes : &Tensor<u8, [?]>, base : u64, spans : &Vec<PageSpan>
     while p < spans.len() {
       let s = spans.get_ref(p);
       let at = (s.body_offset - base) as i64;
-      let mut i : i32 = 0;
-      while i < s.num_values {
+      for i in 0..s.num_values {
         out[s.first_value + i] = plain_i32_at(bytes, at, i as i64);
-        i += 1;
       }
       p += 1;
     }
@@ -193,10 +191,8 @@ pub fn decode_spans(bytes : &Tensor<u8, [?]>, base : u64, spans : &Vec<PageSpan>
   while p < spans.len() {
     let s = spans.get_ref(p);
     let at = (s.body_offset - base) as i64;
-    let mut i : i32 = 0;
-    while i < s.num_values {
+    for i in 0..s.num_values {
       out[s.first_value + i] = plain_u32_at(bytes, at, i as i64);
-      i += 1;
     }
     p += 1;
   }

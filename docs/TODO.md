@@ -160,7 +160,7 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
         returning `Ok`, so a forgotten check cannot produce a wrong successful result. Keep
         `Result` at struct boundaries. Why: a `Result<_, ParseError>` on every non-inlined
         read costs about 11x a plain return in Vx, where Rust pays nothing extra for a large
-        error ([F13](FRICTION.md#f13-a-result-with-a-large-error-type-is-slow-when-the-call-is-not-inlined));
+        error ([F13](FRICTION.md#f13-fixed-a-result-with-a-large-error-type-was-slow-when-the-call-was-not-inlined));
         a scratch sticky skip took 10 ms instead of 130 ms. Done when the existing tests pass
         unchanged in what they check, and the wide-footer skip is remeasured and recorded.
         Done: every test passes with the same checks and the same mutation outcomes, and the
