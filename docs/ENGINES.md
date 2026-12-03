@@ -83,6 +83,7 @@ Each one is the single definition of a meaning. A driver calls it for value `i`.
 | `plain_i32_at(bytes, at, i)` / `plain_u32_at` | the little-endian word of value `i` of a page | 1 |
 | `i32_matches(v, op, c)` | `v op c` as signed integers | 1 |
 | `f32_bits_matches(bits, op, c)` | IEEE `op` on encoded bits (`f32_bits_*`): NaN is unordered, -0 == +0 | 1 |
+| `key_in(key, lo, span, invert)`, `i32_key`, `f32_key` | the two above, with the range prepared once per scan by `i32_range` or `f32_bits_range`: what the CPU driver runs (DECODE.md, step 2) | 1 |
 | `plain_i64_at`, `plain_f64_at`, `bool_at` | INT64, DOUBLE, BOOLEAN | 2 |
 | `rle_bitpacked_*`, `dictionary_index_at` | levels and dictionary indices | 2 |
 | `delta_*`, `byte_array_*` | strings and delta encodings | 4 |

@@ -41,6 +41,7 @@ that F13 led to still pay for themselves (I1). F13 was fixed at `c764af261852`, 
 | F20: A view of a pointer from `?` | `tensor_view_1d` of a pointer that `?` took from a `Result`, passed on but never indexed where it is made, becomes a view of `f32` on the flat code generator. Its MLIR fails to parse and the whole program falls back to the AST code generator. Worked around by naming the pointer's type. Vx#4396. |
 | F21: Contracts: struct invariants and a search loop | A struct's value `invariant` is accepted but not enforced (Vx#3818 plans it). The prover does not prove the bounds invariant of a binary-search-shaped loop, even with a step of 1. Vinyl puts no contract on either (ENGINES.md, R10). |
 | F22: A `match` on an enum from a `Vec` element | `match v.get_ref(i).role { .. }`, also through a local copy, is declined by the flat code generator, and the program falls back to the AST code generator. Worked around by passing the value to a function that matches its parameter. No Vx issue yet. |
+| F23: A `pub` function of an executable keeps external linkage | Every function but `main` is `hidden`, so LLVM does not inline a large one with several callers, and keeps a copy of each one it inlined everywhere. `f32_bits_matches` in the CPU filter's loop cost 1.6 times what it costs with internal linkage, which matches Rust. The CPU driver no longer calls it there. Vx#3937 plans internal linkage for private functions only. |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices
 
@@ -107,6 +108,14 @@ that F13 led to still pay for themselves (I1). F13 was fixed at `c764af261852`, 
   true and the other five predicates are false); signed zeros compare equal.
   Integer sign/magnitude ordering handles normal and subnormal values and infinities.
   Functions are pure and callable on `Topology::Any` (CPU and device).
+- **Cost on the CPU, and the form the drivers run:** chosen by the operator at each value, these
+  branchy predicates made the CPU filter 6 times slower than the hardware `<` (365 against 61
+  ms over 128,000,000 values, `probes/filter_select.vx`, Apple M2 Pro), partly because the
+  loop called `f32_bits_matches` instead of inlining it (F23). The CPU driver now compares
+  integer keys against a range prepared once per scan (`f32_bits_range` and `key_in` in
+  src/compare.vx; DECODE.md, step 2): 93 ms, still with no floating-point operation, so the
+  workaround holds on Metal. The predicates here remain the definition the ranges are tested
+  against.
 - **Usage:** compile with `--package vinyl=src`, import `vinyl::float_compare`, and
   call, for example, `f32_bits_gt(value_bits, constant_bits)`. Preserve encoded bits
   before arithmetic; these helpers cannot recover values already flushed to zero.
@@ -515,6 +524,52 @@ that F13 led to still pay for themselves (I1). F13 was fixed at `c764af261852`, 
   on an enum, and `get_ref` found only other shapes (Vx#4153 and Vx#2814, closed and open).
 - **Suggested change:** in the flat `match`, load the tag whenever the lowered subject is a
   pointer to a payload-free enum, whatever the AST type says.
+
+### F23. A `pub` function of an executable keeps external linkage, which blocks inlining
+
+- **Revision / hardware:** `c764af261852`, Apple M2 Pro, found while tracing the CPU filter
+  (BENCHMARKS.md).
+- **Reproducer:** `probes/filter_select.vx`, the `bits` way: `f32_bits_matches(v, op, c)` in a
+  loop over 128,000,000 values, with `op` from the command line. To see the call and the effect
+  of the linkage (LLVM tools on `PATH`):
+
+  ```sh
+  scripts/vxc -O3 --package vinyl=src --emit-llvm probes/filter_select.vx > /tmp/p.mlir
+  mlir-translate --mlir-to-llvmir /tmp/p.mlir > /tmp/p.ll
+  sed -E 's/^define hidden /define internal /' /tmp/p.ll > /tmp/p-int.ll
+  for f in p p-int; do
+    opt '-passes=default<O3>' -mtriple=arm64-apple-macosx -mcpu=apple-m1 -S /tmp/$f.ll -o /tmp/$f-opt.ll
+    clang -O3 -mcpu=apple-m1 /tmp/$f-opt.ll "$(scripts/vx-dir.sh)/target/release/libvx_std_core.a" -o /tmp/$f
+  done
+  /tmp/p lt; /tmp/p-int lt
+  ```
+
+- **Expected:** a whole program is one module, so LLVM may treat a function that only the
+  program calls as its own, as rustc's crate-local functions are: inline it where that pays,
+  and drop its body when no call is left.
+- **Actual:** every function but `main` and the `extern` ones is `define hidden` (abi.md,
+  section 4). After `-O3`, `f32_bits_matches` holds its six predicates and `f32_bits_cmp` six
+  times inlined, 155 lines, and the loop calls it once per value; `f32_bits_lt` and the others
+  are still defined, though nothing calls them. With only the linkage changed to `internal`,
+  the loop has no call and the unused bodies are gone. Medians of 5, same IR otherwise:
+
+  | `bits` way | `hidden` | `internal` | Rust 1.94, `-C opt-level=3` |
+  |---|---|---|---|
+  | `lt`, `c = 1` | 393 ms | 242 ms | 240 ms |
+  | `eq`, `c = 1` | 338 ms | 222 ms | 137 ms |
+
+  The range form, small enough to inline either way, takes 93 ms in all three. `eq` stays
+  slower than in Rust with internal linkage; that gap was not traced.
+- **Workaround:** the CPU driver no longer calls `f32_bits_matches` in a loop: it calls
+  `key_in`, a few instructions (DECODE.md, step 2). Keep any element function that a hot loop
+  calls small, or call it from one place. The GPU's kernels are compiled apart (MSL) and are not
+  affected.
+- **Issue:** Vx#3937 plans internal linkage for a private function. `f32_bits_matches` is `pub`,
+  called from other files, so that would not cover it. Searches for linkage, internal linkage,
+  hidden visibility and dead functions found only Vx#3937, Vx#3321 (a private function's global
+  symbol) and Vx#3434 (two objects in one library). Vx#4293 (LTO with the runtime) is related.
+- **Suggested change:** when vxc builds an executable from one module, give every function but
+  `main`, the `extern` ones and those a kernel or the runtime calls by name internal linkage.
 
 ## Investigations
 

@@ -1,0 +1,290 @@
+// Probe: where the CPU driver's filter spends its time (docs/BENCHMARKS.md, "Filtered reads on
+// the CPU are slow"). It selects the rows of 16 groups of 8,000,000 FLOAT values where
+// `value op c`, as `select_f32_bits` in src/exec_cpu.vx does for one row group. The operator
+// comes from the command line, as the driver's comes from the scan, so the compiler cannot fold
+// it into the loop. The ways:
+//
+//   bits   `f32_bits_matches(v, op, c)`: the operator chosen at each value among six branchy
+//          predicates over the bits (the definition, and the CPU driver's comparison before this probe)
+//   table  `table_matches(v, op, c)`: the order of two values from keys whose unsigned order is
+//          theirs, without a branch, and the answer for `op` read from a bit table
+//   flat   `table`, writing every row's number and advancing by the match (no branch)
+//   range  `key_in(f32_key(v), ..)` against `f32_bits_range(op, c)`, prepared once: what the CPU
+//          driver runs now (src/compare.vx)
+//   float  `f32::from_bits(v) < f32::from_bits(c)`, the hardware comparison, operator fixed:
+//          the floor. It cannot be the shared definition, as Metal flushes subnormals (F6).
+//
+// The values are spread over [0, 100) as in scripts/generate-scan-file.py, so `c = 1` keeps
+// about 1% of the rows and `c = 50` about half. Each line is the median of 5 runs over all 16
+// groups, and every way must select the same rows. `table` and `range` are checked against `bits` on every
+// pair of a set of edge values (zeros, subnormals, infinities, NaNs) for every operator code.
+//
+//   scripts/vxc -O3 --package vinyl=src --run probes/filter_select.vx -- lt
+import core::num;
+import std::string;
+import std::time;
+import std::vec;
+import vinyl::compare;
+import vinyl::float_compare;
+
+const GROUP : i32 = 8000000;
+const GROUPS : i32 = 16;
+
+fn us(t : &Instant) -> i64 {
+  return (t.elapsed().as_nanos() / 1000u64) as i64;
+}
+
+fn median5(a : &mut Vec<i64>) -> i64 {
+  let mut i : i32 = 0;
+  while i < 5 {
+    let mut j : i32 = i + 1;
+    while j < 5 {
+      if a.get(j) < a.get(i) {
+        let t = a.get(i);
+        a.set(i, a.get(j));
+        a.set(j, t);
+      }
+      j += 1;
+    }
+    i += 1;
+  }
+  return a.get(2);
+}
+
+// A key whose unsigned order is the order of FLOAT values: the sign bit flipped for a positive
+// value, every bit for a negative one. -0 is taken as +0 first, so the two zeros share a key.
+fn order_key(x : u32) -> u32 {
+  let z = if (x & 0x7FFF_FFFFu32) == 0u32 { 0u32 } else { x };
+  return z ^ ((((z as i32) >> 31) as u32) | 0x8000_0000u32);
+}
+
+// For each operator, 4 bits: whether it holds when `a` is below, equal to, above, or unordered
+// with `b` (bits 0 to 3). EQ 0x2, NE 0xD, LT 0x1, LE 0x3, GT 0x4, GE 0x6, from OP_EQ up.
+const OP_TABLE : u32 = 0x0064_31D2u32;
+
+fn table_matches(a : u32, op : i32, b : u32) -> bool {
+  let am = a & 0x7FFF_FFFFu32;
+  let bm = b & 0x7FFF_FFFFu32;
+  let ka = order_key(a);
+  let kb = order_key(b);
+  let below = if ka < kb { 1u32 } else { 0u32 };
+  let above = if ka > kb { 1u32 } else { 0u32 };
+  // 0 below, 1 equal, 2 above, 3 unordered.
+  let ord = if am > 0x7F80_0000u32 || bm > 0x7F80_0000u32 { 3u32 } else { 1u32 + above - below };
+  if op < 0 || op > 5 {
+    return false;
+  }
+  return ((OP_TABLE >> ((op as u32) * 4u32 + ord)) & 1u32) != 0u32;
+}
+
+fn sel_range(v : &Vec<u32>, op : i32, c : u32) -> Vec<i32> {
+  let r = f32_bits_range(op, c);
+  let lo = r.lo;
+  let span = r.span;
+  let invert = r.invert;
+  let mut sel = Vec<i32>::with_capacity(v.len());
+  let mut i : i32 = 0;
+  while i < v.len() {
+    if key_in(f32_key(v.get(i)), lo, span, invert) {
+      let _pushed = sel.push(i);
+    }
+    i += 1;
+  }
+  return sel;
+}
+
+fn sel_bits(v : &Vec<u32>, op : i32, c : u32) -> Vec<i32> {
+  let mut sel = Vec<i32>::with_capacity(v.len());
+  let mut i : i32 = 0;
+  while i < v.len() {
+    if f32_bits_matches(v.get(i), op, c) {
+      let _pushed = sel.push(i);
+    }
+    i += 1;
+  }
+  return sel;
+}
+
+fn sel_table(v : &Vec<u32>, op : i32, c : u32) -> Vec<i32> {
+  let mut sel = Vec<i32>::with_capacity(v.len());
+  let mut i : i32 = 0;
+  while i < v.len() {
+    if table_matches(v.get(i), op, c) {
+      let _pushed = sel.push(i);
+    }
+    i += 1;
+  }
+  return sel;
+}
+
+fn sel_flat(v : &Vec<u32>, op : i32, c : u32) -> Vec<i32> {
+  let n = v.len();
+  let mut sel = unsafe { Vec<i32>::zeroed(n) };
+  let p : *mut i32 = sel.as_mut_ptr();
+  let mut o : i32 = 0;
+  let mut i : i32 = 0;
+  while i < n {
+    unsafe { p[o] = i; }
+    o += if table_matches(v.get(i), op, c) { 1 } else { 0 };
+    i += 1;
+  }
+  sel.truncate(o);
+  return sel;
+}
+
+fn sel_float(v : &Vec<u32>, c : u32) -> Vec<i32> {
+  let k = f32::from_bits(c);
+  let mut sel = Vec<i32>::with_capacity(v.len());
+  let mut i : i32 = 0;
+  while i < v.len() {
+    if f32::from_bits(v.get(i)) < k {
+      let _pushed = sel.push(i);
+    }
+    i += 1;
+  }
+  return sel;
+}
+
+fn way_name(way : i32) -> *const i8 {
+  if way == 0 { return "bits "; }
+  if way == 1 { return "table"; }
+  if way == 2 { return "flat "; }
+  if way == 3 { return "range"; }
+  return "float";
+}
+
+fn select(v : &Vec<u32>, way : i32, op : i32, c : u32) -> Vec<i32> {
+  if way == 0 { return sel_bits(v, op, c); }
+  if way == 1 { return sel_table(v, op, c); }
+  if way == 2 { return sel_flat(v, op, c); }
+  if way == 3 { return sel_range(v, op, c); }
+  return sel_float(v, c);
+}
+
+fn check(a : &Vec<i32>, b : &Vec<i32>) -> void {
+  assert(a.len() == b.len(), "the ways select different row counts");
+  let mut i : i32 = 0;
+  while i < a.len() {
+    assert(a.get(i) == b.get(i), "the ways select different rows");
+    i += 1;
+  }
+}
+
+fn run(groups : &Vec<Vec<u32>>, way : i32, op : i32, c : u32, rows : &mut i64) -> i64 {
+  let t = Instant::now();
+  let mut n : i64 = 0;
+  let mut g : i32 = 0;
+  while g < groups.len() {
+    let sel = select(groups.get_ref(g), way, op, c);
+    n += sel.len() as i64;
+    g += 1;
+  }
+  *rows = n;
+  return us(&t);
+}
+
+// `table_matches` gives `f32_bits_matches`' answer for every operator code on every pair of
+// edges. Returns the cases checked.
+fn check_edges() -> i32 {
+  let mut e = Vec<u32>::new();
+  let _p0 = e.push(0x0000_0000u32);
+  let _p1 = e.push(0x8000_0000u32);
+  let _p2 = e.push(0x0000_0001u32);
+  let _p3 = e.push(0x8000_0001u32);
+  let _p4 = e.push(0x007F_FFFFu32);
+  let _p5 = e.push(0x807F_FFFFu32);
+  let _p6 = e.push(0x0080_0000u32);
+  let _p7 = e.push(0x3F80_0000u32);
+  let _p8 = e.push(0xBF80_0000u32);
+  let _p9 = e.push(0x3F80_0001u32);
+  let _pa = e.push(0x7F7F_FFFFu32);
+  let _pb = e.push(0xFF7F_FFFFu32);
+  let _pc = e.push(0x7F80_0000u32);
+  let _pd = e.push(0xFF80_0000u32);
+  let _pe = e.push(0x7F80_0001u32);
+  let _pf = e.push(0x7FC0_0000u32);
+  let _pg = e.push(0xFFC0_0000u32);
+  let _ph = e.push(0xFFFF_FFFFu32);
+  let _pi = e.push(0x4248_0000u32);
+  let mut cases : i32 = 0;
+  let mut i : i32 = 0;
+  while i < e.len() {
+    let mut j : i32 = 0;
+    while j < e.len() {
+      let mut op : i32 = -1;
+      while op <= 6 {
+        let a = e.get(i);
+        let b = e.get(j);
+        assert(table_matches(a, op, b) == f32_bits_matches(a, op, b), "table and bits differ on an edge");
+        let r = f32_bits_range(op, b);
+        assert(key_in(f32_key(a), r.lo, r.span, r.invert) == f32_bits_matches(a, op, b), "range and bits differ on an edge");
+        cases += 1;
+        op += 1;
+      }
+      j += 1;
+    }
+    i += 1;
+  }
+  return cases;
+}
+
+fn op_of(name : &String) -> i32 {
+  if name.eq(&unsafe { String::from_c_str("eq") }) { return OP_EQ; }
+  if name.eq(&unsafe { String::from_c_str("ne") }) { return OP_NE; }
+  if name.eq(&unsafe { String::from_c_str("lt") }) { return OP_LT; }
+  if name.eq(&unsafe { String::from_c_str("le") }) { return OP_LE; }
+  if name.eq(&unsafe { String::from_c_str("gt") }) { return OP_GT; }
+  if name.eq(&unsafe { String::from_c_str("ge") }) { return OP_GE; }
+  panic("the operator is eq, ne, lt, le, gt or ge");
+  return -1;
+}
+
+fn main(root : Root, args : Vec<String>) -> i32 {
+  if args.len() < 2 {
+    panic("give the operator: eq, ne, lt, le, gt or ge");
+  }
+  let op = op_of(args.get_ref(1));
+  println!("edges: {} cases agree", check_edges());
+  let mut groups = Vec<Vec<u32>>::new();
+  let mut g : i32 = 0;
+  while g < GROUPS {
+    let mut v = Vec<u32>::with_capacity(GROUP);
+    let mut i : i32 = 0;
+    while i < GROUP {
+      let row = (g as u64) * (GROUP as u64) + (i as u64);
+      let h = ((row * 2654435761u64) & 0xFFFF_FFFFu64) as u32;
+      let x = ((h >> 8u32) as f32) * (100.0f32 / 16777216.0f32);
+      let _p = v.push(x.to_bits());
+      i += 1;
+    }
+    let _p = groups.push(v);
+    g += 1;
+  }
+  let ways = if op == OP_LT { 5 } else { 4 };
+  let mut ci : i32 = 0;
+  while ci < 2 {
+    let cf = if ci == 0 { 1.0f32 } else { 50.0f32 };
+    let c = cf.to_bits();
+    let base = sel_bits(groups.get_ref(0), op, c);
+    let mut way : i32 = 1;
+    while way < ways {
+      check(&base, &select(groups.get_ref(0), way, op, c));
+      way += 1;
+    }
+    way = 0;
+    while way < ways {
+      let mut times = Vec<i64>::new();
+      let mut rows : i64 = 0;
+      let mut r : i32 = 0;
+      while r < 5 {
+        let _t = times.push(run(&groups, way, op, c, &mut rows));
+        r += 1;
+      }
+      let m = median5(&mut times);
+      println!("{} {}: {} {}.{} ms, rows {}", args.get_ref(1), cf, way_name(way), m / 1000, (m % 1000) / 100, rows);
+      way += 1;
+    }
+    ci += 1;
+  }
+  return 0;
+}

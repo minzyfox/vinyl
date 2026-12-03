@@ -40,3 +40,99 @@ ensures writes_only()
   if op == OP_GE { return f32_bits_ge(bits, c); }
   return false;
 }
+
+// The same comparisons, for a loop over many values with one constant: `value op c` as a range
+// of keys, prepared once by `i32_range` or `f32_bits_range`, and then `key_in` at each value. A
+// value's key is unsigned and ordered as the values are, so every operator becomes one range
+// (`!=` the complement of one), and a value is checked with a subtraction and one unsigned
+// comparison, without a branch. `i32_matches` and `f32_bits_matches` remain the definitions:
+// tests/vx/compare.vx checks that both forms agree on every operator and edge value.
+// probes/filter_select.vx measured the CPU filter 3.9 times faster this way. The GPU's kernels
+// keep the definitions: the operator is the same in every lane, so its branches cost nothing.
+//
+// A value matches when its key lies in `[lo, lo + span]`, unless `invert`. An empty range is the
+// whole range, inverted.
+struct KeyRange {
+  lo : u32,
+  span : u32,
+  invert : bool,
+}
+
+// The key of an INT32 value: its bits with the sign flipped.
+pub fn i32_key(v : i32) on Topology::Any -> u32
+ensures writes_only()
+{
+  return (v as u32) ^ 0x8000_0000u32;
+}
+
+// The key of a FLOAT value's bits: the sign bit flipped for a positive value, every bit for a
+// negative one. -0 and +0 get adjacent keys (`F32_KEY_NEG_ZERO`, `F32_KEY_POS_ZERO`), and a NaN
+// lies below -inf's key or above +inf's.
+pub fn f32_key(bits : u32) on Topology::Any -> u32
+ensures writes_only()
+{
+  return bits ^ ((((bits as i32) >> 31) as u32) | 0x8000_0000u32);
+}
+
+const F32_KEY_NEG_INF : u32 = 0x007F_FFFFu32;
+const F32_KEY_POS_INF : u32 = 0xFF80_0000u32;
+const F32_KEY_NEG_ZERO : u32 = 0x7FFF_FFFFu32;
+const F32_KEY_POS_ZERO : u32 = 0x8000_0000u32;
+
+// Whether `key` passes the range `lo`, `span`, `invert` of a `KeyRange`.
+pub fn key_in(key : u32, lo : u32, span : u32, invert : bool) on Topology::Any -> bool
+ensures writes_only()
+{
+  return (key - lo <= span) != invert;
+}
+
+// The keys `[lo, hi]`, or their complement with `invert`. `lo > hi` is empty.
+fn key_range(lo : u32, hi : u32, invert : bool) -> KeyRange {
+  if lo > hi {
+    return KeyRange {
+      lo: 0u32, span: 0xFFFF_FFFFu32, invert: !invert
+    };
+  }
+  return KeyRange {
+    lo: lo, span: hi - lo, invert: invert
+  };
+}
+
+// The keys of the values `eq_lo..=eq_hi` that equal the constant, under each operator, between
+// `min` and `max`, the keys of the least and greatest ordered values. An unknown code is empty.
+fn range_around(op : i32, eq_lo : u32, eq_hi : u32, min : u32, max : u32) -> KeyRange {
+  if op == OP_EQ { return key_range(eq_lo, eq_hi, false); }
+  if op == OP_NE { return key_range(eq_lo, eq_hi, true); }
+  if op == OP_LT {
+    if eq_lo == min { return key_range(1u32, 0u32, false); }
+    return key_range(min, eq_lo - 1u32, false);
+  }
+  if op == OP_LE { return key_range(min, eq_hi, false); }
+  if op == OP_GT {
+    if eq_hi == max { return key_range(1u32, 0u32, false); }
+    return key_range(eq_hi + 1u32, max, false);
+  }
+  if op == OP_GE { return key_range(eq_lo, max, false); }
+  return key_range(1u32, 0u32, false);
+}
+
+// `i32_matches(v, op, c)` as a range of `i32_key(v)`.
+pub fn i32_range(op : i32, c : i32) -> KeyRange {
+  let k = i32_key(c);
+  return range_around(op, k, k, 0u32, 0xFFFF_FFFFu32);
+}
+
+// `f32_bits_matches(bits, op, c)` as a range of `f32_key(bits)`. The range of an ordered
+// operator ends at an infinity's key, so no NaN is inside it; `!=` is a complement, so every NaN
+// is. A NaN constant is unordered with everything: only `!=` holds, for every value.
+pub fn f32_bits_range(op : i32, c : u32) -> KeyRange {
+  let cm = c & 0x7FFF_FFFFu32;
+  if cm > 0x7F80_0000u32 {
+    return key_range(1u32, 0u32, op == OP_NE);
+  }
+  if cm == 0u32 {
+    return range_around(op, F32_KEY_NEG_ZERO, F32_KEY_POS_ZERO, F32_KEY_NEG_INF, F32_KEY_POS_INF);
+  }
+  let k = f32_key(c);
+  return range_around(op, k, k, F32_KEY_NEG_INF, F32_KEY_POS_INF);
+}

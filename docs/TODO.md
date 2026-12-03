@@ -394,9 +394,20 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
         reader versions and hardware, and whether the file was in the page cache. Keep Vx's
         first-use compilation apart from the steady state (the item above).
         [BENCHMARKS.md](BENCHMARKS.md). The memory numbers are recorded but not comparable yet.
-  - [ ] Trace Vinyl's CPU filter: `lt1` takes 436 ms against 193 for Polars on one thread,
+  - [x] Trace Vinyl's CPU filter: `lt1` takes 436 ms against 193 for Polars on one thread,
         while an unfiltered read matches it. Candidate: the bit-level FLOAT comparison
         (`f32_bits_matches`) chosen per value.
+        It was the comparison: 241 of the 436 ms went to selecting rows, and the branchy bit
+        predicates with a per-value operator cost 6 times the hardware `<`
+        (`probes/filter_select.vx`). The CPU driver now compares keys against a range prepared
+        once per scan (`i32_range`, `f32_bits_range`, `key_in` in src/compare.vx;
+        DECODE.md, step 2), tested against `i32_matches` and `f32_bits_matches` in
+        `tests/vx/compare.vx`: `lt1` 286 ms, `lt50` 336 (were 515). The GPU keeps the
+        definitions, as the range was slower in its kernel.
+  - [ ] The rest of the CPU's filtered reads (BENCHMARKS.md, "What is left on `lt1`"): read
+        only the selected rows of an output column from its PLAIN pages, as the GPU does, when
+        few rows are kept; and compare the filter column as it is decoded, without a decoded
+        chunk. Each column of `lt1` is decoded whole today, about 85 ms each.
   - [ ] Give each GPU batch a view of only its pages (FRICTION.md, I4): the GPU's `batches`
         take 1,123 ms for `lt1` against 186 for its `collect`.
   - [ ] Measure memory that compares across readers: Vinyl's working memory apart from the
