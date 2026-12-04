@@ -64,6 +64,12 @@ source config.local
 # Remove the stamp first, so that a failed build does not leave an old stamp behind.
 rm -f "$vx_dir/.vinyl-built-revision"
 cargo build --release
+# Since Vx 0b8dc589 (#4557), vxc answers contract queries with the solver written in Vx, which it
+# loads from libvx_solver beside it. cargo does not build that library, and without it every
+# contract fails to prove. Older revisions use z3 and have no such script.
+if [ -f scripts/build_solver_library.sh ]; then
+  scripts/build_solver_library.sh "$vx_dir/target/release/vxc"
+fi
 echo "$rev" > "$vx_dir/.vinyl-built-revision"
 
 echo "Built vxc at $rev"

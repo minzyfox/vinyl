@@ -94,7 +94,9 @@ The completed probes below describe the pinned revision, not current Vx generall
       the stale Vx#714 comment, byte slices (Vx#534), and a shared `MAP_FAILED` helper.
       F7–F10 record remaining API gaps and workarounds. `scripts/probe-file-input.sh`
       verifies raw read statuses, null checks, and mmap success/failure on both
-      generators and with `-O3`; it reproduces the slice and duplicate-extern gaps.
+      generators and with `-O3`; it reproduces the slice gap. Since Vx `06d0dc17338b`
+      (Vx#3547) the duplicate-extern gap is fixed and the probe checks `std::mmap`'s
+      `mapping_failed` (F9 and F10, both fixed).
       Vx#714 is closed; the comments are stale. Since Vx `76d68d306ed4`, use the
       safe `File::open` and `File::read` (F7, checked by `probes/file_input/safe_api.vx`)
       and explicit mapping-failure checks when implementing local input. Since Vx
@@ -125,7 +127,7 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
       part of the range, finished through a scratch buffer) has no test: regular files
       do not produce short reads, and pipes, which do, cannot seek.
 - [x] Map large files where suitable, behind the same `read_range` interface. Mapping
-      needs the raw `MAP_FAILED` check (F9) and only `std::fs`'s `mmap` (F10). Measure
+      needed the raw `MAP_FAILED` check (F9) and only `std::fs`'s `mmap` (F10). Measure
       it against `read_range` on a large scan before adopting it.
       `LocalFile::map` uses `File::map` (F9), so neither raw `mmap` nor its check is needed.
       `collect` maps the file once and reads every chunk from the mapping; the footer still

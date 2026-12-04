@@ -1,12 +1,11 @@
 // Check the raw file APIs (open_c_str, read_raw, the bridge calls, mmap) without modifying
 // repository fixtures. The fallible bridge calls are private to std::fs since 76d91b803741;
 // probes/file_input/safe_api.vx checks them through File.
+// It imports std::mmap beside std::fs, which both declare mmap and munmap: since 06d0dc17338b
+// (Vx#3547) that compiles on both generators (F10), and std::mmap has mapping_failed (F9).
 import core::ptr;
 import std::fs;
-fn map_failed(p : *mut i8) -> bool {
-  let sentinel = unsafe { -1i64 as *const i8 };
-  return eq(p as *const i8, sentinel);
-}
+import std::mmap;
 fn main() -> i32 {
   unsafe {
     let path = "fixtures/generated/single.parquet";
@@ -35,12 +34,12 @@ fn main() -> i32 {
     vx_file_drop(write_only);
 
     let failed = mmap(null_mut<i8>(), 0, 1, 2, -1, 0);
-    assert(map_failed(failed), "MAP_FAILED comparison failed");
+    assert(mapping_failed(failed), "MAP_FAILED comparison failed");
     assert(!is_null_mut(failed), "MAP_FAILED incorrectly treated as null");
     let stream = fopen(path, "rb");
     assert(!is_null_mut(stream), "fopen failed");
     let mapped = mmap(null_mut<i8>(), 4, 1, 2, fileno(stream), 0);
-    assert(!map_failed(mapped), "mmap failed");
+    assert(!mapping_failed(mapped), "mmap failed");
     assert(*mapped == 80, "mapped byte mismatch");
     assert(munmap(mapped, 4) == 0, "munmap failed");
     assert(fclose(stream) == 0, "fclose failed");

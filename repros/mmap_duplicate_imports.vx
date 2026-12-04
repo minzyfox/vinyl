@@ -1,5 +1,6 @@
 // F10: std::fs and std::mmap both declare mmap/munmap.
-// Default codegen runs; --legacy-codegen fails with a duplicate mmap symbol.
+// Until 06d0dc17338b, --legacy-codegen failed with a duplicate mmap symbol; the default codegen
+// ran. Fixed by Vx#4342 (Vx#3547): both generators run it.
 import core::ptr;
 import std::fs;
 import std::mmap;
