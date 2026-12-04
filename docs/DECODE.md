@@ -126,8 +126,20 @@ select(values, op, constant) -> Selection:
 ```
 
 `i32_matches` and `f32_bits_matches` ([src/compare.vx](../src/compare.vx)) are layer 2 element
-functions. They take the operator as a code (`op_code` in src/scan.vx), so a kernel can call
-them too.
+functions, and define the comparison. They take the operator as a code (`op_code` in
+src/scan.vx), so a kernel can call them too.
+
+The CPU driver runs them in a second form, prepared once per scan: `i32_range(op, c)` or
+`f32_bits_range(op, bits)` turns the operator and constant into a range of keys, and each value
+is checked with `key_in(i32_key(v), ..)` or `key_in(f32_key(bits), ..)`: a subtraction and one
+unsigned comparison, with no branch. A value's key is unsigned and ordered as the values are.
+For FLOAT, -0 and +0 get adjacent keys, so a zero constant widens its range by one, and a NaN's
+key lies outside every range that ends at an infinity, so only `!=`, a complement, holds for it.
+Choosing among six branchy predicates at every value cost the CPU filter 3.9 times more
+(`probes/filter_select.vx`; [BENCHMARKS.md](BENCHMARKS.md)). The GPU's mask kernel keeps
+`i32_matches` and `f32_bits_matches`: every lane takes the same branch, so the operator costs it
+nothing, and the range form measured 10 to 25 ms slower on `lt1` (190 to 196 ms against 205 to
+217, Apple M2 Pro). Tests hold both forms to the same answers, so the engines agree.
 
 Then gather each output column at the selected rows. A `FilterOnly` column is dropped after
 the selection. A row group with an empty selection adds nothing.
@@ -181,7 +193,9 @@ rows in page order. The values match the fixture references (`*.reference.json`)
 - Step 2 (`tests/vx/compare.vx`): `i32_matches` and `f32_bits_matches` agree with the
   language's `i32` and `f32` operators for every operator on edge values: 486 INT32 and 1,944
   FLOAT cases, over the 18 FLOAT bit patterns of the fixtures (zeros, subnormals, infinities and
-  NaNs of both signs).
+  NaNs of both signs). The key ranges give the same answers for every operator code, unknown
+  ones too, on every pair of those values, on 20,000 pseudo-random values against each
+  constant, and on each FLOAT constant's neighbouring bit patterns.
 - Step 3 (`tests/vx/collect.vx`): for each fixture in scope, every column, a projection in
   reverse order, and every operator against 5 INT32 constants (filter column not output) and 7
   FLOAT constants (filter column output). The expected rows come from the generator's values and

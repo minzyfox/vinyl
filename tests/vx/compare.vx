@@ -2,7 +2,10 @@
 // values against the language's own comparisons: signed `i32` operators, and `f32` operators on
 // `f32::from_bits`, which follow IEEE rules (NaN unordered, -0 == +0). The FLOAT values are the
 // 18 bit patterns of the fixtures: zeros, subnormals, normals, the largest finite values,
-// infinities and NaNs of both signs. Run with scripts/test-vx.sh. It prints "compare: ok".
+// infinities and NaNs of both signs. The key ranges (`i32_range`, `f32_bits_range`, `key_in`)
+// must give the answer of `i32_matches` and `f32_bits_matches` for every operator code, known or
+// not, on every pair of edge values, and on pseudo-random values against every edge constant.
+// Run with scripts/test-vx.sh. It prints "compare: ok".
 import core::num;
 import std::vec;
 import vinyl::compare;
@@ -121,9 +124,77 @@ fn checks_floats() -> i32 {
   return n;
 }
 
+fn int_range_agrees(a : i32, op : i32, b : i32) -> bool {
+  let r = i32_range(op, b);
+  return key_in(i32_key(a), r.lo, r.span, r.invert) == i32_matches(a, op, b);
+}
+
+fn float_range_agrees(a : u32, op : i32, b : u32) -> bool {
+  let r = f32_bits_range(op, b);
+  return key_in(f32_key(a), r.lo, r.span, r.invert) == f32_bits_matches(a, op, b);
+}
+
+// The next of a sequence of pseudo-random 32-bit values (xorshift).
+fn next_random(x : u32) -> u32 {
+  let mut y = x ^ (x << 13u32);
+  y = y ^ (y >> 17u32);
+  return y ^ (y << 5u32);
+}
+
+const RANDOM_VALUES : i32 = 20000;
+
+fn checks_ranges() -> i32 {
+  let iv = ints();
+  let fv = float_bits();
+  let mut n : i32 = 0;
+  let mut op : i32 = -1;
+  while op <= OP_GE + 1 {
+    let mut j : i32 = 0;
+    while j < iv.len() {
+      let mut i : i32 = 0;
+      while i < iv.len() {
+        check(int_range_agrees(iv.get(i), op, iv.get(j)), "i32_range differs from i32_matches");
+        n += 1;
+        i += 1;
+      }
+      let mut x : u32 = 0x9E37_79B9u32;
+      let mut k : i32 = 0;
+      while k < RANDOM_VALUES {
+        x = next_random(x);
+        check(int_range_agrees(x as i32, op, iv.get(j)), "i32_range differs from i32_matches on a random value");
+        k += 1;
+      }
+      j += 1;
+    }
+    j = 0;
+    while j < fv.len() {
+      let mut i : i32 = 0;
+      while i < fv.len() {
+        check(float_range_agrees(fv.get(i), op, fv.get(j)), "f32_bits_range differs from f32_bits_matches");
+        n += 1;
+        i += 1;
+      }
+      let mut x : u32 = 0x9E37_79B9u32;
+      let mut k : i32 = 0;
+      while k < RANDOM_VALUES {
+        x = next_random(x);
+        check(float_range_agrees(x, op, fv.get(j)), "f32_bits_range differs from f32_bits_matches on a random value");
+        k += 1;
+      }
+      // The neighbours of the constant's bits.
+      check(float_range_agrees(fv.get(j) + 1u32, op, fv.get(j)), "f32_bits_range differs above the constant");
+      check(float_range_agrees(fv.get(j) - 1u32, op, fv.get(j)), "f32_bits_range differs below the constant");
+      j += 1;
+    }
+    op += 1;
+  }
+  return n;
+}
+
 fn main() -> i32 {
   check(checks_ints() == 6 * 9 * 9, "not every INT32 pair was checked");
   check(checks_floats() == 6 * 18 * 18, "not every FLOAT pair was checked");
+  check(checks_ranges() == 8 * (9 * 9 + 18 * 18), "not every pair was checked against its range");
   println!("compare: ok");
   return 0;
 }

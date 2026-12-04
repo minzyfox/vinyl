@@ -2,8 +2,10 @@
 //
 // It loops and places, and decodes nothing by itself: values come from `decode_spans`, which
 // reads the work list's pages of each chunk with the element functions of src/plain.vx, through
-// a tensor view of the chunk in the mapped file (no copy). Each comparison is
-// `i32_matches` or `f32_bits_matches` of src/compare.vx. Every engine shares those.
+// a tensor view of the chunk in the mapped file (no copy). The filter compares each value's key
+// with a range prepared once for the scan (`i32_range` or `f32_bits_range`, then `key_in`, in
+// src/compare.vx), which give the answers of `i32_matches` and `f32_bits_matches`, the
+// definitions that the GPU's kernels call.
 //
 // The work goes one column at a time, so one decoded chunk is in memory at once, beside the
 // selections and the output:
@@ -50,13 +52,17 @@ fn decode_planned(work : &WorkList, file : &MappedFile, g : i32, c : i32) -> Res
   );
 }
 
-// The rows of `v` where `v[i] op c` holds, ascending.
-// The room is the row group's rows, so the selection never grows: `cost` counts 4 bytes a row.
-fn select_i32(v : &Vec<i32>, op : i32, c : i32) -> Vec<i32> {
+// The rows of `v` whose key lies in range `r`, ascending: the rows where `v[i] op c` holds.
+// The range's fields are read once, so the loop holds only scalars. The room is the row group's
+// rows, so the selection never grows: `cost` counts 4 bytes a row.
+fn select_i32(v : &Vec<i32>, r : &KeyRange) -> Vec<i32> {
+  let lo = r.lo;
+  let span = r.span;
+  let invert = r.invert;
   let mut sel = Vec<i32>::with_capacity(v.len());
   let mut i : i32 = 0;
   while i < v.len() {
-    if i32_matches(v.get(i), op, c) {
+    if key_in(i32_key(v.get(i)), lo, span, invert) {
       let _pushed = sel.push(i);
     }
     i += 1;
@@ -64,11 +70,14 @@ fn select_i32(v : &Vec<i32>, op : i32, c : i32) -> Vec<i32> {
   return sel;
 }
 
-fn select_f32_bits(v : &Vec<u32>, op : i32, c : u32) -> Vec<i32> {
+fn select_f32_bits(v : &Vec<u32>, r : &KeyRange) -> Vec<i32> {
+  let lo = r.lo;
+  let span = r.span;
+  let invert = r.invert;
   let mut sel = Vec<i32>::with_capacity(v.len());
   let mut i : i32 = 0;
   while i < v.len() {
-    if f32_bits_matches(v.get(i), op, c) {
+    if key_in(f32_key(v.get(i)), lo, span, invert) {
       let _pushed = sel.push(i);
     }
     i += 1;
@@ -120,29 +129,24 @@ fn is_output(role : ColumnRole) -> bool {
   }
 }
 
-// The constant of an INT32 filter. `plan` checked that the constant fits the column.
-fn int_constant(v : Constant) -> i32 {
-  match v {
+// The keys that pass predicate `p` on a column of INT32 values when `is_int`, else FLOAT.
+// `plan` checked that the constant fits the column.
+fn range_of(p : Predicate, is_int : bool) -> KeyRange {
+  let op = op_code(p.op);
+  match p.value {
     Constant::Int32(k) => {
-      return k;
+      if !is_int {
+        panic("the plan admitted an INT32 constant for a FLOAT column");
+      }
+      return i32_range(op, k);
     }
-    Constant::Float32Bits(_b) => {
-      panic("the plan admitted a FLOAT constant for an INT32 column");
-    }
-  }
-  return 0;
-}
-
-fn float_constant(v : Constant) -> u32 {
-  match v {
     Constant::Float32Bits(b) => {
-      return b;
-    }
-    Constant::Int32(_i) => {
-      panic("the plan admitted an INT32 constant for a FLOAT column");
+      if is_int {
+        panic("the plan admitted a FLOAT constant for an INT32 column");
+      }
+      return f32_bits_range(op, b);
     }
   }
-  return 0u32;
 }
 
 // The rows that pass the filter, and the filter column's array when it is output.
@@ -156,7 +160,6 @@ struct Filtered {
 // Step 1: decode the filter column, planned column 0, and choose the rows.
 fn filter_rows(work : &WorkList, file : &MappedFile, p : Predicate, output : bool) -> Result<Filtered, ParseError> {
   let plan = work.plan();
-  let op = op_code(p.op);
   let mut sels = Vec<Vec<i32>>::new();
   // An output filter column has room for every row of the work, so it never grows and `cost`
   // can count it: 4 bytes a row. A work of 2^31 rows or more gets no room: it fails below, as
@@ -167,6 +170,7 @@ fn filter_rows(work : &WorkList, file : &MappedFile, p : Predicate, output : boo
     plan.num_rows as i32
   };
   let is_int = plan.columns.get_ref(p.column).physical_type == TYPE_INT32;
+  let range = range_of(p, is_int);
   let mut ints = Vec<i32>::with_capacity(if is_int { room } else { 0 });
   let mut bits = Vec<u32>::with_capacity(if is_int { 0 } else { room });
   let mut count : i64 = 0;
@@ -176,14 +180,14 @@ fn filter_rows(work : &WorkList, file : &MappedFile, p : Predicate, output : boo
     let mut sel = Vec<i32>::new();
     match values {
       ColumnValues::Int32(v) => {
-        sel = select_i32(&v, op, int_constant(p.value));
+        sel = select_i32(&v, &range);
         // Past 2^31 values the check below fails the scan, so skip the gather.
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather_i32(&mut ints, &v, &sel);
         }
       }
       ColumnValues::Float32Bits(v) => {
-        sel = select_f32_bits(&v, op, float_constant(p.value));
+        sel = select_f32_bits(&v, &range);
         // Past 2^31 values the check below fails the scan, so skip the gather.
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather_u32(&mut bits, &v, &sel);
