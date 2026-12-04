@@ -41,7 +41,7 @@ that F13 led to still pay for themselves (I1). F13 was fixed at `c764af261852`, 
 | F20: A view of a pointer from `?` | `tensor_view_1d` of a pointer that `?` took from a `Result`, passed on but never indexed where it is made, becomes a view of `f32` on the flat code generator. Its MLIR fails to parse and the whole program falls back to the AST code generator. Worked around by naming the pointer's type. Vx#4396. |
 | F21: Contracts: struct invariants and a search loop | A struct's value `invariant` is accepted but not enforced (Vx#3818 plans it). The prover does not prove the bounds invariant of a binary-search-shaped loop, even with a step of 1. Vinyl puts no contract on either (ENGINES.md, R10). |
 | F22: A `match` on an enum from a `Vec` element | `match v.get_ref(i).role { .. }`, also through a local copy, is declined by the flat code generator, and the program falls back to the AST code generator. Worked around by passing the value to a function that matches its parameter. No Vx issue yet. |
-| F23: A `pub` function of an executable keeps external linkage | Every function but `main` is `hidden`, so LLVM does not inline a large one with several callers, and keeps a copy of each one it inlined everywhere. `f32_bits_matches` in the CPU filter's loop cost 1.6 times what it costs with internal linkage, which matches Rust. The CPU driver no longer calls it there. Vx#3937 plans internal linkage for private functions only. |
+| F23: A `pub` function of an executable keeps external linkage | Every function but `main` is `hidden`, so LLVM does not inline a large one with several callers, and keeps a copy of each one it inlined everywhere. `f32_bits_matches` in the CPU filter's loop cost 1.6 times what it costs with internal linkage, which matches Rust. The CPU driver no longer calls it there. Vx#4571. |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices
 
@@ -564,8 +564,9 @@ that F13 led to still pay for themselves (I1). F13 was fixed at `c764af261852`, 
   `key_in`, a few instructions (DECODE.md, step 2). Keep any element function that a hot loop
   calls small, or call it from one place. The GPU's kernels are compiled apart (MSL) and are not
   affected.
-- **Issue:** Vx#3937 plans internal linkage for a private function. `f32_bits_matches` is `pub`,
-  called from other files, so that would not cover it. Searches for linkage, internal linkage,
+- **Issue:** [Vx#4571](https://github.com/vx-lang/Vx/issues/4571). Vx#3937 plans internal
+  linkage for a private function; `f32_bits_matches` is `pub`, called from other files, so that
+  would not cover it. Searches for linkage, internal linkage,
   hidden visibility and dead functions found only Vx#3937, Vx#3321 (a private function's global
   symbol) and Vx#3434 (two objects in one library). Vx#4293 (LTO with the runtime) is related.
 - **Suggested change:** when vxc builds an executable from one module, give every function but
