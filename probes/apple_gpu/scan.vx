@@ -1,7 +1,7 @@
 // Milestone 1 feasibility: little-endian plain INT32/FLOAT, stable selection,
 // and a second GPU kernel consuming the compacted batch before host access.
 import core::num;
-import vinyl::float_compare;
+import vinyl::values::float_compare;
 
 fn decode(src : &Tensor<u8, [513, 8], Memory::HBM>, ints : &mut Tensor<i32, [513], Memory::HBM>, floats : &mut Tensor<f32, [513], Memory::HBM>, mask : &mut Tensor<i32, [513], Memory::HBM>, n : i32, mode : i32) -> void {
   spawn on(Topology::Device) {

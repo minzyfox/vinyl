@@ -5,7 +5,7 @@ How a planned scan is delivered in parts, each part within a memory budget the c
 step 4 of [ENGINES.md](ENGINES.md#order-of-work).
 
 Status: built ([order of work](#order-of-work)): a plan narrowed to a run of row groups, and
-`batches` ([src/executor.vx](../src/executor.vx)) with both drivers' cost functions and
+`batches` ([src/exec/executor.vx](../src/exec/executor.vx)) with both drivers' cost functions and
 `OverBudget`, tested on the CPU and on the Apple GPU. Open: the failure-point test on a real
 malformed file, and the [open questions](#open-questions).
 
@@ -67,7 +67,7 @@ groups its work list holds, so a batch is a work list made for a run of row grou
   unchanged: given that plan, it walks only the run's chunks. `collect` plans every row group,
   as before. Each row group keeps its index in the file, and its `first_row` is rebased to
   count from the batch's first row. The GPU's page table builds each page's first output row
-  from `first_row` (`page_table`, src/exec_gpu.vx), and output row 0 must be the batch's first
+  from `first_row` (`page_table`, src/exec/gpu.vx), and output row 0 must be the batch's first
   row, so a view that kept the file's row numbers would index past its outputs.
 - The CPU driver keeps its per-row-group selections. Two of its buffers now get their room
   when they are made, so `cost` can count them: each row group's selection has room for the
@@ -105,7 +105,7 @@ held for the whole scan, the batch's page list and the GPU's page table of each 
 bytes a page, on the host and the device), which grow with the pages, not the values, and are
 not known until the pages are walked, and a batch once it is returned, which belongs to the
 caller. A host copy made by `to_host()` is the caller's. The counts are
-`CpuExecutor::cost` (src/exec_cpu.vx) and `GpuExecutor::cost` (src/exec_gpu.vx).
+`CpuExecutor::cost` (src/exec/cpu.vx) and `GpuExecutor::cost` (src/exec/gpu.vx).
 
 The cut at `2^31 - 1` rows (`i32` lengths, FRICTION F3; GPU indices, ENGINES.md R8) applies
 to every batch, with or without a budget: a run never holds more rows than that.

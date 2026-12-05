@@ -1,10 +1,10 @@
-// Checks `collect` on the CPU (src/executor.vx, src/exec_cpu.vx; docs/DECODE.md, steps 2 and 3).
+// Checks `collect` on the CPU (src/exec/executor.vx, src/exec/cpu.vx; docs/DECODE.md, steps 2 and 3).
 //
 // For each of the four fixtures in scope, it collects every column, a projection in reverse
 // order, and every comparison operator against INT32 and FLOAT edge constants, with the filter
 // column both output and filter only. The expected rows come from the values that
 // scripts/generate-parquet-fixtures.py writes (`INTS[i % 8]`, `FLOAT_BITS[i % 18]`) and the
-// language's own `i32` and `f32` operators, so the oracle shares no code with src/compare.vx.
+// language's own `i32` and `f32` operators, so the oracle shares no code with src/values/compare.vx.
 // Then a request the plan refuses is refused by `collect` too, before any page is read.
 // tests/vx/collect_reference.vx compares with the pyarrow references. Run with
 // scripts/test-vx.sh. It prints "collect: ok".
@@ -15,11 +15,11 @@ import std::fs;
 import std::string;
 import std::vec;
 import vinyl::error;
-import vinyl::compare;
+import vinyl::values::compare;
 import vinyl::scan;
 import vinyl::arrow;
-import vinyl::executor;
-import vinyl::exec_cpu;
+import vinyl::exec::executor;
+import vinyl::exec::cpu;
 
 fn check(ok : bool, what : *const i8) -> void {
   if !ok {

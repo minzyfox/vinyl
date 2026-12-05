@@ -1,9 +1,9 @@
-// Checks `page_of` (src/exec_gpu.vx), the search that gives each GPU lane its page, in a kernel:
+// Checks `page_of` (src/exec/gpu.vx), the search that gives each GPU lane its page, in a kernel:
 // for every row of a table, the page it finds holds that row, and is the page that a linear
 // search finds. The tables have one page, many pages, and empty pages first, inside and last; an
 // empty page has the first row of the page after it. It prints the Metal launches it expects,
 // then "page_of: ok".
-import vinyl::exec_gpu;
+import vinyl::exec::gpu;
 
 // The first rows of each table, back to back, and where each table starts and ends.
 const TABLES : i32 = 5;

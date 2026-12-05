@@ -11,10 +11,10 @@ import core::option;
 import core::result;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::input;
+import vinyl::file::bytes;
+import vinyl::file::input;
 import vinyl::scan;
-import vinyl::decode;
+import vinyl::file::pages;
 
 struct WorkList {
   plan : ScanPlan,

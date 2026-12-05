@@ -2,7 +2,7 @@
 //
 // A `CompactReader` reads the wire format from a bounded `ByteReader`: varints, zigzag
 // integers, field headers, list and map headers, binary values, and a skip of any value. It
-// knows nothing about Parquet's structs; src/metadata.vx decodes those on top of it.
+// knows nothing about Parquet's structs; src/file/metadata.vx decodes those on top of it.
 //
 // Every value the input declares is checked where it is read. Sizes and lengths are checked
 // against the bytes that remain before anything is allocated, and nesting is limited to
@@ -18,7 +18,7 @@ import core::ptr;
 import core::option;
 import core::result;
 import vinyl::error;
-import vinyl::bytes;
+import vinyl::file::bytes;
 
 // Wire type codes: the low nibble of a field header, or of a list or map header.
 const T_STOP : u8 = 0u8;

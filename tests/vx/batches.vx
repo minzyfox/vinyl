@@ -1,4 +1,4 @@
-// Checks `batches` on the CPU driver (src/executor.vx, step 2 of docs/BATCHES.md):
+// Checks `batches` on the CPU driver (src/exec/executor.vx, step 2 of docs/BATCHES.md):
 //
 // - concatenation: for each fixture in scope, four scans and a sweep of budgets, the batches,
 //   concatenated, are `collect`'s batch, bit for bit, and each batch holds whole row groups;
@@ -20,12 +20,12 @@ import std::fs;
 import std::string;
 import std::vec;
 import vinyl::error;
-import vinyl::input;
+import vinyl::file::input;
 import vinyl::scan;
-import vinyl::work;
+import vinyl::file::work;
 import vinyl::arrow;
-import vinyl::executor;
-import vinyl::exec_cpu;
+import vinyl::exec::executor;
+import vinyl::exec::cpu;
 
 // No filter, a filter on `id`, a filter on `value`.
 const NO_FILTER : i32 = 0;

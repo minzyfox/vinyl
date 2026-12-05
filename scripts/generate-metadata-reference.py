@@ -7,15 +7,15 @@
 
 Each footer, and each page header of each column chunk, is decoded with Apache Thrift's own
 TCompactProtocol, as a generic walk by field id, so the reference shares no code with
-src/thrift.vx. The fields that src/metadata.vx reads (docs/THRIFT.md) are taken from that walk
+src/file/thrift.vx. The fields that src/file/metadata.vx reads (docs/THRIFT.md) are taken from that walk
 by their parquet.thrift ids, and checked against pyarrow's metadata, which reads the same file
 through another implementation. The page walk is checked against the page offsets that
 fixtures/generated/manifest.json records. The Vx test decodes each fixture with
-src/metadata.vx and checks every value.
+src/file/metadata.vx and checks every value.
 
 When the pinned parquet-testing corpus is present (scripts/fetch-parquet-testing.sh), it also
 writes fixtures/parquet-testing/metadata.json: for each file that is not malformed, a digest of
-the same fields, or "fail" when the footer breaks a rule that src/metadata.vx enforces.
+the same fields, or "fail" when the footer breaks a rule that src/file/metadata.vx enforces.
 scripts/test-thrift-corpus.sh decodes each file and compares.
 
     uv run --script scripts/generate-metadata-reference.py           # rewrite both
@@ -278,7 +278,7 @@ def render():
         '//',
         '// The expected values come from Apache Thrift decoding each footer and page header by',
         '// field id, checked against pyarrow. The test decodes the same files with',
-        '// src/metadata.vx and checks every value. It prints "metadata_reference: ok".',
+        '// src/file/metadata.vx and checks every value. It prints "metadata_reference: ok".',
         TEMPLATE.read_text().rstrip(),
         '',
     ]
@@ -291,7 +291,7 @@ def render():
 
 
 class Refused(Exception):
-    """The footer breaks a rule of src/metadata.vx, which must refuse it."""
+    """The footer breaks a rule of src/file/metadata.vx, which must refuse it."""
 
 
 def need(s, fid, ttype):
@@ -326,7 +326,7 @@ class Digest:
 
 
 def corpus_digest(data):
-    """The digest of a footer's decoded metadata, by the rules of src/metadata.vx."""
+    """The digest of a footer's decoded metadata, by the rules of src/file/metadata.vx."""
     meta = footer_bytes(data)
     fm, n = decode(meta)
     encrypted = 8 in fm

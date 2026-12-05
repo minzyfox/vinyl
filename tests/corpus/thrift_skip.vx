@@ -1,15 +1,15 @@
 // Skips the whole FileMetaData of each Parquet file it is given, as one Thrift struct, then
-// decodes it with src/metadata.vx. Run it with scripts/test-thrift-corpus.sh, which passes
+// decodes it with src/file/metadata.vx. Run it with scripts/test-thrift-corpus.sh, which passes
 // triples of words: an expectation, a path and the expected digest.
 //
 //   supported <path> <digest>
-//                          As `walk`, and src/support.vx must accept the file.
+//                          As `walk`, and src/file/support.vx must accept the file.
 //   walk <path> <digest>   The footer must be refused as encrypted (digest "encrypted"), or
 //                          skip to exactly the last byte of the metadata and decode to the
 //                          digest that scripts/generate-metadata-reference.py computed with
 //                          Apache Thrift (fixtures/parquet-testing/metadata.json). With
 //                          encrypted columns and a plain footer (FileMetaData field 8),
-//                          exactly the 28-byte footer signature may follow. src/support.vx
+//                          exactly the 28-byte footer signature may follow. src/file/support.vx
 //                          may accept the file or refuse it as Unsupported, never as
 //                          Malformed: the file is valid.
 //   any <path> -           The file is malformed. Any result is fine; the program must not
@@ -23,12 +23,12 @@ import std::fs;
 import std::string;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::input;
-import vinyl::footer;
-import vinyl::thrift;
-import vinyl::metadata;
-import vinyl::support;
+import vinyl::file::bytes;
+import vinyl::file::input;
+import vinyl::file::footer;
+import vinyl::file::thrift;
+import vinyl::file::metadata;
+import vinyl::file::support;
 
 // What one file gave: 0 when the skip ended exactly at the end of the metadata and the
 // metadata decoded, else an error kind code (or 100 when the skip ended early). `digest` is the
@@ -69,7 +69,7 @@ fn walk(files : &Files, path : &String) -> Walk {
 }
 
 // FOOTER_SIGNATURE, the 28 bytes that may follow FileMetaData with encrypted columns, comes
-// from src/metadata.vx.
+// from src/file/metadata.vx.
 
 // Skip the top-level fields of FileMetaData one by one, noting whether field 8
 // (`encryption_algorithm`) is present. True when it is.

@@ -11,11 +11,11 @@ import std::fs;
 import std::string;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::input;
-import vinyl::footer;
-import vinyl::metadata;
-import vinyl::support;
+import vinyl::file::bytes;
+import vinyl::file::input;
+import vinyl::file::footer;
+import vinyl::file::metadata;
+import vinyl::file::support;
 import vinyl::scan;
 
 const BAD_LENGTH : i32 = 4;

@@ -1,7 +1,7 @@
 // The input path of a scan, on one column chunk of 16,777,216 INT32 values in 64 PLAIN pages
 // (64 MiB) written to a file: reading the chunk with `read_range` and decoding it with
 // `decode_chunk`, against mapping the file and decoding the same pages with `pages_of` and
-// `decode_spans` over a view of the mapping (src/work.vx, src/exec_cpu.vx). Run it at -O3:
+// `decode_spans` over a view of the mapping (src/file/work.vx, src/exec/cpu.vx). Run it at -O3:
 //
 //   scripts/vxc -O3 --package vinyl=src --run benchmarks/input_speed.vx
 //
@@ -17,10 +17,10 @@ import std::string;
 import std::time;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::input;
-import vinyl::metadata;
-import vinyl::decode;
+import vinyl::file::bytes;
+import vinyl::file::input;
+import vinyl::file::metadata;
+import vinyl::file::pages;
 
 const PAGES : i32 = 64;
 const PAGE_VALUES : i32 = 262144;

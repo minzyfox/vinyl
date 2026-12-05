@@ -28,7 +28,7 @@ SEED = 20261126
 VECTORS = 120
 OUT = Path(__file__).resolve().parent.parent / 'tests' / 'vx' / 'thrift_vectors.vx'
 
-# Compact wire codes, as in src/thrift.vx. A bool is 1 here; on the wire it is 1 or 2.
+# Compact wire codes, as in src/file/thrift.vx. A bool is 1 here; on the wire it is 1 or 2.
 BOOL, I8, I16, I32, I64, DOUBLE, BINARY, LIST, SET, MAP, STRUCT = 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12
 TTYPE = {BOOL: TType.BOOL, I8: TType.BYTE, I16: TType.I16, I32: TType.I32, I64: TType.I64,
          DOUBLE: TType.DOUBLE, BINARY: TType.STRING, LIST: TType.LIST, SET: TType.SET,
@@ -214,7 +214,7 @@ def render():
         f'// thrift {THRIFT_VERSION} (TCompactProtocol), seed {SEED}, {VECTORS} vectors.',
         '//',
         '// Each vector is a struct that Apache Thrift wrote. The test decodes it with',
-        '// src/thrift.vx, folds every field id, type and value into the digest that the',
+        '// src/file/thrift.vx, folds every field id, type and value into the digest that the',
         '// generator computed from its Python values, and checks that the skip ends at the last',
         '// byte. It prints "thrift_vectors: ok" when every vector matches.',
         (Path(__file__).resolve().parent / 'thrift_vectors_main.vx.in').read_text().rstrip(),

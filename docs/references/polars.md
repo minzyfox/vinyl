@@ -257,7 +257,7 @@ a slow consumer stops decoding, which then stops prefetching.
 | A V2 page whose value section is empty after the levels (Polars issue 22170) | `read/compression.rs` | Does not call the decompressor |
 | A column chunk's metadata cannot be read (missing decryption key) | `row_group_data_fetch.rs` | The prefetch ignores it, and the error surfaces when the column is decoded |
 
-**For Vinyl:** `CompactReader::list_header` in `src/thrift.vx` refuses element type 0
+**For Vinyl:** `CompactReader::list_header` in `src/file/thrift.vx` refuses element type 0
 (`is_value_kind` accepts 1 to 12), so a fastparquet footer with an empty optional list fails as
 `Malformed`. No file in the corpus walk hits this, but a real writer produces it. Accepting type 0
 when the count is 0 is a small change, and it needs a fixture.
@@ -291,7 +291,7 @@ Ordered by the TODO item each one helps, earliest first.
 | One `Filter` type: range, mask or predicate, split at page boundaries | `utils/filter.rs` | Shared scan plan; consistent row selection across pages | **Adopt now.** It keeps the plan from being tied to one comparison (the expansion map's "row ranges/masks"), and the page split is the cross-column row selection the TODO asks for |
 | Filter-only columns decoded first and dropped before output | `row_group_decode.rs` | Shared scan plan | **Adopt now.** Record per projected column whether it is output or filter-only |
 | A comparison on raw bits: `> c` as `Between(c+1, MAX)`, signed ranges as two unsigned intervals | `integer.rs`, `plain/predicate.rs` | Evaluate the comparison on the selected engine | **Adopt** for `INT32`. One kernel for all six operators on CPU and Metal, with no decode before the filter. Watch for `c = MAX` (`> MAX` selects nothing) |
-| Floats are not compared as raw bytes | `plain/mod.rs` | Same | **Vinyl can go further.** `src/float_compare.vx` already compares encoded FLOAT bits for all six IEEE predicates, so FLOAT can filter on raw pages too, where Polars must decode first |
+| Floats are not compared as raw bytes | `plain/mod.rs` | Same | **Vinyl can go further.** `src/values/float_compare.vx` already compares encoded FLOAT bits for all six IEEE predicates, so FLOAT can filter on raw pages too, where Polars must decode first |
 | Decode a chunk into one output array; pages are slices of the fetched buffer | `utils/mod.rs`, `page/reader.rs` | Decode the supported pages into typed columns | **Adopt.** It matches Hardwood's "decode straight into the output" |
 | `PLAIN` fixed-width pages copied as whole values, not parsed one by one | `plain/mod.rs` | Same | **Adopt** for CPU (`extend_from_raw`, F3). On Metal, the page bytes can be the buffer |
 | Prune row groups by statistics only when the types compare exactly | `statistics.rs` | Milestone 5 | **Later.** Keep the exactness rule in mind when it comes |

@@ -1,9 +1,9 @@
-// Checks the GPU's stream compaction (src/gpu_select.vx): for each mask, `select_rows` gives the
+// Checks the GPU's stream compaction (src/exec/gpu_select.vx): for each mask, `select_rows` gives the
 // rows where the mask is set, in order, as a CPU walk does. The masks cover no rows, one row,
 // every row, no set row, a set row on each side of a block edge, and sparse and dense patterns
 // over several blocks. It prints the Metal launches it expects, then "select: ok".
 import std::vec;
-import vinyl::gpu_select;
+import vinyl::exec::gpu_select;
 
 fn check(ok : bool, what : *const i8) -> void {
   if !ok {

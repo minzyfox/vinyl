@@ -1,4 +1,4 @@
-// Checks the Parquet metadata decoders (src/metadata.vx) on hand-built structs: the rules for
+// Checks the Parquet metadata decoders (src/file/metadata.vx) on hand-built structs: the rules for
 // untrusted bytes in docs/THRIFT.md that the generated fixtures do not reach. Each struct was
 // written with Apache Thrift's TCompactProtocol. Run with scripts/test-vx.sh. It prints
 // "metadata: ok" when every check passes.
@@ -11,9 +11,9 @@ import core::option;
 import core::result;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::thrift;
-import vinyl::metadata;
+import vinyl::file::bytes;
+import vinyl::file::thrift;
+import vinyl::file::metadata;
 
 const BASE : u64 = 1000u64;
 const MALFORMED : i32 = 5;

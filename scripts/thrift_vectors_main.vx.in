@@ -4,8 +4,8 @@ import core::option;
 import core::result;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::thrift;
+import vinyl::file::bytes;
+import vinyl::file::thrift;
 
 fn hex_digit(c : u8) -> u8 {
   if c >= 48u8 && c <= 57u8 {

@@ -1,6 +1,6 @@
 // Probe: where the CPU driver's filter spends its time (docs/BENCHMARKS.md, "Filtered reads on
 // the CPU are slow"). It selects the rows of 16 groups of 8,000,000 FLOAT values where
-// `value op c`, as `select_f32_bits` in src/exec_cpu.vx does for one row group. The operator
+// `value op c`, as `select_f32_bits` in src/exec/cpu.vx does for one row group. The operator
 // comes from the command line, as the driver's comes from the scan, so the compiler cannot fold
 // it into the loop. The ways:
 //
@@ -10,7 +10,7 @@
 //          theirs, without a branch, and the answer for `op` read from a bit table
 //   flat   `table`, writing every row's number and advancing by the match (no branch)
 //   range  `key_in(f32_key(v), ..)` against `f32_bits_range(op, c)`, prepared once: what the CPU
-//          driver runs now (src/compare.vx)
+//          driver runs now (src/values/compare.vx)
 //   float  `f32::from_bits(v) < f32::from_bits(c)`, the hardware comparison, operator fixed:
 //          the floor. It cannot be the shared definition, as Metal flushes subnormals (F6).
 //
@@ -24,8 +24,8 @@ import core::num;
 import std::string;
 import std::time;
 import std::vec;
-import vinyl::compare;
-import vinyl::float_compare;
+import vinyl::values::compare;
+import vinyl::values::float_compare;
 
 const GROUP : i32 = 8000000;
 const GROUPS : i32 = 16;

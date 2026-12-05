@@ -1,4 +1,4 @@
-// Checks the Apple GPU driver (src/exec_gpu.vx, steps 3b and 3c of docs/ENGINES.md): for each
+// Checks the Apple GPU driver (src/exec/gpu.vx, steps 3b and 3c of docs/ENGINES.md): for each
 // fixture in scope, `collect` through `GpuExecutor` gives the CPU driver's batch, with the same
 // names, rows and exact bits, for five projections and for every comparison operator with the
 // constants of tests/vx/collect.vx: an INT32 filter on `id` that outputs only `value` (a
@@ -15,12 +15,12 @@ import std::fs;
 import std::string;
 import std::vec;
 import vinyl::error;
-import vinyl::metadata;
+import vinyl::file::metadata;
 import vinyl::scan;
 import vinyl::arrow;
-import vinyl::executor;
-import vinyl::exec_cpu;
-import vinyl::exec_gpu;
+import vinyl::exec::executor;
+import vinyl::exec::cpu;
+import vinyl::exec::gpu;
 
 // No filter, a filter on `id`, a filter on `value`.
 const NO_FILTER : i32 = 0;

@@ -49,7 +49,7 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 - **Rechecked at `76d91b803741`:** Vx PRs #4351 and #4355 add four of the methods that Vx#3271
   asks for: `reserve(extra : i32)`, `unsafe set_len(len : i32)`, `truncate`, `clear`, and also
   `capacity()`. `reserve` panics when the new length would not fit in an `i32`. `resize` and
-  `extend_from_slice` are still absent, and lengths are still `i32`. `exec_cpu` now reserves the
+  `extend_from_slice` are still absent, and lengths are still `i32`. `exec::cpu` now reserves the
   output filter column once per row group.
 - **Rechecked at `8b955de6e2e5`:** unchanged; no commit touches `std/vec.vx`.
 - **Rechecked at `b7c41ef05dfb`:** unchanged. `Vec::slice` (F8) and the new `Slice<T>` also use
@@ -100,7 +100,7 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   CPU copy also enables flush-to-zero; agreement with it alone cannot validate
   Parquet semantics. This is documented in Vx's
   [GPU backend contract](https://github.com/vx-lang/Vx/blob/7fb49be57b0ed8a7bb1f2302fabea8d0d8cd708c/docs/gpu_backends.md).
-- **Workaround implemented:** `src/float_compare.vx` provides `f32_bits_eq`,
+- **Workaround implemented:** `src/values/float_compare.vx` provides `f32_bits_eq`,
   `f32_bits_ne`, `f32_bits_lt`, `f32_bits_le`, `f32_bits_gt` and `f32_bits_ge`.
   Both operands are encoded `u32` words, so an arbitrary binary32 filter constant
   never passes through a floating-point operation. NaNs are unordered (`!=` is
@@ -112,10 +112,10 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   ms over 128,000,000 values, `probes/filter_select.vx`, Apple M2 Pro), partly because the
   loop called `f32_bits_matches` instead of inlining it (F23). The CPU driver now compares
   integer keys against a range prepared once per scan (`f32_bits_range` and `key_in` in
-  src/compare.vx; DECODE.md, step 2): 93 ms, still with no floating-point operation, so the
+  src/values/compare.vx; DECODE.md, step 2): 93 ms, still with no floating-point operation, so the
   workaround holds on Metal. The predicates here remain the definition the ranges are tested
   against.
-- **Usage:** compile with `--package vinyl=src`, import `vinyl::float_compare`, and
+- **Usage:** compile with `--package vinyl=src`, import `vinyl::values::float_compare`, and
   call, for example, `f32_bits_gt(value_bits, constant_bits)`. Preserve encoded bits
   before arithmetic; these helpers cannot recover values already flushed to zero.
 - **Validation:** `scripts/probe-apple-gpu.sh` generates independent expectations
@@ -166,7 +166,7 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   `file_kind` and `PendingFile` (Vx PR #4156), which also return `FileError`.
 - **Rechecked at `b7c41ef05dfb`:** Vx PR #4251 adds `modified_time`, `set_modified_time`,
   `create_folder` and the variant `FileError::AlreadyExists`. A `match` that named every
-  variant no longer compiles (E3020). `open_error` in `src/input.vx` and the probe now name it.
+  variant no longer compiles (E3020). `open_error` in `src/file/input.vx` and the probe now name it.
   `seek` and `read` are unchanged.
 - **Rechecked at `8b955de6e2e5`:** unchanged; no commit touches `std/fs.vx`.
 - **Rechecked at `76d91b803741`:** [Vx PR #3613](https://github.com/vx-lang/Vx/pull/3613) is
@@ -175,7 +175,7 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   `FileError::InvalidInput` (bridge status 4: options that do not go together, or a seek before
   the start). The raw `seek` and its -1 remain. The fallible bridge calls (`vx_file_try_read`,
   `_write`, `_seek`, `_open_options`) are now private to `std::fs`, so `probes/file_input/io.vx`
-  no longer calls `vx_file_try_read`. `src/input.vx` and `probes/file_input/safe_api.vx` use
+  no longer calls `vx_file_try_read`. `src/file/input.vx` and `probes/file_input/safe_api.vx` use
   `seek_to` and name `InvalidInput`; the probe checks that a seek before the start gives it.
 - **Rechecked at `d0d9d25d5c98`:** the probes pass unchanged; no commit touches `std/fs.vx`.
   Vx#1341 was closed as complete on 2026-11-30, after PR #3613; its closing comment records
@@ -227,7 +227,7 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   a borrow of its own field, in Rust as well, so these readers cannot be `Slice`s. A `Slice` is
   also limited to 2^31 values (F3). `ByteReader` stays a pointer, a `u64` length and a position.
   The owner of the bytes must outlive every reader, and the compiler does not check this.
-- **Workaround (applied in `src/bytes.vx`):** `byte_reader(ptr, len, base)` is `unsafe`, and
+- **Workaround (applied in `src/file/bytes.vx`):** `byte_reader(ptr, len, base)` is `unsafe`, and
   `unsafe fn vec_reader(&Vec<u8>, base)` takes the length from the `Vec`. Every read checks the
   remaining length. Ranges are checked with subtraction after the offset is checked, so
   `offset + length` never overflows. `same_bytes` compares two readers with
@@ -238,7 +238,7 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 
 ### F14. A `const` cannot be private to its file
 
-- **Revision:** `c1c1398dd8ad`, found while writing `src/metadata.vx`; rechecked unchanged at
+- **Revision:** `c1c1398dd8ad`, found while writing `src/file/metadata.vx`; rechecked unchanged at
   `b7c41ef05dfb`, `8b955de6e2e5`, `76d91b803741`, `d0d9d25d5c98` and `06d0dc17338b` (E6012 on both
   code generators).
 - **Reproducer:** `repros/const_name_clash.vx` with `repros/const_name_clash/a.vx` and `b.vx`:
@@ -253,10 +253,10 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 - **Actual:** E6012, "const 'LIMIT' is declared in more than one input", on both code
   generators. `pub const` does not parse ("Expected 'fn' after 'pub', 'pkg' or 'extern'"). So
   every `const` is visible in every file of the program, and no two files may use one name.
-  The corpus walker's own `FOOTER_SIGNATURE` clashed with the one in `src/metadata.vx`.
+  The corpus walker's own `FOOTER_SIGNATURE` clashed with the one in `src/file/metadata.vx`.
 - **Workaround:** give each constant a name that no other file uses, and declare it in one
-  place. `src/support.vx` reads `TYPE_INT32` and the other enum constants of
-  `src/metadata.vx` with no `pub`, which works only because a `const` is global; when Vx adds
+  place. `src/file/support.vx` reads `TYPE_INT32` and the other enum constants of
+  `src/file/metadata.vx` with no `pub`, which works only because a `const` is global; when Vx adds
   `pub const`, those become `pub`.
 - **Issue:** none for constants. [Vx#489](https://github.com/vx-lang/Vx/issues/489), on item
   visibility, was closed on 2026-12-03 as done for functions (`pub` and `docs/lang/visibility.md`);
@@ -351,7 +351,7 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 
 ### F20. A tensor view of a pointer from `?` gets the wrong element type on the flat path
 
-- **Revision:** `76d91b803741`, found while writing the work list (`src/exec_cpu.vx`,
+- **Revision:** `76d91b803741`, found while writing the work list (`src/exec/cpu.vx`,
   `decode_planned`); rechecked unchanged at `d0d9d25d5c98` (the flat MLIR fails to parse, and the
   program falls back to the AST code generator).
 - **Reproducer:** `repros/view_of_pointer_from_question_mark.vx`:
@@ -395,7 +395,7 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   `lo + (hi - lo + 1) / 2` it is E8009 as well, also with a guard that bounds the half. A counting
   loop with `invariant(i >= 0 && i <= n)` is proven. The cause has not been traced. **Issue:**
   none found.
-- **Also:** contracts on `place_i32` and `place_u32` (src/exec_cpu.vx) were tried and dropped:
+- **Also:** contracts on `place_i32` and `place_u32` (src/exec/cpu.vx) were tried and dropped:
   the loop invariants are accepted, but the `ensures` needs `Vec::len() >= 0`, which the prover
   does not know, every caller must then prove `at <= len`, and the prover does not relate `len`
   to the tensor's length, so the unchecked writes would not be proven in bounds anyway.
@@ -423,7 +423,7 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   reference; here the AST type is `Role` and the lowered value is a pointer to the field, so the
   subject is neither a number nor a bool.
 - **Workaround:** take the value as a parameter: `is_output_and_filter(c.role)` in src/scan.vx,
-  as `is_output` in src/exec_cpu.vx already did. `scripts/test-vx.sh` shows the fallback, which
+  as `is_output` in src/exec/cpu.vx already did. `scripts/test-vx.sh` shows the fallback, which
   is how this was found.
 - **Issue:** none found. Searches of the Vx issues for the decline message, a flat-path `match`
   on an enum, and `get_ref` found only other shapes (Vx#4153 and Vx#2814, closed and open).
@@ -547,7 +547,7 @@ Zig comparisons say what to run.
 - **Left open:** Vx's `Result` skip is 27 to 37% slower than Rust's, though its sticky skip is
   within 9%. That is [I6](#i6-why-is-a-result-per-read-slower-in-vx-than-in-rust).
 - **Also seen:** `benchmarks/thrift_footer_speed.vx` now decodes the footer in 14.1 to 14.2 ms,
-  against 19.5 ms at `c1c1398dd8ad`, with no change to src/metadata.vx; the skip is unchanged at
+  against 19.5 ms at `c1c1398dd8ad`, with no change to src/file/metadata.vx; the skip is unchanged at
   14.5 ms. Not traced; the nested decoders return plain structs, so F13's fix may not be the
   cause.
 
@@ -608,7 +608,7 @@ Zig comparisons say what to run.
 
 - **Settled:** Vx#1341 closed as complete (F7). `File::read` takes a whole `Vec<u8>` and writes
   from its start, so a loop that fills a buffer in parts reads into a scratch `Vec` and copies
-  (`LocalFile::read_range`, src/input.vx). There is no `read_exact`.
+  (`LocalFile::read_range`, src/file/input.vx). There is no `read_exact`.
 - **Not known:** whether a writable slice can be written in the library, as `Slice<T>` is:
   `SliceMut<T> { ptr : *mut T, len : i32, borrows : PhantomData<&mut T> }`, made by
   `Vec::slice_mut(&mut self, from, to)`. It is safe only if the checker treats
@@ -683,7 +683,7 @@ corpus walk), `scripts/test-gpu.sh` (30 of 30), `scripts/probe.sh`,
 `scripts/probe-file-input.sh` and every reproducer, on both code generators with the flags its
 header gives, ran. The F13 probe was timed against its Rust twin. The Python fixture tests did
 not run: no Python with pyarrow 26.0.1 on this machine. One change in Vinyl: `decode_spans`
-(src/decode.vx) uses `for` loops, as F5's fix allows; `benchmarks/decode_speed.vx` is unchanged
+(src/file/pages.vx) uses `for` loops, as F5's fix allows; `benchmarks/decode_speed.vx` is unchanged
 at 8 ms for 64 MiB.
 
 Built the pinned compiler (`d0d9d25d5c98`, 2026-12-01, 26 commits after `76d91b803741`) in the
@@ -701,8 +701,8 @@ walk of `scripts/test-thrift-corpus.sh` (3 runs, no failures), `scripts/probe.sh
 F5 IR check was redone. The Python fixture tests did not run: no Python with pyarrow 26.0.1 on
 this machine. The probes now print W1007 for an `as` cast that only widens; it is a warning.
 
-Changes in Vinyl: `src/input.vx` seeks with `seek_to` and names `FileError::InvalidInput` (F7);
-`exec_cpu` reserves the output filter column (F3); `probes/file_input/io.vx` drops the
+Changes in Vinyl: `src/file/input.vx` seeks with `seek_to` and names `FileError::InvalidInput` (F7);
+`exec::cpu` reserves the output filter column (F3); `probes/file_input/io.vx` drops the
 now-private `vx_file_try_read`; `safe_api.vx` checks `seek_to` and `InvalidInput`; and the F10
 bridge reproducer declares `vx_file_seek` and is expected to run on both generators.
 
@@ -720,7 +720,7 @@ Built the pinned compiler (`b7c41ef05dfb`, 2026-11-28, 17 commits after `c1c1398
 reports what its entry says. `benchmarks/thrift_footer_speed.vx` compiles; it did not run,
 because the wide footer needs pyarrow to generate.
 
-Two changes were needed. `FileError::AlreadyExists` (F7) needed an arm in `src/input.vx` and in
+Two changes were needed. `FileError::AlreadyExists` (F7) needed an arm in `src/file/input.vx` and in
 `probes/file_input/safe_api.vx`. `ByteReader` now uses `core::ptr::compare_bytes` and
 `String::from_bytes` instead of loops that read one byte at a time. `explain` uses
 `append_to` and `push_ascii`. See the git log.
@@ -1028,7 +1028,7 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
   'x15'`, on both code generators; `0xFFu32` failed the same way. The lexer had no radix
   prefixes.
 - **Former workaround (replaced):** decimal literals with the hex in a comment
-  (`src/footer.vx` wrote "PAR1" as `827474256u32`). Vinyl's masks, magic numbers and test
+  (`src/file/footer.vx` wrote "PAR1" as `827474256u32`). Vinyl's masks, magic numbers and test
   constants now use hex literals. Tests keep `hex("15 04 00")` for byte sequences, as the
   clearer way to write them.
 - **Issue:** [Vx#783](https://github.com/vx-lang/Vx/issues/783), closed.
@@ -1125,12 +1125,12 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 - **What a fix gives Vinyl:** the probe's large-error case would drop from 136 ms to about
   40 ms. The per-call tag check remains, in Rust as well, so the sticky-error reader (14.4 ms
   on the wide footer) stays faster than per-value `Result` either way.
-- **Former workaround, kept as the design (`src/thrift.vx`):** keep `Result` at struct boundaries
+- **Former workaround, kept as the design (`src/file/thrift.vx`):** keep `Result` at struct boundaries
   and out of per-value reads: a reader with a sticky error (the first error is stored in the reader,
   later reads return 0 and stop every loop). An inlined call is not enough: LLVM keeps an inlined
   `Result` in stack memory too, so `ByteReader` has `_status` forms of `read_u8`, `skip` and
   `read_uleb128` that report failure in a code. See [THRIFT.md](THRIFT.md#measurements).
-- **In the metadata decoders** (`src/metadata.vx`): the same cost per struct. With a
+- **In the metadata decoders** (`src/file/metadata.vx`): the same cost per struct. With a
   `Result<ColumnMetaData, ParseError>` (and the other nested structs) returned from each
   decoder, and two small `Vec`s per column chunk, the wide footer took 45 ms to decode; with
   nested decoders that report to the sticky reader and return plain structs, and no allocation
@@ -1171,7 +1171,7 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 
 ### F16. Fixed: a `match` that gave a field of its binding failed code generation without a type
 
-- **Original revision:** `b7c41ef05dfb`, found while writing `src/decode.vx`; unchanged at
+- **Original revision:** `b7c41ef05dfb`, found while writing `src/file/pages.vx`; unchanged at
   `8b955de6e2e5`, `76d91b803741`, `d0d9d25d5c98` and `06d0dc17338b`.
 - **Verified fixed at `ea0d9e8ca321`:** `repros/match_payload_field_type.vx` prints `7` on the
   flat code generator (`VX_FLAT_DBG=1` shows "emitted module via the flat path"), on the AST
@@ -1192,7 +1192,7 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
   With the type named, the program printed `7`, but the flat code generator declined the
   function ("a match arm whose type cannot be inferred"), so the whole program fell back to the
   AST code generator.
-- **Former workaround (removed):** `pages_of` in `src/decode.vx` let the arm give the whole
+- **Former workaround (removed):** `pages_of` in `src/file/pages.vx` let the arm give the whole
   `DataPageHeader` and read `num_values` after the `match`. It now gives `d.num_values` from the
   arm, and stays on the flat path.
 - **Issue:** related to [Vx#2814](https://github.com/vx-lang/Vx/issues/2814), still open. Its

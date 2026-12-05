@@ -8,7 +8,7 @@ import core::convert;
 import std::string;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
+import vinyl::file::bytes;
 
 // True when `r` is an error of kind `code` at file offset `offset`.
 fn is_err(r : Result<u32, ParseError>, code : i32, offset : u64) -> bool {

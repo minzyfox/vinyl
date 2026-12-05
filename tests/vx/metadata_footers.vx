@@ -1,4 +1,4 @@
-// Decodes the FileMetaData of each generated fixture with src/metadata.vx, whole, cut short,
+// Decodes the FileMetaData of each generated fixture with src/file/metadata.vx, whole, cut short,
 // and with bytes changed.
 //
 // - Whole: the decode succeeds.
@@ -7,7 +7,7 @@
 // - Each byte set to 0x00, 0xFF and its complement, then a seeded run of 2,000 changes of 1 to
 //   4 bytes: the decode returns a result every time, never stops the program, and reports an
 //   error offset inside the metadata. When a changed footer decodes, the generic skip
-//   (src/thrift.vx) must also end exactly at its end: the decoder is stricter than the skip.
+//   (src/file/thrift.vx) must also end exactly at its end: the decoder is stricter than the skip.
 //
 // Run with scripts/test-vx.sh from the repository root. It prints "metadata_footers: ok" when
 // every check passes.
@@ -18,11 +18,11 @@ import std::fs;
 import std::string;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::input;
-import vinyl::footer;
-import vinyl::thrift;
-import vinyl::metadata;
+import vinyl::file::bytes;
+import vinyl::file::input;
+import vinyl::file::footer;
+import vinyl::file::thrift;
+import vinyl::file::metadata;
 
 const TRUNCATED : i32 = 2;
 const BAD_LENGTH : i32 = 4;

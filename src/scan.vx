@@ -22,12 +22,12 @@ import std::fs;
 import std::string;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::input;
-import vinyl::footer;
-import vinyl::metadata;
-import vinyl::support;
-import vinyl::compare;
+import vinyl::file::bytes;
+import vinyl::file::input;
+import vinyl::file::footer;
+import vinyl::file::metadata;
+import vinyl::file::support;
+import vinyl::values::compare;
 
 // Where a scan runs. Both engines read the same plan.
 enum Engine {
@@ -258,7 +258,7 @@ pub fn engine_name(engine : Engine) -> *const i8 {
   }
 }
 
-// The code of `op` that the element functions of src/compare.vx take.
+// The code of `op` that the element functions of src/values/compare.vx take.
 pub fn op_code(op : CompareOp) -> i32 {
   match op {
     CompareOp::Eq() => {

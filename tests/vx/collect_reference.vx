@@ -11,8 +11,8 @@ import std::vec;
 import vinyl::error;
 import vinyl::scan;
 import vinyl::arrow;
-import vinyl::executor;
-import vinyl::exec_cpu;
+import vinyl::exec::executor;
+import vinyl::exec::cpu;
 
 fn check(ok : bool, what : *const i8) -> void {
   if !ok {

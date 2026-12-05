@@ -1,4 +1,4 @@
-// Checks the Thrift compact protocol reader (src/thrift.vx) and `ByteReader::read_uleb128`
+// Checks the Thrift compact protocol reader (src/file/thrift.vx) and `ByteReader::read_uleb128`
 // against hand-written byte sequences: one or more checks for each rule in docs/THRIFT.md.
 // Run with scripts/test-vx.sh. It prints "thrift: ok" when every check passes.
 //
@@ -9,8 +9,8 @@ import core::option;
 import core::result;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::thrift;
+import vinyl::file::bytes;
+import vinyl::file::thrift;
 
 const BASE : u64 = 1000u64;
 
