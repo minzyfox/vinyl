@@ -4,7 +4,7 @@
 // it: the CPU driver in a loop, a GPU kernel for each lane. The operator is a code (`OP_EQ` ..
 // `OP_GE`), not the scan's `CompareOp`, so the functions take only scalars and a kernel can call
 // them. `op_code` in src/scan.vx gives the code of a `CompareOp`.
-import vinyl::float_compare;
+import vinyl::values::float_compare;
 
 const OP_EQ : i32 = 0;
 const OP_NE : i32 = 1;
@@ -26,7 +26,7 @@ ensures writes_only()
   return false;
 }
 
-// `bits op c` under IEEE rules, on the encoded bits of two FLOAT values (src/float_compare.vx):
+// `bits op c` under IEEE rules, on the encoded bits of two FLOAT values (src/values/float_compare.vx):
 // a NaN is unordered, so only `!=` holds for it, and -0 equals +0. An unknown code matches
 // nothing.
 pub fn f32_bits_matches(bits : u32, op : i32, c : u32) on Topology::Any -> bool

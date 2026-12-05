@@ -12,8 +12,8 @@ import core::option;
 import core::result;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::input;
+import vinyl::file::bytes;
+import vinyl::file::input;
 
 // "PAR1" and "PARE" read as little-endian u32 values.
 const MAGIC_PLAIN : u32 = 0x31524150u32;

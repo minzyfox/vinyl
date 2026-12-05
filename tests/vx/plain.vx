@@ -1,11 +1,11 @@
-// Checks the element functions of src/plain.vx on CPU. A page body starts at byte 3 of a tensor,
+// Checks the element functions of src/values/plain.vx on CPU. A page body starts at byte 3 of a tensor,
 // so a read that ignores `at`, or that needs 4-byte alignment, fails. The words cover zero, one,
 // both signed limits, all bits set and a word with four different bytes, so a wrong byte order or
 // a wrong sign shows. probes/apple_gpu/plain_values.vx calls the same functions in a Metal
 // kernel. Run with scripts/test-vx.sh. It prints "plain: ok".
 import core::ptr;
 import std::vec;
-import vinyl::plain;
+import vinyl::values::plain;
 
 // The byte before the page body, at which no read may start.
 const PLAIN_TEST_AT : i64 = 3;

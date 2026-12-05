@@ -1,15 +1,15 @@
 # Thrift compact protocol: design
 
-Status: implemented. The protocol layer (`src/thrift.vx`) has sticky errors (see
-[Measurements](#measurements)); the struct layer (`src/metadata.vx`) decodes the structs below,
-and `src/support.vx` refuses what milestone 1 does not read. Covers the TODO items "Implement the
+Status: implemented. The protocol layer (`src/file/thrift.vx`) has sticky errors (see
+[Measurements](#measurements)); the struct layer (`src/file/metadata.vx`) decodes the structs below,
+and `src/file/support.vx` refuses what milestone 1 does not read. Covers the TODO items "Implement the
 required Thrift compact protocol parsing and unknown-field skipping", "Parse schema, row groups,
 column chunks, and V1 page descriptions on the CPU" and "Compare metadata with reference
 output".
 
 Parquet metadata is Thrift structs written with the compact protocol: the footer's
 `FileMetaData`, and the `PageHeader` before every page. `read_footer` already gives a bounded
-`ByteReader` over the metadata bytes ([`src/footer.vx`](../src/footer.vx)). This layer turns
+`ByteReader` over the metadata bytes ([`src/file/footer.vx`](../src/file/footer.vx)). This layer turns
 those bytes into values, and refuses every byte sequence it cannot read without going outside
 its input.
 
@@ -86,13 +86,13 @@ the format but not read, so not checked: `ColumnChunk.file_offset` (deprecated) 
 
 Two layers, in two files:
 
-- **`src/thrift.vx`: the protocol.** A `CompactReader` wraps a `ByteReader` and knows only
+- **`src/file/thrift.vx`: the protocol.** A `CompactReader` wraps a `ByteReader` and knows only
   the wire format: varints, zigzag, field headers, list and map headers, binary, and a generic
   `skip(type)`. It knows nothing about Parquet.
-- **`src/metadata.vx`: the Parquet structs.** One decoder function per struct: a loop over
+- **`src/file/metadata.vx`: the Parquet structs.** One decoder function per struct: a loop over
   field headers, a branch on the field id, and a check of the wire type before reading.
 
-A third file, `src/support.vx`, decides what milestone 1 reads, on the decoded structs (see
+A third file, `src/file/support.vx`, decides what milestone 1 reads, on the decoded structs (see
 [What milestone 1 reads](#what-milestone-1-reads)).
 
 ```text
@@ -210,7 +210,7 @@ decoding into an arena (there is no allocator API for it yet, and ownership is c
 
 ## What milestone 1 reads
 
-`src/support.vx` runs on decoded metadata, before any page is read. `check_file` accepts a flat
+`src/file/support.vx` runs on decoded metadata, before any page is read. `check_file` accepts a flat
 schema of required `INT32` and `FLOAT` columns with no logical or converted type, in
 uncompressed chunks of `PLAIN` values (with `RLE` or `BIT_PACKED` listed for levels), with no
 dictionary page or dictionary encoding, not encrypted and not stored in another file.
@@ -277,7 +277,7 @@ All Vx tests run through `scripts/test-vx.sh`: flat and AST code generators, and
    struct. Result: 211 skip exactly, 11 encrypted footers are refused, and all 35 malformed
    files skip too; their damage is outside the metadata. This covers fields we never decode,
    such as statistics and key-value metadata, from real writers. The walk then decodes each
-   footer with `src/metadata.vx` and compares it with its digest (test 6), and runs
+   footer with `src/file/metadata.vx` and compares it with its digest (test 6), and runs
    `check_file`. All 211 match their digest. One malformed file that skips is refused by the
    decode: `bad_data/ARROW-GH-41317.parquet` has an `encodings` list of `i16`.
 4. **Truncation and mutation**, in `tests/vx/thrift_footers.vx`, over the four generated
@@ -318,7 +318,7 @@ union count not checked. Each fails test 6 or 7. Two that first passed (an encod
 one, checked only through the decoder's own accessor, and a missing `RowGroup.num_rows`) led to
 a direct check and a new case.
 
-Each test was checked by breaking the reader on purpose: 11 changes to `src/thrift.vx` and
+Each test was checked by breaking the reader on purpose: 11 changes to `src/file/thrift.vx` and
 `ByteReader::read_uleb128` (each limit removed or off by one, zigzag sign dropped, the nested
 field id not restored, skipping by the wrong type) each fail `tests/vx/thrift.vx` at the
 check aimed at them. Five changes run against the Thrift vectors; four fail, and the fifth
@@ -335,7 +335,7 @@ Remeasured at Vx `c764af261852`, after F13's fix, with the same footer and media
 | Vinyl: open the file and read the footer bytes | 0.7 ms | |
 | Vinyl: skip `FileMetaData`, sticky errors | 14.3–14.5 ms | 490 MB/s |
 | The same skip with a `Result` on every read (`benchmarks/thrift_result_skip.vx`) | 18.8–20.0 ms | 360 MB/s |
-| Vinyl: decode `FileMetaData` with `src/metadata.vx` | 14.1–14.2 ms | 500 MB/s |
+| Vinyl: decode `FileMetaData` with `src/file/metadata.vx` | 14.1–14.2 ms | 500 MB/s |
 | Rust: the same skip, sticky / `Result` on every read (`benchmarks/thrift_result_skip.rs`) | 13.1 / 14.6 ms | |
 
 The decision below stands, for a smaller reason: a `Result` per read is now 1.3 to 1.4 times the
@@ -349,9 +349,9 @@ Medians of 20 runs:
 |---|---|---|
 | pyarrow `read_metadata`: read the file and decode the footer | 35 ms | 203 MB/s |
 | Vinyl: open the file and read the footer bytes | 0.6 ms | |
-| Vinyl: skip `FileMetaData`, sticky errors (`src/thrift.vx` now) | 14.4 ms | 490 MB/s |
+| Vinyl: skip `FileMetaData`, sticky errors (`src/file/thrift.vx` now) | 14.4 ms | 490 MB/s |
 | The same skip with `Result` on every read (before) | 130 ms | 54 MB/s |
-| Vinyl: decode `FileMetaData` with `src/metadata.vx` | 19.5 ms | 360 MB/s |
+| Vinyl: decode `FileMetaData` with `src/file/metadata.vx` | 19.5 ms | 360 MB/s |
 | The same decode with a `Result` per struct and two `Vec`s per column chunk (before) | 45 ms | 157 MB/s |
 
 The skip decodes nothing, so it is not comparable with pyarrow's full decode. The decode reads
@@ -389,7 +389,7 @@ struct decoders exist.
 | [F11](FRICTION.md#f11-fixed-assertfalse--failed-the-compile-also-on-a-branch-that-may-never-run) (fixed) | `assert` now works in error branches, but bad input returns a `ParseError`; `assert` is only for the parser's own invariants. |
 | [F12](FRICTION.md#f12-fixed-no-hexadecimal-integer-literals) (fixed) | Masks and magic numbers are hex literals. Type codes stay decimal, as the spec numbers them; tests build byte sequences with `hex("..")`. |
 | [F13](FRICTION.md#f13-fixed-a-result-with-a-large-error-type-was-slow-when-the-call-was-not-inlined) (fixed at `c764af261852`) | The protocol layer uses sticky errors and `_status` byte reads, not a `Result` per read, and nested struct decoders return plain structs: 14.4 ms for the skip instead of 130 ms, and 19.5 ms for the decode instead of 45 ms, measured before the fix. Since the fix, a large error costs what a small one does, but any `Result` from a call that is not inlined still costs about 3 times a plain value, in Rust too. Whether to keep the sticky reader is [FRICTION I1](FRICTION.md#i1-after-f13-do-sticky-errors-still-pay-for-themselves), to be settled on the wide footer. |
-| [F14](FRICTION.md#f14-a-const-cannot-be-private-to-its-file) private constants | Each constant has a name no other file uses. `src/support.vx` reads the enum constants of `src/metadata.vx` with no `pub`, which works only because a `const` is global. |
+| [F14](FRICTION.md#f14-a-const-cannot-be-private-to-its-file) private constants | Each constant has a name no other file uses. `src/file/support.vx` reads the enum constants of `src/file/metadata.vx` with no `pub`, which works only because a `const` is global. |
 
 New friction found while implementing goes into [FRICTION.md](FRICTION.md), with a reproducer.
 
@@ -399,7 +399,7 @@ This branch (protocol layer):
 
 - [x] Vendor `parquet.thrift` from parquet-format 2.14.0 (`04d56f29`) into
       `docs/references/`, with its revision, as the source of field ids.
-- [x] `src/thrift.vx`: `CompactReader` over `ByteReader`; type code constants.
+- [x] `src/file/thrift.vx`: `CompactReader` over `ByteReader`; type code constants.
 - [x] Varints (`ByteReader::read_uleb128`, one bounds check per value); zigzag `i16`, `i32`,
       `i64` with range checks; `i8`, `double` (as bits).
 - [x] Binary as a sub-`ByteReader`, with the length checked against the remaining bytes.
@@ -420,10 +420,10 @@ This branch (protocol layer):
 
 Struct layer:
 
-- [x] `src/metadata.vx`: decoders for the structs in the table. Enums stay `i32`; what is
-      unknown or unread is refused by `src/support.vx`.
+- [x] `src/file/metadata.vx`: decoders for the structs in the table. Enums stay `i32`; what is
+      unknown or unread is refused by `src/file/support.vx`.
 - [x] Lazy row groups (trick 4): measured and not taken; the decode is eager.
-- [x] Reject what milestone 1 does not support with named reasons (`src/support.vx`).
+- [x] Reject what milestone 1 does not support with named reasons (`src/file/support.vx`).
 - [x] Compare decoded metadata with an independent reference for every fixture (test 6), and
       with digests for every corpus file.
 - [x] Truncation and mutation of the full decode (test 8).

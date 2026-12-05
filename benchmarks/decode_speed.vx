@@ -1,4 +1,4 @@
-// The speed of decode_chunk (src/decode.vx) on one chunk of 16,777,216 INT32 values in 64 PLAIN
+// The speed of decode_chunk (src/file/pages.vx) on one chunk of 16,777,216 INT32 values in 64 PLAIN
 // pages (64 MiB), next to a plain copy of the same bytes. Run it at -O3:
 //
 //   scripts/vxc -O3 --package vinyl=src --run benchmarks/decode_speed.vx
@@ -11,9 +11,9 @@ import core::result;
 import std::time;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::metadata;
-import vinyl::decode;
+import vinyl::file::bytes;
+import vinyl::file::metadata;
+import vinyl::file::pages;
 
 const PAGES : i32 = 64;
 const PAGE_VALUES : i32 = 262144;

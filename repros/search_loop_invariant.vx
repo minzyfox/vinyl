@@ -7,7 +7,7 @@
 // Expected: compiles (the invariant holds in linear integer arithmetic) and prints 4.
 // Actual: E8009, "this loop invariant ... may not hold after a pass through the loop body".
 // A counting loop with `invariant(i >= 0 && i <= n)` is proven, so loops in general are not the
-// problem; this shape is. The real search (src/exec_gpu.vx, page_of) has no contract for this.
+// problem; this shape is. The real search (src/exec/gpu.vx, page_of) has no contract for this.
 fn page_of(pages : i32, row : i32) -> i32
 requires pages >= 1
 ensures return >= 0 && return < pages

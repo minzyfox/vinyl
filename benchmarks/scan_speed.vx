@@ -26,8 +26,8 @@ import std::vec;
 import vinyl::error;
 import vinyl::scan;
 import vinyl::arrow;
-import vinyl::executor;
-import vinyl::exec_cpu;
+import vinyl::exec::executor;
+import vinyl::exec::cpu;
 
 extern { fn getrusage(who : i32, usage : *mut u8) -> i32; }
 

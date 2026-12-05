@@ -4,7 +4,7 @@
 // decoder in a loop, a GPU kernel for each of its lanes. So all engines give the same bits. Each
 // runs where it is called (`on Topology::Any`), and reads a tensor in any memory (`M : Memory`).
 //
-// None of them checks the page: the page walk (`pages_of` in src/decode.vx) already checked that
+// None of them checks the page: the page walk (`pages_of` in src/file/pages.vx) already checked that
 // each page lies inside the chunk's bytes and holds exactly 4 bytes for each of its values. A
 // tensor index outside the bytes still stops the program.
 

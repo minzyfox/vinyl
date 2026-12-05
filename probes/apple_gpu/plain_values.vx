@@ -1,4 +1,4 @@
-// The element functions of src/plain.vx in a Metal kernel give the CPU's words (docs/ENGINES.md,
+// The element functions of src/values/plain.vx in a Metal kernel give the CPU's words (docs/ENGINES.md,
 // layer 2). 600 words start at byte 3 of the bytes, so the reads are not 4-byte aligned, and the
 // words cross a 256-lane block boundary and end in a partial block. Every byte value appears, so
 // each word differs from its neighbours. scripts/probe-apple-gpu.sh runs it on Metal and with
@@ -6,7 +6,7 @@
 //
 //   scripts/vxc --package vinyl=src --host default --machine "$(scripts/vx-dir.sh)/fleet/m4-uma.vx" \
 //     --run probes/apple_gpu/plain_values.vx
-import vinyl::plain;
+import vinyl::values::plain;
 
 const WORDS : i32 = 600;
 const AT : i64 = 3;

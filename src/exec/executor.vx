@@ -16,9 +16,9 @@ import core::iter::traits;
 import core::option;
 import core::result;
 import vinyl::error;
-import vinyl::input;
+import vinyl::file::input;
 import vinyl::scan;
-import vinyl::work;
+import vinyl::file::work;
 
 // The most rows of one batch: a `Vec` and a tensor have `i32` lengths, and a GPU index is 32-bit
 // (docs/FRICTION.md, F3; docs/ENGINES.md, R8). cuDF cuts its output chunks at the same limit.

@@ -8,7 +8,7 @@
 //
 //   scripts/vxc -O3 --package vinyl=src --host default \
 //     --machine "$(scripts/vx-dir.sh)/fleet/m4-uma.vx" --run probes/engines/row_per_lane.vx
-import vinyl::plain;
+import vinyl::values::plain;
 
 const PAGES : i32 = 5;
 const LANES : i32 = 64;

@@ -90,7 +90,7 @@ silicon.
 
 | Path | Contents |
 |---|---|
-| `src/` | The reading code: input, footer, Thrift, metadata, support checks, scan, decode |
+| `src/` | The reading code, one directory per layer ([ENGINES.md](docs/ENGINES.md#layers)): the scan API in `scan.vx`; `file/` for input, footer, Thrift, metadata, support checks, pages and the work list; `values/` for element functions; `exec/` for the CPU and GPU drivers; Arrow arrays in `arrow.vx` |
 | `tests/` | Vx tests, the corpus manifest and the Python fixture tests |
 | `fixtures/` | Small generated Parquet files with reference output |
 | `probes/`, `repros/` | Vx feature probes, and minimal reproductions of Vx issues |

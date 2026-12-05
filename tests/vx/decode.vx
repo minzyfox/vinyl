@@ -1,4 +1,4 @@
-// Checks the chunk decoder (src/decode.vx, docs/DECODE.md step 1). Hand-built chunks, with page
+// Checks the chunk decoder (src/file/pages.vx, docs/DECODE.md step 1). Hand-built chunks, with page
 // headers written in Thrift's compact protocol, cover one page, many pages, an empty chunk, and
 // each refusal with its kind, file offset, column and page. Then every planned chunk of the four
 // fixtures in scope decodes to the values that scripts/generate-parquet-fixtures.py wrote, with
@@ -11,10 +11,10 @@ import std::fs;
 import std::string;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::input;
-import vinyl::metadata;
-import vinyl::decode;
+import vinyl::file::bytes;
+import vinyl::file::input;
+import vinyl::file::metadata;
+import vinyl::file::pages;
 import vinyl::scan;
 
 const TRUNCATED : i32 = 2;

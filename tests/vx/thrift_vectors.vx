@@ -2,7 +2,7 @@
 // thrift 0.25.0 (TCompactProtocol), seed 20261126, 120 vectors.
 //
 // Each vector is a struct that Apache Thrift wrote. The test decodes it with
-// src/thrift.vx, folds every field id, type and value into the digest that the
+// src/file/thrift.vx, folds every field id, type and value into the digest that the
 // generator computed from its Python values, and checks that the skip ends at the last
 // byte. It prints "thrift_vectors: ok" when every vector matches.
 // (From scripts/thrift_vectors_main.vx.in.)
@@ -11,8 +11,8 @@ import core::option;
 import core::result;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::thrift;
+import vinyl::file::bytes;
+import vinyl::file::thrift;
 
 fn hex_digit(c : u8) -> u8 {
   if c >= 48u8 && c <= 57u8 {

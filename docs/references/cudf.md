@@ -4,7 +4,7 @@ The GPU DataFrame library of RAPIDS, in C++ and CUDA (`libcudf`) with a Python l
 reader decodes pages on NVIDIA GPUs. Polars' GPU engine is `cudf_polars`, in the same repository:
 it translates a Polars plan into libcudf calls, so `polars-parquet` has no GPU path of its own
 ([polars.md](polars.md)). These notes are about what carries over to Vinyl's Apple GPU driver
-(`exec_gpu`, [ENGINES.md](../ENGINES.md)).
+(`exec::gpu`, [ENGINES.md](../ENGINES.md)).
 
 - **Source:** `github.com/rapidsai/cudf`, read at `5f02c053` (2026-11-30, version 27.02.00). Only
   the Parquet read paths were read:

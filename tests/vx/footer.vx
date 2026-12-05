@@ -10,9 +10,9 @@ import std::fs;
 import std::string;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::input;
-import vinyl::footer;
+import vinyl::file::bytes;
+import vinyl::file::input;
+import vinyl::file::footer;
 
 fn check(ok : bool, what : *const i8) -> void {
   if !ok {

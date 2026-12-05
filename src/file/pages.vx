@@ -9,18 +9,18 @@
 // them, and decodes nothing: every page lies inside the chunk, each page holds exactly as many
 // bytes as its values need, and the pages hold exactly the chunk's values. An error inside the
 // page walk names the column and the page. `decode_spans` then reads each value with the
-// element functions of src/plain.vx (layer 2), which every engine shares. `decode_chunk` does
-// both, for one chunk; the drivers walk the pages once, in the work list (src/work.vx).
+// element functions of src/values/plain.vx (layer 2), which every engine shares. `decode_chunk` does
+// both, for one chunk; the drivers walk the pages once, in the work list (src/file/work.vx).
 import core::ptr;
 import core::option;
 import core::result;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::thrift;
-import vinyl::metadata;
-import vinyl::support;
-import vinyl::plain;
+import vinyl::file::bytes;
+import vinyl::file::thrift;
+import vinyl::file::metadata;
+import vinyl::file::support;
+import vinyl::values::plain;
 
 // The most values that one chunk may hold: a `Vec` has `i32` lengths (docs/FRICTION.md, F3).
 const DECODE_MAX_VALUES : u64 = 0x7FFF_FFFF;

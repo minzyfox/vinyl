@@ -1,6 +1,6 @@
 // Times the Thrift compact reader on one file's footer: reading the footer from the file,
 // skipping FileMetaData as one struct (the whole walk that a decode also does), and decoding it
-// with src/metadata.vx. Make a wide
+// with src/file/metadata.vx. Make a wide
 // footer with scripts/generate-wide-footer.py, then run
 //
 //   scripts/vxc -O3 --package vinyl=src --run benchmarks/thrift_footer_speed.vx -- /tmp/wide.parquet
@@ -14,11 +14,11 @@ import std::string;
 import std::time;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::input;
-import vinyl::footer;
-import vinyl::thrift;
-import vinyl::metadata;
+import vinyl::file::bytes;
+import vinyl::file::input;
+import vinyl::file::footer;
+import vinyl::file::thrift;
+import vinyl::file::metadata;
 
 const RUNS : i32 = 20;
 

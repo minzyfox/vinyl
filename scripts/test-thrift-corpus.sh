@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Skips the FileMetaData of every Parquet file in the pinned parquet-testing corpus with the
-# Thrift compact reader, then decodes it with src/metadata.vx (tests/corpus/thrift_skip.vx).
+# Thrift compact reader, then decodes it with src/file/metadata.vx (tests/corpus/thrift_skip.vx).
 #
 #   scripts/fetch-parquet-testing.sh     # once
 #   scripts/test-thrift-corpus.sh        # flat, AST and -O3

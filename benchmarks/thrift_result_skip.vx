@@ -1,7 +1,7 @@
-// docs/FRICTION.md, I1: do the sticky errors of src/thrift.vx still pay for themselves now that
+// docs/FRICTION.md, I1: do the sticky errors of src/file/thrift.vx still pay for themselves now that
 // F13 is fixed? This skips the same FileMetaData three ways and times each, the median of 20:
 //
-//   sticky     `CompactReader::skip_value` (src/thrift.vx), as the reader does it
+//   sticky     `CompactReader::skip_value` (src/file/thrift.vx), as the reader does it
 //   result A   the same walk and the same checks with a `Result` from every read, down to
 //              `ByteReader`'s `Result` methods: THRIFT.md's "with `Result` on every read"
 //   result B   the same, but the byte reads use `ByteReader`'s `_status` forms and make the
@@ -22,10 +22,10 @@ import std::string;
 import std::time;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::input;
-import vinyl::footer;
-import vinyl::thrift;
+import vinyl::file::bytes;
+import vinyl::file::input;
+import vinyl::file::footer;
+import vinyl::file::thrift;
 
 const SKIP_RUNS : i32 = 20;
 

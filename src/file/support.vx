@@ -6,7 +6,7 @@
 // adds it, at the file offset of the schema element or column chunk that uses it. Metadata that
 // contradicts itself (a chunk whose type is not its column's) is `Malformed`.
 //
-// The checks run on decoded metadata (src/metadata.vx), before any page is read, in two parts.
+// The checks run on decoded metadata (src/file/metadata.vx), before any page is read, in two parts.
 // `check_file_shape` checks what matters whatever a scan reads: encryption, a nested schema, and
 // metadata that contradicts itself. `check_column` checks one column and its chunks against what
 // milestone 1 reads, so a scan checks only the columns it reads. `check_file` runs both for every
@@ -18,8 +18,8 @@ import core::option;
 import core::result;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::metadata;
+import vinyl::file::bytes;
+import vinyl::file::metadata;
 
 fn unsupported(offset : u64, reason : *const i8) -> ParseError {
   return parse_error(ErrorKind::Unsupported, offset, reason);

@@ -1,10 +1,10 @@
 // The CPU driver (docs/ENGINES.md, layer 3; docs/DECODE.md, steps 2 and 3).
 //
 // It loops and places, and decodes nothing by itself: values come from `decode_spans`, which
-// reads the work list's pages of each chunk with the element functions of src/plain.vx, through
+// reads the work list's pages of each chunk with the element functions of src/values/plain.vx, through
 // a tensor view of the chunk in the mapped file (no copy). The filter compares each value's key
 // with a range prepared once for the scan (`i32_range` or `f32_bits_range`, then `key_in`, in
-// src/compare.vx), which give the answers of `i32_matches` and `f32_bits_matches`, the
+// src/values/compare.vx), which give the answers of `i32_matches` and `f32_bits_matches`, the
 // definitions that the GPU's kernels call.
 //
 // The work goes one column at a time, so one decoded chunk is in memory at once, beside the
@@ -22,15 +22,15 @@ import core::result;
 import std::string;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::input;
-import vinyl::metadata;
-import vinyl::decode;
-import vinyl::compare;
+import vinyl::file::bytes;
+import vinyl::file::input;
+import vinyl::file::metadata;
+import vinyl::file::pages;
+import vinyl::values::compare;
 import vinyl::scan;
 import vinyl::arrow;
-import vinyl::executor;
-import vinyl::work;
+import vinyl::exec::executor;
+import vinyl::file::work;
 
 // The most values of one output column: a `Vec` and a tensor have `i32` lengths
 // (docs/FRICTION.md, F3; docs/ENGINES.md, R8).

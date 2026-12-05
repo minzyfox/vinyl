@@ -13,13 +13,13 @@
 //
 // With a filter (step 3c), one launch decodes the filter column and compares each row with
 // `i32_matches` or `f32_bits_matches`, the CPU's comparisons, into a mask of one byte per row.
-// `select_rows` (src/gpu_select.vx) turns the mask into the selected rows, in order. Then each
+// `select_rows` (src/exec/gpu_select.vx) turns the mask into the selected rows, in order. Then each
 // output column, the filter column too when it is output, is decoded at those rows only: one
 // lane for each selected row, which writes only its own slot. No column is decoded whole.
 //
 // Nothing in a kernel checks a tensor index, so the kernels rely on the work list: every span
 // lies inside the file and holds exactly its values, and the pages of a column hold exactly the
-// file's rows, in order (src/work.vx, src/decode.vx). The search has no contract: the prover
+// file's rows, in order (src/file/work.vx, src/file/pages.vx). The search has no contract: the prover
 // cannot prove a binary search's bounds (docs/FRICTION.md, F21). tests/gpu/page_of.vx checks it on
 // tables with empty pages first, inside and last, on Metal and on the CPU copy of the kernels.
 //
@@ -32,16 +32,16 @@ import core::result;
 import std::string;
 import std::vec;
 import vinyl::error;
-import vinyl::input;
-import vinyl::metadata;
-import vinyl::plain;
-import vinyl::decode;
+import vinyl::file::input;
+import vinyl::file::metadata;
+import vinyl::values::plain;
+import vinyl::file::pages;
 import vinyl::scan;
-import vinyl::work;
-import vinyl::compare;
+import vinyl::file::work;
+import vinyl::values::compare;
 import vinyl::arrow;
-import vinyl::executor;
-import vinyl::gpu_select;
+import vinyl::exec::executor;
+import vinyl::exec::gpu_select;
 
 // The most values of one output column: a GPU tensor index is 32-bit (R8).
 const GPU_MAX_VALUES : i64 = 0x7FFF_FFFF;

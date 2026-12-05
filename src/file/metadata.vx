@@ -4,7 +4,7 @@
 //
 // Each decoder loops over the field headers of one struct, checks a field's wire type before
 // reading it, and records the required fields it saw in a bitmask. Errors are sticky
-// (src/thrift.vx): the decoders of nested structs report a missing or malformed field to the
+// (src/file/thrift.vx): the decoders of nested structs report a missing or malformed field to the
 // reader and return plain values, since a `Result` per struct would be returned through memory
 // (F13). Only `decode_file_meta_data` and `decode_page_header` return a `Result`, and they
 // check `status()` before they return `Ok`, so a value read after an error is never part of a
@@ -19,9 +19,9 @@ import core::option;
 import core::result;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::thrift;
-import vinyl::footer;
+import vinyl::file::bytes;
+import vinyl::file::thrift;
+import vinyl::file::footer;
 
 // `Type`, the physical type.
 const TYPE_BOOLEAN : i32 = 0;

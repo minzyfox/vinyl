@@ -23,12 +23,18 @@ flowchart TB
   GPU --> L4
 ```
 
-| Layer | Holds | Knows about hardware | Module(s) |
+| Layer | Holds | Knows about hardware | Source |
 |---|---|---|---|
-| 1. Host planning | input, footer, metadata, `check_*`, plan, page walk | no: it runs on the host only | `input`, `footer`, `thrift`, `metadata`, `support`, `scan`, `pages` (new) |
-| 2. Element logic | the meaning of each value: decode, compare, later levels and dictionaries | no: each function runs where it is called | `values` (new), `float_compare` |
-| 3. Drivers | where the work runs, how it is split, what moves where | yes, one module for each kind of hardware | `exec_cpu` (new), `exec_gpu` (new, GPU builds only) |
-| 4. Arrow columns | the Arrow memory layout, and where a column's buffers live | only "host or device" | `arrow` (new), device arrays in `exec_gpu` |
+| API | `Scan`, its builder, `plan` and `explain` | no | `src/scan.vx`, `src/error.vx` |
+| 1. Host planning | input, footer, metadata, `check_*`, page walk, work list | no: it runs on the host only | `src/file/`: `input`, `bytes`, `thrift`, `footer`, `metadata`, `support`, `pages`, `work` |
+| 2. Element logic | the meaning of each value: decode, compare, later levels and dictionaries | no: each function runs where it is called | `src/values/`: `plain`, `compare`, `float_compare` |
+| 3. Drivers | where the work runs, how it is split, what moves where | yes, one module for each kind of hardware | `src/exec/`: `executor` (the trait), `cpu`, `gpu` and `gpu_select` (GPU builds only) |
+| 4. Arrow columns | the Arrow memory layout, and where a column's buffers live | only "host or device" | `src/arrow.vx`, device arrays in `exec::gpu` |
+
+A directory holds one layer, so its imports show the rules: a file in `src/values/` imports
+nothing from `src/file/` or `src/exec/` (R2). Import a module by its path, as `import vinyl::values::plain;`. Vx has no
+path-qualified names yet (FRICTION.md, F15), so a function's name must still be unique across
+the package.
 
 ## Rules
 
@@ -47,9 +53,9 @@ flowchart TB
 
 ## Layer 1: the work list
 
-The page walk ([src/decode.vx](../src/decode.vx), checks in
+The page walk ([src/file/pages.vx](../src/file/pages.vx), checks in
 [DECODE.md](DECODE.md#step-1-decode-one-chunk)) runs here, once, before any driver. It gives
-data, and decodes nothing. Built in [src/work.vx](../src/work.vx):
+data, and decodes nothing. Built in [src/file/work.vx](../src/file/work.vx):
 
 ```text
 PageSpan      { body_offset: u64,  // file offset of the page's values
@@ -111,7 +117,7 @@ trait Executor {
 }
 ```
 
-Built so far ([src/executor.vx](../src/executor.vx)): `type Output`, `engine()`, `cost()` and
+Built so far ([src/exec/executor.vx](../src/exec/executor.vx)): `type Output`, `engine()`, `cost()` and
 `run(&mut self, work: &WorkList, file: &MappedFile)`, with `collect<E : Executor>(&mut Scan, &mut
 E)` and `batches<E : Executor>(&mut Scan, E, budget)`. `batches` gives a `Batches<E>`, a
 `core::iter::Iterator` of `Result<E::Output, ParseError>`: whole row groups in file order, each
@@ -124,7 +130,7 @@ so the table stays in the core, as `engine_reads` in src/scan.vx, until a driver
 type list. `engine_max_file` there says that the Apple GPU reads files below 2 GiB (R8), so `plan`
 refuses a larger file for it and `explain` says why.
 
-The GPU driver ([src/exec_gpu.vx](../src/exec_gpu.vx), `GpuExecutor`) transfers one view of the
+The GPU driver ([src/exec/gpu.vx](../src/exec/gpu.vx), `GpuExecutor`) transfers one view of the
 mapped file, made from a `*const u8`, which the GPU reads in place (Metal wraps the mapping's pages
 at each wait, with no copy), then decodes each output column in one launch: one lane for each output
 row, which finds its page with `page_of`, a binary search over the column's page table (each page's
@@ -132,7 +138,7 @@ file offset and first output row, over every row group). Its output is a `Device
 arrays; `to_host()` copies them into host arrays.
 
 With a filter, one launch decodes the filter column and writes a mask of one byte per row (the
-comparisons of src/compare.vx); `select_rows` ([src/gpu_select.vx](../src/gpu_select.vx)) turns
+comparisons of src/values/compare.vx); `select_rows` ([src/exec/gpu_select.vx](../src/exec/gpu_select.vx)) turns
 it into the selected row numbers, in order; then one launch per output column decodes those rows
 only, one lane for each selected row. Vx has no prefix sum across lanes yet (Vx#3872), and a
 lane cannot write at its prefix sum (R9), so `select_rows` takes three steps: each block's own
@@ -150,7 +156,7 @@ budgets, both against the CPU driver. `scripts/test-gpu.sh` runs them on every
 code generator, on Metal (each test predicts its launches, and the log must show exactly that
 many) and with `VX_METAL=0`.
 
-| | CPU driver (`exec_cpu`) | GPU driver (`exec_gpu`) |
+| | CPU driver (`exec::cpu`) | GPU driver (`exec::gpu`) |
 |---|---|---|
 | Built in | every build | builds with a machine file that declares the device (`--machine`) |
 | Bytes in | a tensor view (`tensor_view_1d`) of the chunk's `Vec`, with no copy | one page-aligned view of the whole mapped file, transferred at each `run`; the GPU reads it in place, as Metal wraps the mapping's pages at each wait, with no copy (`probes/engines/view_per_batch.vx`). Kernels read each span at its file offset (E1) |
@@ -161,7 +167,7 @@ many) and with `VX_METAL=0`.
 | Output | host Arrow arrays | device Arrow arrays; `to_host()` is a `transfer`, then a copy into a host tensor while F18 stands |
 | Checked | the reference tests | the reference tests, with Metal dispatch confirmed and with `VX_METAL=0` |
 
-A driver for another GPU kind reuses `exec_gpu`'s source when the machine file names its
+A driver for another GPU kind reuses `exec::gpu`'s source when the machine file names its
 levels (`blocks`, `subgroups`, `lanes`). Vx emits PTX for NVIDIA and Metal Shading Language for
 Apple from the same kernel. One Vx build carries one dispatch library, so each build targets one
 GPU kind.
@@ -175,7 +181,7 @@ validity bitmap (milestone 2) and offsets (milestone 4).
 |---|---|---|
 | Layout functions: values length, validity bit `i`, offsets of `i` | `arrow`, generic over `M` | written once |
 | Host arrays: `HostInt32Array`, `HostFloat32Array`, `HostBatch` | `arrow` | `Tensor<_, [?]>` in CPU memory |
-| Device arrays: `DeviceInt32Array`, ..., `DeviceBatch` | `exec_gpu` | `Tensor<_, [?], Memory::HBM>`; `to_host()` gives a `HostBatch` |
+| Device arrays: `DeviceInt32Array`, ..., `DeviceBatch` | `exec::gpu` | `Tensor<_, [?], Memory::HBM>`; `to_host()` gives a `HostBatch` |
 | Export to other programs | `arrow_c` (later) | the Arrow C Data Interface for host arrays, and the C Device Data Interface (`ArrowDeviceArray`, device type Metal) for device arrays |
 
 Names carry a prefix (`Host`, `Device`, `Arrow`) because a name that two directly imported
@@ -258,11 +264,11 @@ What this decides:
 ## Order of work
 
 1. Done: layer 1 and 2 refactor. `decode_chunk` is `pages_of` (layer 1) and the element
-   functions of `src/plain.vx` (layer 2). The same tests pass, the speed is unchanged, and the
+   functions of `src/values/plain.vx` (layer 2). The same tests pass, the speed is unchanged, and the
    same functions run in a Metal kernel.
-2. Done: `arrow` with host arrays, and `exec_cpu`: decode, select and gather. `collect` on CPU
+2. Done: `arrow` with host arrays, and `exec::cpu`: decode, select and gather. `collect` on CPU
    matches every reference ([DECODE.md](DECODE.md) steps 2 and 3).
-3. `exec_gpu` and device arrays: the same tests on Metal and with `VX_METAL=0`.
+3. `exec::gpu` and device arrays: the same tests on Metal and with `VX_METAL=0`.
    - Done (3a): the work list on the host, read from one mapping of the file; the CPU driver
      decodes from it.
    - Done (3b): `GpuExecutor` without the filter: one view of the mapped file, read in place

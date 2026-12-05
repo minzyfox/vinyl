@@ -3,7 +3,7 @@
 //
 // The expected values come from Apache Thrift decoding each footer and page header by
 // field id, checked against pyarrow. The test decodes the same files with
-// src/metadata.vx and checks every value. It prints "metadata_reference: ok".
+// src/file/metadata.vx and checks every value. It prints "metadata_reference: ok".
 // (From scripts/metadata_reference_main.vx.in.)
 import core::ptr;
 import core::option;
@@ -12,11 +12,11 @@ import std::fs;
 import std::string;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::input;
-import vinyl::footer;
-import vinyl::thrift;
-import vinyl::metadata;
+import vinyl::file::bytes;
+import vinyl::file::input;
+import vinyl::file::footer;
+import vinyl::file::thrift;
+import vinyl::file::metadata;
 
 fn check(ok : bool, what : *const i8) -> void {
   if !ok {

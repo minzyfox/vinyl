@@ -62,7 +62,7 @@ The completed probes below describe the pinned revision, not current Vx generall
       dispatch on the M4 Pro, both code generators, and CPU fallback. See F6 for
       the subnormal comparison gap and the shared bit-based comparison workaround.
 - [x] Generalize and test bit-based FLOAT comparisons for arbitrary filter constants.
-      `src/float_compare.vx` implements all six IEEE predicates. The GPU runner checks
+      `src/values/float_compare.vx` implements all six IEEE predicates. The GPU runner checks
       2,320 pairs against an independent Python oracle on CPU and Metal, with both
       code generators and flat `-O3`. Scan probes use the helper for `> 20` and `> 0`.
       Native Metal comparisons still flush subnormal inputs (F6); use the helper
@@ -117,7 +117,7 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
 ### Input and metadata
 
 - [x] Implement owning local-file input with checked range access and a read path.
-      Return errors and release resources reliably. `src/input.vx` defines
+      Return errors and release resources reliably. `src/file/input.vx` defines
       `LocalFile`, opened with `open_local(&Files, &String)` or `open_in_folder`. It
       owns the `File`, so the file closes on every path. `read_range(offset, len)`
       returns a `Vec<u8>` of exactly `len` bytes for a `ByteReader`. Ranges outside the
@@ -138,12 +138,12 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
 - [x] Define a bounded byte reader and one parse-error type with kind, byte offset,
       and column/page context when known. Use explicit checks for untrusted data.
       `src/error.vx` defines `ParseError` with a kind, file offset, optional column
-      and page, and a fixed reason. `src/bytes.vx` defines `ByteReader` over a
+      and page, and a fixed reason. `src/file/bytes.vx` defines `ByteReader` over a
       pointer and length (F8), with overflow-safe range checks and file offsets.
       `tests/vx/byte_reader.vx` passes on both code generators and at `-O3`.
       Run Vx tests with `scripts/test-vx.sh`.
 - [x] Validate magic and footer length. Reject encrypted footers clearly.
-      `src/footer.vx`: `read_footer(&mut LocalFile)` checks the closing magic first
+      `src/file/footer.vx`: `read_footer(&mut LocalFile)` checks the closing magic first
       (`PARE` is `Encrypted`), then the opening magic, then that the metadata length
       fits between them, and reads the metadata into a `Footer` with a `ByteReader`.
       Empty or damaged metadata passes here and fails in the Thrift parser.
@@ -152,7 +152,7 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
       the bytes alone cannot tell it from a corrupted closing magic.
 - [x] Implement the required Thrift compact protocol parsing and unknown-field
       skipping. Bound lengths, offsets, allocation sizes, and nesting depth.
-      Design: [THRIFT.md](THRIFT.md). `src/thrift.vx` implements it with every rule tested
+      Design: [THRIFT.md](THRIFT.md). `src/file/thrift.vx` implements it with every rule tested
       (hand-written and Apache Thrift vectors, the parquet-testing corpus, truncation and
       mutation). Its skip runs at 490 MB/s on a 7.1 MB footer
       ([measurements](THRIFT.md#measurements)).
@@ -170,9 +170,9 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
         `Result`s on the hot path).
 - [x] Parse schema, row groups, column chunks, and V1 page descriptions on the CPU.
       Reject unsupported types, encodings, and codecs with named reasons.
-      `src/metadata.vx` decodes the structs in [THRIFT.md](THRIFT.md#the-structs-milestone-1-reads)
+      `src/file/metadata.vx` decodes the structs in [THRIFT.md](THRIFT.md#the-structs-milestone-1-reads)
       (the wide footer in 19.5 ms, eagerly; lazy row groups were measured and not taken), and
-      `src/support.vx` refuses the rest ([what milestone 1 reads](THRIFT.md#what-milestone-1-reads)).
+      `src/file/support.vx` refuses the rest ([what milestone 1 reads](THRIFT.md#what-milestone-1-reads)).
 - [x] Compare metadata with reference output. Exercise truncated reads and mutated
       metadata before allowing either engine to access page data.
       `tests/vx/metadata_reference.vx` compares every decoded field and page header of 13
@@ -181,7 +181,7 @@ The [expansion map](#expansion-map) tracks each initial restriction and its foll
       must run `check_file` and `check_page` before it reads page data.
 - [ ] Accept an empty list header with element type 0. fastparquet writes an empty optional
       list (an empty `key_value_metadata`, for example) as the single byte `0x00`. That is a
-      count of 0 with element type 0, and `CompactReader::list_header` in `src/thrift.vx`
+      count of 0 with element type 0, and `CompactReader::list_header` in `src/file/thrift.vx`
       refuses it as `Malformed` (`is_value_kind` accepts 1 to 12). Polars accepts element
       type 0 when the count is 0 ([polars.md](references/polars.md#9-quirks-of-real-world-files)).
       Keep refusing type 0 when the count is nonzero. Done when a fixture written by pinned
@@ -280,31 +280,31 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
 - [x] Decode the supported pages into typed columns on CPU and Apple GPU.
       CPU metadata parsing is shared. GPU value decoding must actually use Metal.
       The plan is in [DECODE.md](DECODE.md).
-  - [x] CPU: decode one column chunk. `decode_chunk` in `src/decode.vx` walks the pages,
+  - [x] CPU: decode one column chunk. `decode_chunk` in `src/file/pages.vx` walks the pages,
         checks each one against the chunk, and writes the values into one `Vec<i32>` or
         `Vec<u32>` (FLOAT bits). `tests/vx/decode.vx` checks each refusal and every chunk of
         the four fixtures in scope.
   - [x] Split `decode_chunk` into the page walk (layer 1) and element functions (layer 2), as
         [ENGINES.md](ENGINES.md) describes. `pages_of` returns one checked `PageSpan` per page;
-        `plain_i32_at` and `plain_u32_at` in `src/plain.vx` read a value from a tensor in any
+        `plain_i32_at` and `plain_u32_at` in `src/values/plain.vx` read a value from a tensor in any
         memory. `tests/vx/decode.vx` passes unchanged, `tests/vx/plain.vx` checks the element
         functions, and `probes/apple_gpu/plain_values.vx` runs them in a Metal kernel. The
         decode speed is unchanged (8 ms for 64 MiB at `-O3`).
   - [x] CPU: the filter's row selection, and `collect` (DECODE.md, steps 2 and 3), with host
-        Arrow arrays (`arrow`) and the CPU driver (`exec_cpu`). `collect(&mut scan, &mut
-        CpuExecutor {})` (src/executor.vx) plans for the driver's engine and returns a
-        `HostBatch`. The comparisons are layer 2 element functions (src/compare.vx). The driver
+        Arrow arrays (`arrow`) and the CPU driver (`exec::cpu`). `collect(&mut scan, &mut
+        CpuExecutor {})` (src/exec/executor.vx) plans for the driver's engine and returns a
+        `HostBatch`. The comparisons are layer 2 element functions (src/values/compare.vx). The driver
         works one column at a time, so one decoded chunk is in memory at once.
         `tests/vx/compare.vx` checks every operator against the language's own; `tests/vx/collect.vx`
         checks every operator, projections and refusals on the four fixtures; and
         `tests/vx/collect_reference.vx` matches the pyarrow references.
   - [x] Apple GPU, in the steps of [ENGINES.md](ENGINES.md#order-of-work):
     - [x] 3a: the work list on the host. `collect` maps the file once (`LocalFile::map`),
-          walks every planned chunk's pages into a `WorkList` (`src/work.vx`), then runs the
+          walks every planned chunk's pages into a `WorkList` (`src/file/work.vx`), then runs the
           driver; the CPU driver decodes from it with `decode_spans`. `tests/vx/work.vx`
           checks the spans, the decoded values and the first error against chunk-by-chunk
           decoding. PR #21.
-    - [x] 3b: decode on the GPU, without the filter. `src/exec_gpu.vx` (`GpuExecutor`),
+    - [x] 3b: decode on the GPU, without the filter. `src/exec/gpu.vx` (`GpuExecutor`),
           imported only by builds with a machine file (R4). One view of the mapped file,
           read in place with no copy (E1); each column's spans over all row groups as
           device tensors; one kernel launch per column, one lane per output row, finding its
@@ -324,7 +324,7 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
           then gathers (R9). Check first whether Vx has a prefix sum for Metal. Done when
           every reference case matches on Metal and with `VX_METAL=0`.
           Vx has none (Vx#3872 asks for one across lanes), so `select_rows`
-          (`src/gpu_select.vx`) ranks each block of 256 rows serially in the block, sums the
+          (`src/exec/gpu_select.vx`) ranks each block of 256 rows serially in the block, sums the
           block counts on the host, and lets each selected row's lane search for its row.
           `tests/gpu/collect_gpu.vx` matches the CPU driver bit for bit on every operator with
           the constants of `tests/vx/collect.vx`, five projections and four fixtures (1,344
@@ -339,14 +339,14 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
       or a prefetch must keep this (BATCHES.md, "Failures", rule 3).
 - [x] Define owning, Arrow-compatible column batches with explicit execution
       location and backing-buffer lifetime.
-      `HostBatch` (src/arrow.vx) and `DeviceBatch` (src/exec_gpu.vx): the type says where the
+      `HostBatch` (src/arrow.vx) and `DeviceBatch` (src/exec/gpu.vx): the type says where the
       batch is. Each array owns its tensor, which neither driver makes as a view of the file,
       so a batch outlives its scan and its mapping. `to_host()` copies a device batch into a
       host one. One holder per memory kind while F17 stands.
 - [x] Implement `batches(engine, memory_budget)` with bounded work in flight,
       backpressure, and documented behavior when the budget cannot admit work.
       Distinguish reader working memory from batches retained by the caller.
-      [BATCHES.md](BATCHES.md): `batches(&mut scan, executor, budget)` in src/executor.vx, an
+      [BATCHES.md](BATCHES.md): `batches(&mut scan, executor, budget)` in src/exec/executor.vx, an
       `Iterator` of whole row groups packed to the budget by each driver's `cost`, counted in
       decoded bytes from the metadata. One batch in flight, pulled by the caller. A row group
       that does not fit is `OverBudget`, after the batches before it. A returned batch is the
@@ -402,7 +402,7 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
         It was the comparison: 241 of the 436 ms went to selecting rows, and the branchy bit
         predicates with a per-value operator cost 6 times the hardware `<`
         (`probes/filter_select.vx`). The CPU driver now compares keys against a range prepared
-        once per scan (`i32_range`, `f32_bits_range`, `key_in` in src/compare.vx;
+        once per scan (`i32_range`, `f32_bits_range`, `key_in` in src/values/compare.vx;
         DECODE.md, step 2), tested against `i32_matches` and `f32_bits_matches` in
         `tests/vx/compare.vx`: `lt1` 286 ms, `lt50` 336 (were 515). The GPU keeps the
         definitions, as the range was slower in its kernel.

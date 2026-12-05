@@ -1,4 +1,4 @@
-// Checks the comparison element functions (src/compare.vx). Every operator is checked on edge
+// Checks the comparison element functions (src/values/compare.vx). Every operator is checked on edge
 // values against the language's own comparisons: signed `i32` operators, and `f32` operators on
 // `f32::from_bits`, which follow IEEE rules (NaN unordered, -0 == +0). The FLOAT values are the
 // 18 bit patterns of the fixtures: zeros, subnormals, normals, the largest finite values,
@@ -8,7 +8,7 @@
 // Run with scripts/test-vx.sh. It prints "compare: ok".
 import core::num;
 import std::vec;
-import vinyl::compare;
+import vinyl::values::compare;
 
 fn check(ok : bool, what : *const i8) -> void {
   if !ok {

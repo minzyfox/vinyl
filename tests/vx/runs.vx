@@ -15,12 +15,12 @@ import std::fs;
 import std::string;
 import std::vec;
 import vinyl::error;
-import vinyl::input;
+import vinyl::file::input;
 import vinyl::scan;
-import vinyl::work;
+import vinyl::file::work;
 import vinyl::arrow;
-import vinyl::executor;
-import vinyl::exec_cpu;
+import vinyl::exec::executor;
+import vinyl::exec::cpu;
 
 // No filter, a filter on `id`, a filter on `value`.
 const NO_FILTER : i32 = 0;

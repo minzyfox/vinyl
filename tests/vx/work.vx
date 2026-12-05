@@ -1,4 +1,4 @@
-// Checks the work list (src/work.vx, docs/ENGINES.md layer 1) and the mapped file it reads.
+// Checks the work list (src/file/work.vx, docs/ENGINES.md layer 1) and the mapped file it reads.
 //
 // For every planned chunk of the four fixtures in scope, the work list's spans must be the spans
 // that `pages_of` gives over a `read_range` of the same chunk, lie inside the chunk, and hold its
@@ -13,15 +13,15 @@ import std::fs;
 import std::string;
 import std::vec;
 import vinyl::error;
-import vinyl::bytes;
-import vinyl::input;
-import vinyl::metadata;
-import vinyl::decode;
+import vinyl::file::bytes;
+import vinyl::file::input;
+import vinyl::file::metadata;
+import vinyl::file::pages;
 import vinyl::scan;
-import vinyl::work;
+import vinyl::file::work;
 import vinyl::arrow;
-import vinyl::executor;
-import vinyl::exec_cpu;
+import vinyl::exec::executor;
+import vinyl::exec::cpu;
 
 fn check(ok : bool, what : *const i8) -> void {
   if !ok {

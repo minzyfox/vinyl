@@ -1,4 +1,4 @@
-// Checks `batches` on the Apple GPU driver (src/executor.vx, step 3 of docs/BATCHES.md): the checks
+// Checks `batches` on the Apple GPU driver (src/exec/executor.vx, step 3 of docs/BATCHES.md): the checks
 // of tests/vx/batches.vx that depend on the driver, with each batch from `GpuExecutor` and the
 // expected rows from the CPU driver's `collect`, bit for bit:
 //
@@ -20,13 +20,13 @@ import std::fs;
 import std::string;
 import std::vec;
 import vinyl::error;
-import vinyl::input;
+import vinyl::file::input;
 import vinyl::scan;
-import vinyl::work;
+import vinyl::file::work;
 import vinyl::arrow;
-import vinyl::executor;
-import vinyl::exec_cpu;
-import vinyl::exec_gpu;
+import vinyl::exec::executor;
+import vinyl::exec::cpu;
+import vinyl::exec::gpu;
 
 // No filter, a filter on `id`, a filter on `value`.
 const NO_FILTER : i32 = 0;
