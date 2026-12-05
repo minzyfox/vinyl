@@ -17,13 +17,14 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 
 ## Open items
 
-Rechecked at Vx `c764af261852` (2026-12-02, 13 commits after `d0d9d25d5c98`). F13 is fixed
-(Vx PR #4263) and moves to [FIXED](#fixed): a `Result` with a 40-byte error now costs what a
-small one does, as in Rust. No other commit touches the code behind an open entry, and every
-other reproducer and probe reports what its entry says. [Investigations](#investigations) is
-new: open questions about fixed or settled entries, starting with whether the sticky errors
-that F13 led to still pay for themselves (I1). F13 was fixed at `c764af261852`, F5 at
-`d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
+Rechecked at Vx `06d0dc17338b` (2026-12-03, 29 commits after `c764af261852`). F9 and F10 are
+fixed (Vx PR #4342, Vx#3547) and move to [FIXED](#fixed): `std::mmap::mapping_failed` checks a
+raw mapping, and identical extern declarations no longer break the AST generator. The prover
+now uses the solver written in Vx by default (Vx PR #4557); F21 is unchanged with it and with
+z3. Vx#489 closed, but F14 is unchanged: `pub const` still does not parse. Every other
+reproducer and probe reports what its entry says. F9 and F10 were fixed at `06d0dc17338b`, F13
+at `c764af261852`, F5 at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at
+`c1c1398dd8ad`.
 
 | Entry | Status at the pinned revision |
 |---|---|
@@ -31,15 +32,13 @@ that F13 led to still pay for themselves (I1). F13 was fixed at `c764af261852`, 
 | F6: Metal subnormal FLOAT comparisons | Native comparisons flush subnormal inputs on Metal; all six bit-based IEEE predicates are implemented and verified. |
 | F7: File errors | Mostly addressed: `File::open`, `read`, `write` and `seek_to` return `Result<_, FileError>`. Most failure categories still become `Os(code)`, and `read` always fills from the start of its buffer. `FileError` gained `InvalidInput`, so a full `match` needs a new arm. Vx#1341 is closed; no open issue tracks these two gaps. |
 | F8: Bounded byte slices | Partly addressed: `core::slice::Slice<T>` and `Vec::slice` give a checked, borrowing view with an `i32` length; tasks may share one, and `Slice<u8>::find_byte` exists. `&[u8]` still does not parse. A struct cannot keep a `Slice` into bytes that its own owner holds, so `ByteReader` stays. Vx#534. |
-| F9: Shared `MAP_FAILED` helper | Partly addressed: `File::map` maps a whole file, returns `Result<Mapping, FileError>` and unmaps on drop. Raw `mmap` still has no failure helper, and the Vx#714 comments are stale. Vx#3547. |
-| F10: Duplicate mapping declarations | Importing both `std::fs` and `std::mmap` and calling `mmap` fails on the AST generator. A program that declares a bridge call of `std::fs` again now runs on both. Vx#3547. |
 | F14: Private constants | A `const` is visible in every file, and `pub const` does not parse: two files cannot each have a private constant of one name (E6012). No Vx issue for constants. |
 | F16: A `match` value from a binding's field | A `let n = match o { Some(d) => { d.count } None => { return -1; } }` fails code generation on both code generators. Naming the type compiles, but the flat code generator still declines it. Worked around by giving the whole binding and reading the field after the `match`. Related to Vx#2814. |
 | F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). Vx#4264. |
 | F18: A tensor from GPU memory dropped outside its scope | A tensor moved from GPU memory to CPU memory with `transfer` stops the program (SIGABRT) when it is dropped after its function returns it, or from a struct field. Worked around by copying it into a host tensor in the same scope. Vx#4267. |
 | F19: A kernel write at an index read from a tensor | A write in a loop of blocks at an index read from a tensor is E6032, even when the host made the indices disjoint. So no threadgroup per page and no scatter: each lane writes at `g * n + l` and finds its work by a search (ENGINES.md, R9). Vx#3450. |
 | F20: A view of a pointer from `?` | `tensor_view_1d` of a pointer that `?` took from a `Result`, passed on but never indexed where it is made, becomes a view of `f32` on the flat code generator. Its MLIR fails to parse and the whole program falls back to the AST code generator. Worked around by naming the pointer's type. Vx#4396. |
-| F21: Contracts: struct invariants and a search loop | A struct's value `invariant` is accepted but not enforced (Vx#3818 plans it). The prover does not prove the bounds invariant of a binary-search-shaped loop, even with a step of 1. Vinyl puts no contract on either (ENGINES.md, R10). |
+| F21: Contracts: struct invariants and a search loop | A struct's value `invariant` is accepted but not enforced (Vx#3818 plans it). The prover does not prove the bounds invariant of a binary-search-shaped loop, even with a step of 1. The same with the Vx solver, now the default, and with z3. Vinyl puts no contract on either (ENGINES.md, R10). |
 | F22: A `match` on an enum from a `Vec` element | `match v.get_ref(i).role { .. }`, also through a local copy, is declined by the flat code generator, and the program falls back to the AST code generator. Worked around by passing the value to a function that matches its parameter. No Vx issue yet. |
 | F23: A `pub` function of an executable keeps external linkage | Every function but `main` is `hidden`, so LLVM does not inline a large one with several callers, and keeps a copy of each one it inlined everywhere. `f32_bits_matches` in the CPU filter's loop cost 1.6 times what it costs with internal linkage, which matches Rust. The CPU driver no longer calls it there. Vx#4571. |
 
@@ -237,82 +236,11 @@ that F13 led to still pay for themselves (I1). F13 was fixed at `c764af261852`, 
   without closing it. [PR #1709](https://github.com/vx-lang/Vx/pull/1709) (fat slice references)
   is still a draft.
 
-### F9. Partly addressed: `File::map` checks its own failure; raw `mmap` has no `MAP_FAILED` helper
-
-- **Revision / host:** `a488cc3d976e`, 64-bit macOS; rechecked at `c1c1398dd8ad`,
-  `b7c41ef05dfb`, `8b955de6e2e5`, `76d91b803741` and `d0d9d25d5c98` (source and probe
-  unchanged; the Vx#714 comments are still in `std/mmap.vx` and `std/fs.vx`).
-- **New at `f6870935d3d7`:** [Vx PR #4007](https://github.com/vx-lang/Vx/pull/4007)
-  adds `File::map(&self) -> Result<Mapping, FileError>`, which maps the whole file
-  read-only. A failed map is a `FileError` (a write-only file gives `PermissionDenied`),
-  so the caller never sees `MAP_FAILED`. A dropped `Mapping` unmaps the file, and it stays
-  valid after its `File` closes. `Mapping` has `len() -> i64`, `byte(i)`, which stops the
-  program for an index outside the file, and `as_ptr()`. An empty file gives a 0-byte
-  `Mapping`. It does not map a range or an offset.
-- **Probe:** `probes/file_input/io.vx` maps the first four bytes of a real fixture,
-  checks its `P` byte, unmaps it and closes the stream. A zero-length mapping with
-  an invalid descriptor returns a non-null `MAP_FAILED` value.
-- **Actual:** `std::mmap` only declares `mmap`/`munmap`; `std::fs` repeats them.
-  Neither provides a shared failure check. `std::mmap` and the `open_c_str` comment in
-  `std::fs` still cite Vx#714 as preventing failure detection, but `core::ptr::eq`, `is_null` and `is_null_mut` work.
-  [Vx#714](https://github.com/vx-lang/Vx/issues/714) is closed at the recheck.
-- **Workaround verified:** compare with `core::ptr::eq(p as *const i8,
-  unsafe { -1i64 as *const i8 })` on this 64-bit host. Null is a different value.
-  An untyped `-1` in the probe did not produce the same pointer; use an explicit
-  pointer-width sentinel. Do not dereference or unmap a failed result.
-- **Workaround from `f6870935d3d7`:** map a whole local file with `File::map` and keep
-  the `Mapping` as the owner of the bytes. Use the raw `mmap` check above only for a
-  range mapping, which `File::map` does not offer.
-- **Suggested change:** provide one host mapping-failure helper for raw `mmap` and update
-  the stale comments (`std::mmap` and the `open_c_str` comment in `std::fs` still cite
-  Vx#714). Keep platform flags, sizes and descriptor ownership in the input backend.
-- **Issue:** [Vx#3547](https://github.com/vx-lang/Vx/issues/3547), open. It covers F9 and F10.
-
-### F10. A second declaration of an extern that `std` declares breaks the AST generator
-
-- **Revision:** `a488cc3d976e`; second case added at `76d68d306ed4`; both rechecked
-  unchanged at `c1c1398dd8ad`. Vx PR #3996 makes the checker accept a call when any of
-  the duplicate declarations is visible, but the AST generator still emits each one.
-  Vx PR #4187 (`f6503337`) only adds E3072 for two declarations of one C function with
-  different types; identical declarations, as in both reproducers, still fail.
-  Rechecked at `b7c41ef05dfb`: both reproducers fail on the AST generator as before. Vx PR #4251
-  adds three bridge calls to `std::fs` (`vx_file_try_modified_time`,
-  `vx_file_try_set_modified_time`, `vx_file_try_create_folder`), so a program that declared one
-  of them itself now fails in the same way.
-  Rechecked at `8b955de6e2e5`: both reproducers still fail on the AST generator and run on the flat one.
-  Rechecked at `76d91b803741`: the first reproducer still fails the same way. The second no
-  longer applies as written: `std::fs` made `vx_file_try_read` private and renamed it
-  `_vx_file_try_read`, so the old reproducer fails to link on both generators. Rewritten to
-  declare `vx_file_seek`, which `std::fs` still declares `pub`, it runs on both generators,
-  also when the program calls `File::seek`, which uses the same extern. So do programs that
-  declare `vx_file_open`, `vx_file_drop`, `vx_file_try_open` or `munmap` again. A Vx build from
-  2026-11-28 (`bf5216a6`, a side branch) also runs the rewritten reproducer, so the old failure
-  may have been particular to `vx_file_try_read`; it was not traced. A declaration with another
-  type is E3072.
-  Rechecked at `d0d9d25d5c98`: unchanged; the first reproducer still fails on the AST generator with
-  "redefinition of symbol named 'mmap'", and the rewritten second one runs on both.
-- **Reproducers:**
-  - `repros/mmap_duplicate_imports.vx` imports `std::fs` and `std::mmap`, then calls
-    `mmap`.
-  - `repros/fs_duplicate_bridge_extern.vx` imports `std::fs` and declares
-    `vx_file_seek` itself; `scripts/probe-file-input.sh` checks that it runs on both
-    generators. Until `8b955de6e2e5` it declared `vx_file_try_read`. At `a488cc3d976e`
-    `std::fs` did not declare that, and `probes/file_input/io.vx` declared it this way. At
-    `76d68d306ed4` `std::fs` declared it for the safe `File::read` (F7).
-- **Actual:** `--legacy-codegen --run` fails with `redefinition of symbol named
-  'mmap'` (until `8b955de6e2e5`, also `'vx_file_try_read'`) and MLIR verification failure. The default
-  generator stays flat and runs both.
-- **Workaround:** import only `std::fs`; it already declares both mapping operations
-  and every file bridge call. Do not declare an extern that a `std` module you import
-  already declares. Ordinary file and mmap checks then pass on both generators.
-- **Suggested change:** share the declarations or deduplicate identical externs. Each
-  new bridge call in `std` otherwise breaks programs that declared it before.
-- **Issue:** [Vx#3547](https://github.com/vx-lang/Vx/issues/3547), open. It covers F9 and F10.
-
 ### F14. A `const` cannot be private to its file
 
 - **Revision:** `c1c1398dd8ad`, found while writing `src/metadata.vx`; rechecked unchanged at
-  `b7c41ef05dfb`, `8b955de6e2e5`, `76d91b803741` and `d0d9d25d5c98` (E6012 on both code generators).
+  `b7c41ef05dfb`, `8b955de6e2e5`, `76d91b803741`, `d0d9d25d5c98` and `06d0dc17338b` (E6012 on both
+  code generators).
 - **Reproducer:** `repros/const_name_clash.vx` with `repros/const_name_clash/a.vx` and `b.vx`:
 
   ```sh
@@ -330,8 +258,9 @@ that F13 led to still pay for themselves (I1). F13 was fixed at `c764af261852`, 
   place. `src/support.vx` reads `TYPE_INT32` and the other enum constants of
   `src/metadata.vx` with no `pub`, which works only because a `const` is global; when Vx adds
   `pub const`, those become `pub`.
-- **Issue:** none for constants. [Vx#489](https://github.com/vx-lang/Vx/issues/489) (open)
-  records that item visibility was absent; it was written before `pub fn` existed.
+- **Issue:** none for constants. [Vx#489](https://github.com/vx-lang/Vx/issues/489), on item
+  visibility, was closed on 2026-12-03 as done for functions (`pub` and `docs/lang/visibility.md`);
+  at `06d0dc17338b` `pub const` still does not parse and the reproducer is still E6012.
 - **Suggested change:** make a `const` private to its file unless it is `pub` or `pkg`, as
   for functions.
 
@@ -475,7 +404,9 @@ that F13 led to still pay for themselves (I1). F13 was fixed at `c764af261852`, 
 ### F21. Contracts: a struct's value invariant is not enforced, and a search loop is not proven
 
 - **Revision:** `76d91b803741`, found while deciding where Vinyl uses contracts (ENGINES.md, R10);
-  rechecked unchanged at `d0d9d25d5c98`: (a) prints `19`, (b) is E8009.
+  rechecked unchanged at `d0d9d25d5c98`: (a) prints `19`, (b) is E8009. Rechecked at
+  `06d0dc17338b`, where the solver written in Vx answers the prover's queries by default (Vx PR
+  #4557) and `VX_SOLVER=z3` chooses z3: unchanged with both.
   `requires` is checked at every call (E8006), `ensures` and loop invariants are proven over
   linear integer arithmetic with overflow in mind, and a proven contract leaves the optimized IR
   unchanged. Two gaps remain.
@@ -529,6 +460,9 @@ that F13 led to still pay for themselves (I1). F13 was fixed at `c764af261852`, 
 
 - **Revision / hardware:** `c764af261852`, Apple M2 Pro, found while tracing the CPU filter
   (BENCHMARKS.md).
+- **Rechecked at `06d0dc17338b`:** unchanged. Every function but `main` and the `extern` ones is
+  still `define hidden`; the `bits` way, `lt`, `c = 1`, takes 372 ms `hidden` and 246 ms
+  `internal` (medians of 5).
 - **Reproducer:** `probes/filter_select.vx`, the `bits` way: `f32_bits_matches(v, op, c)` in a
   loop over 128,000,000 values, with `op` from the command line. To see the call and the effect
   of the linkage (LLVM tools on `PATH`):
@@ -726,6 +660,20 @@ Zig comparisons say what to run.
   not, it is a new open item, with that function as its reproducer.
 
 ## Verification notes
+
+Built the pinned compiler (`06d0dc17338b`, 2026-12-03, 29 commits after `c764af261852`) in the
+shared snapshot. From this revision `vxc` proves contracts with the solver written in Vx and
+loads it from `libvx_solver` beside it (Vx PR #4557); cargo does not build that library, so at
+first every contract failed with "the library of the Vx solver is missing" (E8001, E8006, E8008,
+E8009). `$VX_SNAPSHOT/build.sh` and `scripts/build-vx.sh` now run Vx's
+`scripts/build_solver_library.sh` after cargo. Then `scripts/test-all.sh` (60 Vx test runs, none
+off the flat path, the corpus walk, and the Python fixture and corpus tests with pyarrow
+26.0.1), `scripts/test-gpu.sh` (30 of 30), `scripts/probe.sh`, `scripts/probe-apple-gpu.sh`,
+`scripts/probe-file-input.sh` and every reproducer ran. `probes/filter_select.vx` fails under
+`scripts/probe.sh`, which does not pass `--package vinyl=src`; run it as F23 shows. F21 was run
+with the default solver and with `VX_SOLVER=z3`. Changes in Vinyl: `probes/file_input/io.vx`
+uses `std::mmap::mapping_failed` (F9), and `scripts/probe-file-input.sh` expects
+`repros/mmap_duplicate_imports.vx` to run on both generators (F10).
 
 Built the pinned compiler (`c764af261852`, 2026-12-02, 13 commits after `d0d9d25d5c98`) in the
 shared snapshot. `scripts/test-all.sh` (60 Vx test runs, none off the flat path, and the
@@ -960,6 +908,85 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 - **Issue:** [Vx#3269](https://github.com/vx-lang/Vx/issues/3269), closed.
 - **Fix:** [#4411](https://github.com/vx-lang/Vx/pull/4411) (`08150f13`) marks the narrowing of
   a signed `i32` loop counter as exact in both code generators, so LLVM keeps the range facts.
+
+### F9. Fixed: raw `mmap` had no `MAP_FAILED` helper
+
+- **Verified fixed at `06d0dc17338b`:** Vx PR #4342 (`952a1af8`, Vx#3547) adds
+  `std::mmap::mapping_failed(p)`, which compares with a pointer-width -1, and drops the Vx#714
+  comments from `std::mmap`, `std::fs` and `std::hash_map`. `probes/file_input/io.vx` now imports
+  `std::mmap` and calls `mapping_failed` instead of its own `map_failed`, on all three variants of
+  `scripts/probe-file-input.sh`.
+- **Original revision / host:** `a488cc3d976e`, 64-bit macOS; rechecked at `c1c1398dd8ad`,
+  `b7c41ef05dfb`, `8b955de6e2e5`, `76d91b803741` and `d0d9d25d5c98` (source and probe
+  unchanged; the Vx#714 comments are still in `std/mmap.vx` and `std/fs.vx`).
+- **New at `f6870935d3d7`:** [Vx PR #4007](https://github.com/vx-lang/Vx/pull/4007)
+  adds `File::map(&self) -> Result<Mapping, FileError>`, which maps the whole file
+  read-only. A failed map is a `FileError` (a write-only file gives `PermissionDenied`),
+  so the caller never sees `MAP_FAILED`. A dropped `Mapping` unmaps the file, and it stays
+  valid after its `File` closes. `Mapping` has `len() -> i64`, `byte(i)`, which stops the
+  program for an index outside the file, and `as_ptr()`. An empty file gives a 0-byte
+  `Mapping`. It does not map a range or an offset.
+- **Probe:** `probes/file_input/io.vx` maps the first four bytes of a real fixture,
+  checks its `P` byte, unmaps it and closes the stream. A zero-length mapping with
+  an invalid descriptor returns a non-null `MAP_FAILED` value.
+- **Original behavior:** `std::mmap` only declares `mmap`/`munmap`; `std::fs` repeats them.
+  Neither provides a shared failure check. `std::mmap` and the `open_c_str` comment in
+  `std::fs` still cite Vx#714 as preventing failure detection, but `core::ptr::eq`, `is_null` and `is_null_mut` work.
+  [Vx#714](https://github.com/vx-lang/Vx/issues/714) is closed at the recheck.
+- **Former workaround (replaced):** compare with `core::ptr::eq(p as *const i8,
+  unsafe { -1i64 as *const i8 })` on this 64-bit host. Null is a different value.
+  An untyped `-1` in the probe did not produce the same pointer; use an explicit
+  pointer-width sentinel. Do not dereference or unmap a failed result.
+- **Workaround from `f6870935d3d7`:** map a whole local file with `File::map` and keep
+  the `Mapping` as the owner of the bytes. Use the raw `mmap` check above only for a
+  range mapping, which `File::map` does not offer.
+- **Issue:** [Vx#3547](https://github.com/vx-lang/Vx/issues/3547), closed by PR #4342. It
+  covered F9 and F10.
+
+### F10. Fixed: a second declaration of an extern that `std` declares broke the AST generator
+
+- **Verified fixed at `06d0dc17338b`:** Vx PR #4342 (`952a1af8`, Vx#3547) keys the AST
+  generator's extern declarations on the C name and the parameter types, so identical
+  declarations, and ones that differ only in parameter names, become one. `std::fs` keeps its
+  `pub` `mmap` and `munmap`. `repros/mmap_duplicate_imports.vx` runs on both generators, and
+  `scripts/probe-file-input.sh` now expects it to.
+- **Original revision:** `a488cc3d976e`; second case added at `76d68d306ed4`; both rechecked
+  unchanged at `c1c1398dd8ad`. Vx PR #3996 makes the checker accept a call when any of
+  the duplicate declarations is visible, but the AST generator still emits each one.
+  Vx PR #4187 (`f6503337`) only adds E3072 for two declarations of one C function with
+  different types; identical declarations, as in both reproducers, still fail.
+  Rechecked at `b7c41ef05dfb`: both reproducers fail on the AST generator as before. Vx PR #4251
+  adds three bridge calls to `std::fs` (`vx_file_try_modified_time`,
+  `vx_file_try_set_modified_time`, `vx_file_try_create_folder`), so a program that declared one
+  of them itself now fails in the same way.
+  Rechecked at `8b955de6e2e5`: both reproducers still fail on the AST generator and run on the flat one.
+  Rechecked at `76d91b803741`: the first reproducer still fails the same way. The second no
+  longer applies as written: `std::fs` made `vx_file_try_read` private and renamed it
+  `_vx_file_try_read`, so the old reproducer fails to link on both generators. Rewritten to
+  declare `vx_file_seek`, which `std::fs` still declares `pub`, it runs on both generators,
+  also when the program calls `File::seek`, which uses the same extern. So do programs that
+  declare `vx_file_open`, `vx_file_drop`, `vx_file_try_open` or `munmap` again. A Vx build from
+  2026-11-28 (`bf5216a6`, a side branch) also runs the rewritten reproducer, so the old failure
+  may have been particular to `vx_file_try_read`; it was not traced. A declaration with another
+  type is E3072.
+  Rechecked at `d0d9d25d5c98`: unchanged; the first reproducer still fails on the AST generator with
+  "redefinition of symbol named 'mmap'", and the rewritten second one runs on both.
+- **Reproducers:**
+  - `repros/mmap_duplicate_imports.vx` imports `std::fs` and `std::mmap`, then calls
+    `mmap`.
+  - `repros/fs_duplicate_bridge_extern.vx` imports `std::fs` and declares
+    `vx_file_seek` itself; `scripts/probe-file-input.sh` checks that it runs on both
+    generators. Until `8b955de6e2e5` it declared `vx_file_try_read`. At `a488cc3d976e`
+    `std::fs` did not declare that, and `probes/file_input/io.vx` declared it this way. At
+    `76d68d306ed4` `std::fs` declared it for the safe `File::read` (F7).
+- **Original behavior:** `--legacy-codegen --run` fails with `redefinition of symbol named
+  'mmap'` (until `8b955de6e2e5`, also `'vx_file_try_read'`) and MLIR verification failure. The default
+  generator stays flat and runs both.
+- **Former workaround:** import only `std::fs`; it already declares both mapping operations
+  and every file bridge call. Do not declare an extern that a `std` module you import
+  already declares. Ordinary file and mmap checks then pass on both generators.
+- **Issue:** [Vx#3547](https://github.com/vx-lang/Vx/issues/3547), closed by PR #4342. It
+  covered F9 and F10.
 
 ### F11. Fixed: `assert(false, ..)` failed the compile, also on a branch that may never run
 

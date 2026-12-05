@@ -75,6 +75,10 @@ scripts/test-gpu.sh        # the Apple GPU driver's tests, on Metal and on its C
 3. `.vx/` in this repository. `scripts/build-vx.sh` clones and builds the pinned Vx there (from
    `$VX_REPO`, default `~/dev/vx`). Use it when the snapshot is missing or pins another revision.
 
+Both build scripts also build `libvx_solver` beside `vxc`. Since Vx `06d0dc17338b` the prover
+answers contract queries with the solver written in Vx, which `vxc` loads from that library;
+without it every contract fails to prove (`VX_SOLVER=z3` chooses z3 instead).
+
 When you move the pin, move the snapshot's pin and every project's pin together; a project
 whose pin differs from the snapshot needs its own build.
 

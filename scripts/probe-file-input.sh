@@ -37,14 +37,14 @@ for variant in flat ast O3; do
   echo "$variant: raw and safe file input verified; byte-slice syntax gap reproduced"
 done
 
-if scripts/vxc --legacy-codegen --run repros/mmap_duplicate_imports.vx > "$logs/duplicate" 2>&1; then
-  echo 'error: duplicate extern declarations now work; recheck F10' >&2
-  exit 1
+# Since 06d0dc17338b (Vx#3547) importing std::fs and std::mmap and calling mmap runs on both
+# generators (F10, fixed).
+if ! scripts/vxc --legacy-codegen --run repros/mmap_duplicate_imports.vx > "$logs/duplicate" 2>&1; then
+  cat "$logs/duplicate"; exit 1
 fi
-grep -q "redefinition of symbol named 'mmap'" "$logs/duplicate"
 VX_FLAT_DBG=1 scripts/vxc --run repros/mmap_duplicate_imports.vx > "$logs/duplicate-flat" 2>&1
 grep -q 'emitted module via the flat path' "$logs/duplicate-flat"
-echo 'duplicate mmap imports: legacy gap reproduced; default path works'
+echo 'duplicate mmap imports: run on both generators'
 
 # Since 76d91b803741 a program that declares a bridge call of std::fs again runs on both generators.
 for gen in --legacy-codegen ""; do
