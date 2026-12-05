@@ -1,10 +1,10 @@
-// A `match` whose value is a field of the matched payload, while the other arm returns,
-// fails code generation unless the `let` names the type (docs/FRICTION.md, F16).
+// A `match` whose value is a field of the matched payload, while the other arm returns.
+// Through 06d0dc17338b it failed code generation unless the `let` named the type, and the flat
+// code generator declined it even then (docs/FRICTION.md, F16). Fixed at ea0d9e8ca321.
 //
-//   scripts/vxc --run repros/match_payload_field_type.vx
+//   VX_FLAT_DBG=1 scripts/vxc --run repros/match_payload_field_type.vx
 //
-// Expected: prints 7. With `let n : i32 = match ...` it does, but on the AST code generator only:
-// the flat one declines `count_of` (VX_FLAT_DBG=1 shows it).
+// Expected: prints 7, on the flat path.
 import core::option;
 
 struct Header {

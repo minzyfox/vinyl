@@ -114,11 +114,9 @@ pub fn pages_of(chunk : ByteReader, num_values : i64, column : i32) -> Result<Ve
       page_error(ErrorKind::Malformed, at, "an uncompressed page has two different sizes", column, page)
       );
     }
-    // The arm gives the whole header, not `d.num_values`: the flat code generator declines a
-    // `match` arm that gives a field of its binding (docs/FRICTION.md, F16).
-    let d : DataPageHeader = match h.data_page_header {
+    let n = match h.data_page_header {
       Option<DataPageHeader>::Some(d) => {
-        d
+        d.num_values
       }
       Option<DataPageHeader>::None() => {
         return Result<Vec<PageSpan>, ParseError>::Err(
@@ -126,7 +124,6 @@ pub fn pages_of(chunk : ByteReader, num_values : i64, column : i32) -> Result<Ve
         );
       }
     };
-    let n = d.num_values;
     if n < 0 || (n as u64) > total - filled {
       return Result<Vec<PageSpan>, ParseError>::Err(
       page_error(ErrorKind::Malformed, at, "a page holds more values than its column chunk", column, page)
