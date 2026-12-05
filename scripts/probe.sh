@@ -20,9 +20,9 @@ fi
 for probe in "$@"; do
   name=$(basename "$probe" .vx)
   echo "=== $name: flat"
-  VX_FLAT_DBG=1 "$vxc" --run "$probe" 2>&1 | grep -vE '^\[JIT\]' || true
+  VX_FLAT_DBG=1 "$vxc" --package "vinyl=$root/src" --run "$probe" 2>&1 | grep -vE '^\[JIT\]' || true
   echo "=== $name: ast"
-  "$vxc" --legacy-codegen --run "$probe" 2>&1 | grep -vE '^\[JIT\]' || true
+  "$vxc" --legacy-codegen --package "vinyl=$root/src" --run "$probe" 2>&1 | grep -vE '^\[JIT\]' || true
   echo "=== $name: O3"
-  "$vxc" -O3 --run "$probe" 2>&1 | grep -vE '^\[JIT\]' || true
+  "$vxc" -O3 --package "vinyl=$root/src" --run "$probe" 2>&1 | grep -vE '^\[JIT\]' || true
 done

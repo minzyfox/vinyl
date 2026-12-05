@@ -17,14 +17,15 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 
 ## Open items
 
-Rechecked at Vx `06d0dc17338b` (2026-12-03, 29 commits after `c764af261852`). F9 and F10 are
-fixed (Vx PR #4342, Vx#3547) and move to [FIXED](#fixed): `std::mmap::mapping_failed` checks a
-raw mapping, and identical extern declarations no longer break the AST generator. The prover
-now uses the solver written in Vx by default (Vx PR #4557); F21 is unchanged with it and with
-z3. Vx#489 closed, but F14 is unchanged: `pub const` still does not parse. Every other
-reproducer and probe reports what its entry says. F9 and F10 were fixed at `06d0dc17338b`, F13
-at `c764af261852`, F5 at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at
-`c1c1398dd8ad`.
+Rechecked at Vx `ea0d9e8ca321` (2026-12-04, 30 commits after `06d0dc17338b`). F16 is fixed
+and moves to [FIXED](#fixed): a `match` arm that gives a field of its binding compiles on both
+code generators and stays on the flat path, so `pages_of` no longer works around it. F23 is
+still open, but internal linkage alone no longer removes the call it measured (see its entry).
+The `Result` gap of [I6](#i6-why-is-a-result-per-read-slower-in-vx-than-in-rust) is nearly
+closed: Vx is within 5% of Rust, which bears on I1's decision. Every other reproducer and probe
+reports what its entry says, and every linked Vx issue is still open. F16 was fixed at
+`ea0d9e8ca321`, F9 and F10 at `06d0dc17338b`, F13 at `c764af261852`, F5 at `d0d9d25d5c98`, F15
+at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 
 | Entry | Status at the pinned revision |
 |---|---|
@@ -33,14 +34,13 @@ at `c764af261852`, F5 at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 a
 | F7: File errors | Mostly addressed: `File::open`, `read`, `write` and `seek_to` return `Result<_, FileError>`. Most failure categories still become `Os(code)`, and `read` always fills from the start of its buffer. `FileError` gained `InvalidInput`, so a full `match` needs a new arm. Vx#1341 is closed; no open issue tracks these two gaps. |
 | F8: Bounded byte slices | Partly addressed: `core::slice::Slice<T>` and `Vec::slice` give a checked, borrowing view with an `i32` length; tasks may share one, and `Slice<u8>::find_byte` exists. `&[u8]` still does not parse. A struct cannot keep a `Slice` into bytes that its own owner holds, so `ByteReader` stays. Vx#534. |
 | F14: Private constants | A `const` is visible in every file, and `pub const` does not parse: two files cannot each have a private constant of one name (E6012). No Vx issue for constants. |
-| F16: A `match` value from a binding's field | A `let n = match o { Some(d) => { d.count } None => { return -1; } }` fails code generation on both code generators. Naming the type compiles, but the flat code generator still declines it. Worked around by giving the whole binding and reading the field after the `match`. Related to Vx#2814. |
 | F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). Vx#4264. |
 | F18: A tensor from GPU memory dropped outside its scope | A tensor moved from GPU memory to CPU memory with `transfer` stops the program (SIGABRT) when it is dropped after its function returns it, or from a struct field. Worked around by copying it into a host tensor in the same scope. Vx#4267. |
 | F19: A kernel write at an index read from a tensor | A write in a loop of blocks at an index read from a tensor is E6032, even when the host made the indices disjoint. So no threadgroup per page and no scatter: each lane writes at `g * n + l` and finds its work by a search (ENGINES.md, R9). Vx#3450. |
 | F20: A view of a pointer from `?` | `tensor_view_1d` of a pointer that `?` took from a `Result`, passed on but never indexed where it is made, becomes a view of `f32` on the flat code generator. Its MLIR fails to parse and the whole program falls back to the AST code generator. Worked around by naming the pointer's type. Vx#4396. |
 | F21: Contracts: struct invariants and a search loop | A struct's value `invariant` is accepted but not enforced (Vx#3818 plans it). The prover does not prove the bounds invariant of a binary-search-shaped loop, even with a step of 1. The same with the Vx solver, now the default, and with z3. Vinyl puts no contract on either (ENGINES.md, R10). |
 | F22: A `match` on an enum from a `Vec` element | `match v.get_ref(i).role { .. }`, also through a local copy, is declined by the flat code generator, and the program falls back to the AST code generator. Worked around by passing the value to a function that matches its parameter. No Vx issue yet. |
-| F23: A `pub` function of an executable keeps external linkage | Every function but `main` is `hidden`, so LLVM does not inline a large one with several callers, and keeps a copy of each one it inlined everywhere. `f32_bits_matches` in the CPU filter's loop cost 1.6 times what it costs with internal linkage, which matches Rust. The CPU driver no longer calls it there. Vx#4571. |
+| F23: A `pub` function of an executable keeps external linkage | Every function but `main` is `hidden`, so LLVM does not inline a large one with several callers, and keeps a copy of each one it inlined everywhere. At `06d0dc17338b`, `f32_bits_matches` in the CPU filter's loop cost 1.6 times what it costs with internal linkage, which matched Rust. At `ea0d9e8ca321` internal linkage no longer inlines it, and is the slower of the two (418 ms against 259); not traced. The CPU driver no longer calls it there. Vx#4571. |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices
 
@@ -264,32 +264,6 @@ at `c764af261852`, F5 at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 a
 - **Suggested change:** make a `const` private to its file unless it is `pub` or `pkg`, as
   for functions.
 
-### F16. A `match` that gives a field of its binding fails code generation without a type
-
-- **Revision:** `b7c41ef05dfb`, found while writing `src/decode.vx`; rechecked unchanged at
-  `8b955de6e2e5`, `76d91b803741` and `d0d9d25d5c98` on both code generators.
-- **Reproducer:** `repros/match_payload_field_type.vx`:
-
-  ```sh
-  scripts/vxc --run repros/match_payload_field_type.vx
-  ```
-
-- **Expected:** prints `7`. The checker accepts the program.
-- **Actual:** `Codegen Error: ParseType("cannot find the type of the value that this `match`
-  gives")`, with the flat and the AST code generator. The `let` has no type, one arm gives
-  `d.count` (a field of the arm's binding), and the other arm returns from the function.
-- **Also:** with the type named, the program prints `7`, but the flat code generator declines
-  the function ("a match arm whose type cannot be inferred"), so the whole program falls back to
-  the AST code generator. Checked at `8b955de6e2e5` by adding `: i32` to the reproducer. The
-  chunk decoder had this form, so every program that imported `vinyl::decode` left the flat path.
-- **Workaround:** let the arm give the whole binding, and read the field after the `match`:
-  `let d : DataPageHeader = match h.data_page_header { Some(d) => { d } ... }; let n =
-  d.num_values;`. `pages_of` in `src/decode.vx` does this, and stays on the flat path. Naming
-  the type alone (`let n : i32 = match ...`) compiles, but only on the AST path.
-- **Issue:** related to [Vx#2814](https://github.com/vx-lang/Vx/issues/2814), open: "A match
-  that gives a value fails to compile when its arms compute from their bindings". Its four
-  cases are arithmetic, literals and an untyped pattern. A field of a binding is not among them.
-
 ### F17. A struct cannot be generic over the memory of a tensor field
 
 - **Revision:** `b7c41ef05dfb`, found while designing the engine layers ([ENGINES.md](ENGINES.md));
@@ -463,6 +437,20 @@ at `c764af261852`, F5 at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 a
 - **Rechecked at `06d0dc17338b`:** unchanged. Every function but `main` and the `extern` ones is
   still `define hidden`; the `bits` way, `lt`, `c = 1`, takes 372 ms `hidden` and 246 ms
   `internal` (medians of 5).
+- **Rechecked at `ea0d9e8ca321`:** still `define hidden` (199 functions), but the comparison has
+  turned around. Medians of 5, by the commands below:
+
+  | `bits` way | `hidden` | `internal` |
+  |---|---|---|
+  | `lt`, `c = 1` | 259 ms (was 372) | 418 ms (was 246) |
+  | `eq`, `c = 1` | 196 ms | 208 ms |
+
+  After `-O3`, neither build inlines `f32_bits_matches` into the loop, and its body is the same
+  186 lines in both. With `hidden`, `sel_bits` calls it once per value, as before. With
+  `internal`, `sel_bits` is inlined into `main` and the call stays in the loop. Why `hidden`
+  got faster and `internal` stopped inlining is not traced. The range form is unchanged at
+  92 ms. So internal linkage alone no longer shows the gain this entry measured; the entry
+  stays open while the call per value does.
 - **Reproducer:** `probes/filter_select.vx`, the `bits` way: `f32_bits_matches(v, op, c)` in a
   loop over 128,000,000 values, with `op` from the command line. To see the call and the effect
   of the linkage (LLVM tools on `PATH`):
@@ -634,6 +622,20 @@ Zig comparisons say what to run.
 
 ### I6. Why is a `Result` per read slower in Vx than in Rust?
 
+- **Rechecked at `ea0d9e8ca321`** (2026-12-04, Apple M2 Pro): the gap is nearly closed. Ranges
+  of the medians of 20 over 3 runs of each, interleaved:
+
+  | Skip | Vx | Rust 1.94 | Vx / Rust |
+  |---|---|---|---|
+  | sticky | 14.7–14.8 ms | 13.1–13.2 ms | 1.11–1.12 |
+  | `Result` per read (A) | 15.3–15.5 ms | 14.7 ms | 1.04–1.05 |
+  | `Result` per read over `_status` bytes (B) | 15.6–15.7 ms | | |
+
+  Vx now pays 0.7 ms for the `Result`s, against 4.4 to 5.6 ms before; Rust pays 1.5 ms. The
+  range holds Vx #4485, "Compile ? so that a Result stays in registers at -O3", which is what
+  the notes below suspected; not bisected. This bears on I1's decision: in Vx the sticky reader
+  is now 4 to 5% faster than a `Result` per read, not 30%. The IR comparison below was not
+  rerun.
 - **Measured** at `c764af261852` (I1): the same skip of the wide footer, with the same checks
   and a 40-byte error, medians of 20, interleaved.
 
@@ -1166,3 +1168,32 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
   [ENGINES.md](ENGINES.md) stay. [Vx#1468](https://github.com/vx-lang/Vx/issues/1468) (choosing
   one) and [Vx#781](https://github.com/vx-lang/Vx/issues/781) (path-qualified names, `use`) are
   open.
+
+### F16. Fixed: a `match` that gave a field of its binding failed code generation without a type
+
+- **Original revision:** `b7c41ef05dfb`, found while writing `src/decode.vx`; unchanged at
+  `8b955de6e2e5`, `76d91b803741`, `d0d9d25d5c98` and `06d0dc17338b`.
+- **Verified fixed at `ea0d9e8ca321`:** `repros/match_payload_field_type.vx` prints `7` on the
+  flat code generator (`VX_FLAT_DBG=1` shows "emitted module via the flat path"), on the AST
+  code generator and at `-O3`, with and without `: i32` on the `let`. Fixed between
+  `06d0dc17338b` and `ea0d9e8ca321`; not bisected. That range holds the code generator's
+  change to ask an MLIR type what it is rather than read its text (Vx #4589, #4604, #4606,
+  #4609, #4610, #4611 and #4613).
+- **Reproducer:** `repros/match_payload_field_type.vx`:
+
+  ```sh
+  VX_FLAT_DBG=1 scripts/vxc --run repros/match_payload_field_type.vx
+  ```
+
+- **Expected:** prints `7`, on the flat path. The checker accepts the program.
+- **Original behavior:** `Codegen Error: ParseType("cannot find the type of the value that this
+  `match` gives")`, with the flat and the AST code generator. The `let` had no type, one arm
+  gave `d.count` (a field of the arm's binding), and the other arm returned from the function.
+  With the type named, the program printed `7`, but the flat code generator declined the
+  function ("a match arm whose type cannot be inferred"), so the whole program fell back to the
+  AST code generator.
+- **Former workaround (removed):** `pages_of` in `src/decode.vx` let the arm give the whole
+  `DataPageHeader` and read `num_values` after the `match`. It now gives `d.num_values` from the
+  arm, and stays on the flat path.
+- **Issue:** related to [Vx#2814](https://github.com/vx-lang/Vx/issues/2814), still open. Its
+  four cases are arithmetic, literals and an untyped pattern, not a field of a binding.
