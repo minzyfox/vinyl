@@ -487,6 +487,15 @@ workloads. Report regressions and CPU/GPU crossover points.
 - [ ] Add repetition levels and assemble list offsets and struct validity.
 - [ ] Add LIST and MAP, including legacy list layouts. Use Hardwood's nested
       decoding design as one reference.
+- [ ] Add `FINITE_VECTOR` (`LogicalType` field 20, `FiniteVectorType.num_elements`),
+      added to parquet-format on 2026-11-10 (apache/parquet-format#624). It labels the
+      three-level LIST group, and every non-null vector has exactly `num_elements` required,
+      finite elements. Read `num_elements` from the union value, which `metadata.vx` skips
+      today. Check each page's levels against it: a page that disagrees is `Malformed`, not
+      decoded by the general path. Then decode at a fixed stride, with no offsets, into Arrow
+      `FixedSizeList<T, n>`. The element types beyond `INT32` and `FLOAT` (`DOUBLE`, `INT64`,
+      `BOOLEAN`, `DECIMAL`, `FLOAT16`) come from milestone 4. Writers and test files may be
+      scarce, so expect to write fixtures by hand.
 - [ ] Preserve the flat fast path and explicit CPU/GPU capability checks.
 - [ ] Extend nested fixtures, mutation tests, corpus coverage, and benchmarks.
 
