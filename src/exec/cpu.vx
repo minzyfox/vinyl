@@ -44,8 +44,7 @@ fn decode_planned(work : &WorkList, file : &MappedFile, g : i32, c : i32) -> Res
   let range = plan.row_groups.get_ref(g).chunks.get(c);
   let pc = plan.columns.get_ref(c);
   // `file` outlives the view, which is dropped when this function returns.
-  // The type is named: the flat code generator types the view as `f32` without it (F20).
-  let p : *const u8 = unsafe { file.range_ptr(range.offset, range.len) }?;
+  let p = unsafe { file.range_ptr(range.offset, range.len) }?;
   let bytes = unsafe { tensor_view_1d(p, range.len as i64) };
   return Result<ColumnValues, ParseError>::Ok(
   decode_spans(&bytes, range.offset, work.spans(g, c), range.num_values, pc.physical_type)

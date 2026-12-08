@@ -370,8 +370,7 @@ impl Executor for GpuExecutor {
     let n = plan.num_rows as i32;
     let size = file.size();
     // `file` outlives the view and its transfer, which are dropped when this function returns.
-    // The type is named: the flat code generator types the view as `f32` without it (F20).
-    let ptr : *const u8 = unsafe { file.range_ptr(0u64, size) }?;
+    let ptr = unsafe { file.range_ptr(0u64, size) }?;
     let view = unsafe { tensor_view_1d(ptr, size as i64) };
     let d_file = transfer(&view, Memory::HBM);
     let mut names = Vec<String>::new();
