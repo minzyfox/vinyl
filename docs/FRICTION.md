@@ -17,15 +17,14 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 
 ## Open items
 
-Rechecked at Vx `ea0d9e8ca321` (2026-12-04, 30 commits after `06d0dc17338b`). F16 is fixed
-and moves to [FIXED](#fixed): a `match` arm that gives a field of its binding compiles on both
-code generators and stays on the flat path, so `pages_of` no longer works around it. F23 is
-still open, but internal linkage alone no longer removes the call it measured (see its entry).
-The `Result` gap of [I6](#i6-why-is-a-result-per-read-slower-in-vx-than-in-rust) is nearly
-closed: Vx is within 5% of Rust, which bears on I1's decision. Every other reproducer and probe
-reports what its entry says, and every linked Vx issue is still open. F16 was fixed at
-`ea0d9e8ca321`, F9 and F10 at `06d0dc17338b`, F13 at `c764af261852`, F5 at `d0d9d25d5c98`, F15
-at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
+Rechecked at Vx `311a9f4d3459` (2026-12-07, 74 commits after `ea0d9e8ca321`). F20 is fixed
+and moves to [FIXED](#fixed): a tensor view of a pointer from `?` stays on the flat path without
+naming the pointer's type, so the CPU and GPU drivers no longer work around it. F23 is unchanged
+in kind: every function is still `hidden`, and internal linkage is still the slower build (see
+its entry). Every other reproducer reports what its entry says, and every linked Vx issue is
+still open. F20 was fixed at `311a9f4d3459`, F16 at `ea0d9e8ca321`, F9 and F10 at
+`06d0dc17338b`, F13 at `c764af261852`, F5 at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and
+F12 at `c1c1398dd8ad`.
 
 | Entry | Status at the pinned revision |
 |---|---|
@@ -37,10 +36,9 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 | F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). Vx#4264. |
 | F18: A tensor from GPU memory dropped outside its scope | A tensor moved from GPU memory to CPU memory with `transfer` stops the program (SIGABRT) when it is dropped after its function returns it, or from a struct field. Worked around by copying it into a host tensor in the same scope. Vx#4267. |
 | F19: A kernel write at an index read from a tensor | A write in a loop of blocks at an index read from a tensor is E6032, even when the host made the indices disjoint. So no threadgroup per page and no scatter: each lane writes at `g * n + l` and finds its work by a search (ENGINES.md, R9). Vx#3450. |
-| F20: A view of a pointer from `?` | `tensor_view_1d` of a pointer that `?` took from a `Result`, passed on but never indexed where it is made, becomes a view of `f32` on the flat code generator. Its MLIR fails to parse and the whole program falls back to the AST code generator. Worked around by naming the pointer's type. Vx#4396. |
 | F21: Contracts: struct invariants and a search loop | A struct's value `invariant` is accepted but not enforced (Vx#3818 plans it). The prover does not prove the bounds invariant of a binary-search-shaped loop, even with a step of 1. The same with the Vx solver, now the default, and with z3. Vinyl puts no contract on either (ENGINES.md, R10). |
 | F22: A `match` on an enum from a `Vec` element | `match v.get_ref(i).role { .. }`, also through a local copy, is declined by the flat code generator, and the program falls back to the AST code generator. Worked around by passing the value to a function that matches its parameter. No Vx issue yet. |
-| F23: A `pub` function of an executable keeps external linkage | Every function but `main` is `hidden`, so LLVM does not inline a large one with several callers, and keeps a copy of each one it inlined everywhere. At `06d0dc17338b`, `f32_bits_matches` in the CPU filter's loop cost 1.6 times what it costs with internal linkage, which matched Rust. At `ea0d9e8ca321` internal linkage no longer inlines it, and is the slower of the two (418 ms against 259); not traced. The CPU driver no longer calls it there. Vx#4571. |
+| F23: A `pub` function of an executable keeps external linkage | Every function but `main` is `hidden`, so LLVM does not inline a large one with several callers, and keeps a copy of each one it inlined everywhere. At `06d0dc17338b`, `f32_bits_matches` in the CPU filter's loop cost 1.6 times what it costs with internal linkage, which matched Rust. At `ea0d9e8ca321` and `311a9f4d3459` internal linkage no longer inlines it, and is the slower of the two (399 ms against 303 at `311a9f4d3459`); not traced. The CPU driver no longer calls it there. Vx#4571. |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices
 
@@ -349,32 +347,6 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 - **Suggested change:** `Distinct<..>` or a checked "these ranges do not overlap" fact that the
   host establishes before the launch, such as increasing first values with lengths that fit.
 
-### F20. A tensor view of a pointer from `?` gets the wrong element type on the flat path
-
-- **Revision:** `76d91b803741`, found while writing the work list (`src/exec/cpu.vx`,
-  `decode_planned`); rechecked unchanged at `d0d9d25d5c98` (the flat MLIR fails to parse, and the
-  program falls back to the AST code generator).
-- **Reproducer:** `repros/view_of_pointer_from_question_mark.vx`:
-
-  ```sh
-  VX_FLAT_DBG=1 scripts/vxc --run repros/view_of_pointer_from_question_mark.vx
-  ```
-
-- **Expected:** prints `7` on the flat path. `address(v)?` gives a `*const u8`, and
-  `tensor_view_1d(p, 4)` is a view of `u8`, which `head(&t)` takes.
-- **Actual:** prints `7`, but only after "program outside the flat subset; using the AST path".
-  The flat code generator makes the view a `memref<?xf32>` and casts it to `memref<?xi8>` for the
-  call; the MLIR does not parse (`vx-opt`: "'memref.cast' op operand type 'memref<?xf32>' and
-  result type 'memref<?xi8>' are cast incompatible"). The flat generator does not report this
-  as a declined function, only as the whole program leaving the flat subset. Indexing the view
-  where it is made (`t[0]`), or naming the pointer's type, keeps the program on the flat path.
-- **Workaround:** name the type: `let p : *const u8 = unsafe { file.range_ptr(..) }?;`.
-  `scripts/test-vx.sh` now prints "outside the flat subset" when a test leaves the flat path, so
-  a test that only passes on the AST path is visible.
-- **Issue:** [Vx#4396](https://github.com/vx-lang/Vx/issues/4396), open. Related to [Vx#4378](https://github.com/vx-lang/Vx/issues/4378), which has a different cause.
-- **Suggested change:** type a `?` expression from its `Result`'s `Ok` type; and report the
-  function whose MLIR fails to parse, as for a declined function.
-
 ### F21. Contracts: a struct's value invariant is not enforced, and a search loop is not proven
 
 - **Revision:** `76d91b803741`, found while deciding where Vinyl uses contracts (ENGINES.md, R10);
@@ -451,6 +423,17 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   got faster and `internal` stopped inlining is not traced. The range form is unchanged at
   92 ms. So internal linkage alone no longer shows the gain this entry measured; the entry
   stays open while the call per value does.
+- **Rechecked at `311a9f4d3459`:** still `define hidden` (199 functions). Medians of 5, by the
+  commands below:
+
+  | `bits` way | `hidden` | `internal` |
+  |---|---|---|
+  | `lt`, `c = 1` | 303 ms (was 259) | 399 ms (was 418) |
+  | `eq`, `c = 1` | 176 ms (was 196) | 196 ms (was 208) |
+
+  `f32_bits_matches` is still not inlined into the loop in either build, and its body is still
+  186 lines. With `internal`, `sel_bits` now stays a function of its own rather than being
+  inlined into `main`. The range form takes 84 ms (was 92) in both builds.
 - **Reproducer:** `probes/filter_select.vx`, the `bits` way: `f32_bits_matches(v, op, c)` in a
   loop over 128,000,000 values, with `op` from the command line. To see the call and the effect
   of the linkage (LLVM tools on `PATH`):
@@ -662,6 +645,16 @@ Zig comparisons say what to run.
   not, it is a new open item, with that function as its reproducer.
 
 ## Verification notes
+
+Built the pinned compiler (`311a9f4d3459`, 2026-12-07, 74 commits after `ea0d9e8ca321`, the
+head of vx-lang/Vx `main`) in the shared snapshot. With the F20 change, `scripts/test-all.sh`
+(60 Vx test runs, none off the flat path, the corpus walk, and the Python fixture and corpus
+tests with pyarrow 26.0.1) and `scripts/test-gpu.sh` (30 of 30) passed, and
+`scripts/probe.sh`, `scripts/probe-file-input.sh` and `scripts/probe-apple-gpu.sh` ran with no
+fallback to the AST generator. Every reproducer ran with the flags and packages its entry
+gives, the GPU ones with the Apple machine file. F23 was re-timed; I6 was not re-measured.
+Changes in Vinyl: `src/exec/cpu.vx` and `src/exec/gpu.vx` no longer name the type of the
+pointer from `range_ptr(..)?` (F20).
 
 Built the pinned compiler (`06d0dc17338b`, 2026-12-03, 29 commits after `c764af261852`) in the
 shared snapshot. From this revision `vxc` proves contracts with the solver written in Vx and
@@ -1197,3 +1190,32 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
   arm, and stays on the flat path.
 - **Issue:** related to [Vx#2814](https://github.com/vx-lang/Vx/issues/2814), still open. Its
   four cases are arithmetic, literals and an untyped pattern, not a field of a binding.
+
+### F20. Fixed: a tensor view of a pointer from `?` got the wrong element type on the flat path
+
+- **Original revision:** `76d91b803741`, found while writing the work list (`decode_planned`,
+  now in `src/exec/cpu.vx`); unchanged at `d0d9d25d5c98`, `06d0dc17338b` and `ea0d9e8ca321`.
+- **Verified fixed at `311a9f4d3459`:** `repros/view_of_pointer_from_question_mark.vx` prints `7`
+  on the flat code generator (`VX_FLAT_DBG=1` shows "emitted module via the flat path"), on the
+  AST code generator and at `-O3`. Fixed between `ea0d9e8ca321` and `311a9f4d3459`; not
+  bisected, and no Vx PR names Vx#4396. That range holds the flat code generator's change to
+  keep tensor types, struct field types and function signatures as values rather than text
+  (Vx #4692, #4698 and #4723).
+- **Reproducer:** `repros/view_of_pointer_from_question_mark.vx`:
+
+  ```sh
+  VX_FLAT_DBG=1 scripts/vxc --run repros/view_of_pointer_from_question_mark.vx
+  ```
+
+- **Expected:** prints `7` on the flat path. `address(v)?` gives a `*const u8`, and
+  `tensor_view_1d(p, 4)` is a view of `u8`, which `head(&t)` takes.
+- **Original behavior:** printed `7`, but only after "program outside the flat subset; using
+  the AST path". The flat code generator made the view a `memref<?xf32>` and cast it to
+  `memref<?xi8>` for the call, and the MLIR did not parse (`vx-opt`: "'memref.cast' op operand
+  type 'memref<?xf32>' and result type 'memref<?xi8>' are cast incompatible").
+- **Former workaround (removed):** `decode_planned` in `src/exec/cpu.vx` and the GPU driver in
+  `src/exec/gpu.vx` named the pointer's type (`let p : *const u8 = ...?;`). Both now leave it
+  out, and stay on the flat path.
+- **Issue:** [Vx#4396](https://github.com/vx-lang/Vx/issues/4396), still open when this was
+  verified. Related to [Vx#4378](https://github.com/vx-lang/Vx/issues/4378), which has a
+  different cause.
