@@ -435,7 +435,7 @@ refused with an error that names the column, and only when the scan reads it (as
 Apple GPU keeps its own support list, and a forced GPU scan of a column outside it is refused,
 never run on the CPU. Each step is one PR, in this order, and the CLI shows each one.
 
-- [ ] **A1. A `vinyl` command-line program**, over today's scope. Pure Vx, built by a script
+- [x] **A1. A `vinyl` command-line program**, over today's scope. Pure Vx, built by a script
       beside the test scripts. `vinyl schema FILE`, `vinyl explain FILE ...`, and
       `vinyl scan FILE [--select a,b] [--filter 'x > 20'] [--engine cpu|apple_gpu]
       [--limit N]`, which prints the rows as a table, the row count and the time taken.
@@ -443,6 +443,14 @@ never run on the CPU. Each step is one PR, in this order, and the CLI shows each
       kind, offset and reason, and exit nonzero. Done when a test runs each command on the
       fixtures, compares the output with expected text, and checks the exit code of a refused
       file, a malformed file and a wrong request.
+      `cli/` (`app.vx`, and a `main` for each build: `main_gpu.vx` needs the machine file),
+      `scripts/build-cli.sh` into `build/vinyl`. `scripts/test-cli.sh` runs the 32 cases of
+      `tests/cli/cases.txt` against `tests/cli/expected/`, from `test-all.sh`; with `--gpu`,
+      from `test-gpu.sh`, each `scan_` case runs again on the GPU and must print the same rows
+      (the two `--batches` cases have GPU files of their own, as each driver packs batches by
+      its own cost). Exit 1 for a file Vinyl cannot read, 2 for a wrong command line or
+      request. A FLOAT prints as numpy prints it (`3.4028235e+38`). Left for A7: an unsupported
+      column's error names the column, not only its byte offset.
 - [ ] **A2. `INT64`, `DOUBLE` and `BOOLEAN`, required, `PLAIN`.** Host arrays, filter constants
       and comparisons for each (DOUBLE by its bits, as FLOAT). On the GPU: `INT64` and `DOUBLE`
       as 64-bit integers and bits (Metal has no `double`), with the DOUBLE comparisons checked

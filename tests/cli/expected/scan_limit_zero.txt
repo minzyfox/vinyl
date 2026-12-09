@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/edges.parquet --limit 0
+... 36 more rows (--limit all prints them)
+36 rows in X ms on cpu
+-- exit 0

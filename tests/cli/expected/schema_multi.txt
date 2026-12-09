@@ -1,0 +1,6 @@
+$ vinyl schema fixtures/generated/multi_page_groups.parquet
+column  type
+id      INT32 required
+value   FLOAT required
+1025 rows, 2 columns
+-- exit 0

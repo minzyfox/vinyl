@@ -1,0 +1,9 @@
+$ vinyl frob fixtures/generated/edges.parquet
+-- stderr
+error: the command is schema, explain or scan
+usage:
+  vinyl schema FILE
+  vinyl explain FILE [--select a,b] [--filter 'x > 20'] [--engine cpu|apple_gpu]
+  vinyl scan FILE [--select a,b] [--filter 'x > 20'] [--engine cpu|apple_gpu]
+                  [--limit N|all] [--batches BUDGET]
+-- exit 2

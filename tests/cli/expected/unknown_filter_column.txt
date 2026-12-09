@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/edges.parquet --filter nope>1
+-- stderr
+error: invalid request: filter names a column the file does not have
+-- exit 2

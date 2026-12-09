@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/edges.parquet --filter id~3
+-- stderr
+error: invalid request: the filter is `column op value`, such as `value > 20`
+-- exit 2

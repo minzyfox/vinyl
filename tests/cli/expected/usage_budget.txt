@@ -1,0 +1,9 @@
+$ vinyl scan fixtures/generated/edges.parquet --batches lots
+-- stderr
+error: --batches is a budget in bytes, such as 65536, 64k or 16m
+usage:
+  vinyl schema FILE
+  vinyl explain FILE [--select a,b] [--filter 'x > 20'] [--engine cpu|apple_gpu]
+  vinyl scan FILE [--select a,b] [--filter 'x > 20'] [--engine cpu|apple_gpu]
+                  [--limit N|all] [--batches BUDGET]
+-- exit 2

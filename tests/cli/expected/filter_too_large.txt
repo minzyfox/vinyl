@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/edges.parquet --filter id>2147483648
+-- stderr
+error: invalid request: the filter's value does not fit the INT32 column
+-- exit 2

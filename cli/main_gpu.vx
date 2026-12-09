@@ -1,0 +1,85 @@
+// `vinyl` with the Apple GPU driver: it needs the machine file, so it builds only for a Mac with
+// Apple silicon. `--engine apple_gpu` decodes and filters on the GPU, then copies the result to
+// CPU memory to print it. scripts/build-cli.sh --gpu builds it.
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::arrow;
+import vinyl::scan;
+import vinyl::exec::executor;
+import vinyl::exec::gpu;
+import cli::app;
+
+fn scan_gpu(files : &Files, o : &Options) -> i32 {
+  let mut s = match open_scan(files, o) {
+    Result<Scan, ParseError>::Ok(s) => {
+      s
+    }
+    Result<Scan, ParseError>::Err(e) => {
+      return report(&e);
+    }
+  };
+  let mut p = printer(o);
+  if o.budget == 0u64 {
+    match collect(&mut s, &mut GpuExecutor {}) {
+      Result<DeviceBatch, ParseError>::Ok(b) => {
+        p.batch(&b.to_host(), false);
+      }
+      Result<DeviceBatch, ParseError>::Err(e) => {
+        return report(&e);
+      }
+    }
+  } else {
+    let mut it = match batches(&mut s, GpuExecutor {}, o.budget) {
+      Result<Batches<GpuExecutor>, ParseError>::Ok(it) => {
+        it
+      }
+      Result<Batches<GpuExecutor>, ParseError>::Err(e) => {
+        return report(&e);
+      }
+    };
+    let mut more = true;
+    while more {
+      match it.next() {
+        Option<Result<DeviceBatch, ParseError>>::Some(r) => {
+          match r {
+            Result<DeviceBatch, ParseError>::Ok(b) => {
+              p.batch(&b.to_host(), true);
+            }
+            Result<DeviceBatch, ParseError>::Err(e) => {
+              return report_batch(&e, it.smallest_budget());
+            }
+          }
+        }
+        Option<Result<DeviceBatch, ParseError>>::None() => {
+          more = false;
+        }
+      }
+    }
+  }
+  p.finish(o.engine);
+  return 0;
+}
+
+fn main(root : Root, args : Vec<String>) -> i32 {
+  let files = &root.files;
+  let o = match parse_args(&args) {
+    Result<Options, String>::Ok(o) => {
+      o
+    }
+    Result<Options, String>::Err(reason) => {
+      return report_usage(&reason);
+    }
+  };
+  let code = run_inspect(files, &o);
+  if code >= 0 {
+    return code;
+  }
+  if uses_gpu(&o) {
+    return scan_gpu(files, &o);
+  }
+  return scan_cpu(files, &o);
+}

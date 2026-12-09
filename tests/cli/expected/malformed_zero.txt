@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/malformed/zero_bytes.parquet
+-- stderr
+error: truncated: the file is shorter than the Parquet framing (byte 0)
+-- exit 1

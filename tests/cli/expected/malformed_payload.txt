@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/malformed/truncated_payload.parquet
+-- stderr
+error: bad length: a column chunk lies outside the file's data (byte 97)
+-- exit 1

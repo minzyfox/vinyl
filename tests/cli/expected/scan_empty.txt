@@ -1,0 +1,5 @@
+$ vinyl scan fixtures/generated/empty.parquet
+id  value
+--  -----
+0 rows in X ms on cpu
+-- exit 0

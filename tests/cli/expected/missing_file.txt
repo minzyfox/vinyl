@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/no_such_file.parquet
+-- stderr
+error: I/O error: the file does not exist
+-- exit 1

@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/unsupported/mixed.parquet
+-- stderr
+error: unsupported: INT64 columns need milestone 2 (byte 377)
+-- exit 1
