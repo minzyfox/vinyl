@@ -99,8 +99,7 @@ pub fn select_rows(mask : &Tensor<u8, [?], Memory::HBM>, n : i32) -> Selection {
     }
   }
 
-  // Pass 2: each block's first slot, and the number of selected rows. The totals are copied into
-  // a tensor made on the CPU, in the scope of their transfer (F18).
+  // Pass 2: each block's first slot, and the number of selected rows.
   let moved = transfer(&counts, Memory::CPU_DRAM);
   let mut offsets = Tensor<i32, [?]>::new([room_blocks]);
   let mut total : i32 = 0;

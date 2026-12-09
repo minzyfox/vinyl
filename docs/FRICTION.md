@@ -17,14 +17,13 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 
 ## Open items
 
-Rechecked at Vx `311a9f4d3459` (2026-12-07, 74 commits after `ea0d9e8ca321`). F20 is fixed
-and moves to [FIXED](#fixed): a tensor view of a pointer from `?` stays on the flat path without
-naming the pointer's type, so the CPU and GPU drivers no longer work around it. F23 is unchanged
-in kind: every function is still `hidden`, and internal linkage is still the slower build (see
-its entry). Every other reproducer reports what its entry says, and every linked Vx issue is
-still open. F20 was fixed at `311a9f4d3459`, F16 at `ea0d9e8ca321`, F9 and F10 at
-`06d0dc17338b`, F13 at `c764af261852`, F5 at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and
-F12 at `c1c1398dd8ad`.
+Rechecked at Vx `92adf25c94fe` (2026-12-09, 67 commits after `311a9f4d3459`). F18 is fixed
+and moves to [FIXED](#fixed): a tensor moved from GPU memory to CPU memory can leave the scope
+that moved it, so `to_host` keeps the transferred tensor instead of copying it. F23 is unchanged
+(see its entry). Every other reproducer reports what its entry says, and every other linked Vx
+issue is still open. F18 was fixed at `92adf25c94fe`, F20 at `311a9f4d3459`, F16 at
+`ea0d9e8ca321`, F9 and F10 at `06d0dc17338b`, F13 at `c764af261852`, F5 at `d0d9d25d5c98`, F15
+at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 
 | Entry | Status at the pinned revision |
 |---|---|
@@ -34,7 +33,6 @@ F12 at `c1c1398dd8ad`.
 | F8: Bounded byte slices | Partly addressed: `core::slice::Slice<T>` and `Vec::slice` give a checked, borrowing view with an `i32` length; tasks may share one, and `Slice<u8>::find_byte` exists. `&[u8]` still does not parse. A struct cannot keep a `Slice` into bytes that its own owner holds, so `ByteReader` stays. Vx#534. |
 | F14: Private constants | A `const` is visible in every file, and `pub const` does not parse: two files cannot each have a private constant of one name (E6012). No Vx issue for constants. |
 | F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). Vx#4264. |
-| F18: A tensor from GPU memory dropped outside its scope | A tensor moved from GPU memory to CPU memory with `transfer` stops the program (SIGABRT) when it is dropped after its function returns it, or from a struct field. Worked around by copying it into a host tensor in the same scope. Vx#4267. |
 | F19: A kernel write at an index read from a tensor | A write in a loop of blocks at an index read from a tensor is E6032, even when the host made the indices disjoint. So no threadgroup per page and no scatter: each lane writes at `g * n + l` and finds its work by a search (ENGINES.md, R9). Vx#3450. |
 | F21: Contracts: struct invariants and a search loop | A struct's value `invariant` is accepted but not enforced (Vx#3818 plans it). The prover does not prove the bounds invariant of a binary-search-shaped loop, even with a step of 1. The same with the Vx solver, now the default, and with z3. Vinyl puts no contract on either (ENGINES.md, R10). |
 | F22: A `match` on an enum from a `Vec` element | `match v.get_ref(i).role { .. }`, also through a local copy, is declined by the flat code generator, and the program falls back to the AST code generator. Worked around by passing the value to a function that matches its parameter. No Vx issue yet. |
@@ -285,32 +283,6 @@ F12 at `c1c1398dd8ad`.
   [Vx#424](https://github.com/vx-lang/Vx/issues/424) put placement in the tensor type; neither
   covers a struct's memory parameter.
 
-### F18. A tensor moved from GPU memory to CPU memory stops the program when dropped outside its scope
-
-- **Revision / hardware:** `b7c41ef05dfb`, Apple M4 Pro with `fleet/m4-uma.vx`, found while
-  trying the `Executor` trait (ENGINES.md, E2); rechecked unchanged at `8b955de6e2e5`,
-  `76d91b803741` and `d0d9d25d5c98` (SIGABRT).
-- **Reproducer:** `repros/transferred_tensor_leaves_its_scope.vx`:
-
-  ```sh
-  scripts/vxc --host default --machine "$(scripts/vx-dir.sh)/fleet/m4-uma.vx" --run repros/transferred_tensor_leaves_its_scope.vx
-  ```
-
-- **Expected:** prints `first 0` and exits 0.
-- **Actual:** prints `first 0`, then SIGABRT, on both code generators. Two other forms fail in
-  the same way: a struct field that holds the tensor (`HostColumn { values: transfer(..) }`),
-  and a function that returns a struct holding it. The same program with `VX_METAL=0` exits 0,
-  and so does one that keeps the transferred tensor in the scope that made it. With
-  `VX_DISPATCH_VERBOSE=1`, the transfer to CPU memory makes a Metal buffer ("made a buffer of N
-  bytes of GPU memory"), so the abort is likely a host free of memory the Metal runtime owns.
-  This has not been traced.
-- **Workaround:** keep each transferred tensor in the function that transferred it, and copy
-  it into a tensor made on the CPU before it leaves. `DeviceColumn::to_host` in
-  `probes/engines/executor/e/gpu.vx` does this. It costs a copy of the column.
-- **Issue:** [Vx#4267](https://github.com/vx-lang/Vx/issues/4267), open.
-  [Vx#3200](https://github.com/vx-lang/Vx/issues/3200) (a tensor field of a
-  struct cannot be used from a device region) is related, but is a check error, not an abort.
-
 ### F19. A kernel cannot write at an index read from a tensor
 
 - **Revision / hardware:** `76d91b803741`, Apple M4 Pro with `fleet/m4-uma.vx`, found while
@@ -434,6 +406,9 @@ F12 at `c1c1398dd8ad`.
   `f32_bits_matches` is still not inlined into the loop in either build, and its body is still
   186 lines. With `internal`, `sel_bits` now stays a function of its own rather than being
   inlined into `main`. The range form takes 84 ms (was 92) in both builds.
+- **Rechecked at `92adf25c94fe`:** unchanged: still `define hidden` (199 functions), and
+  `f32_bits_matches` is still a call in the loop of both builds, its body 186 lines. Medians of 5:
+  `lt` 303 ms `hidden`, 403 `internal`; `eq` 179 and 197; the range form 85 in both.
 - **Reproducer:** `probes/filter_select.vx`, the `bits` way: `f32_bits_matches(v, op, c)` in a
   loop over 128,000,000 values, with `op` from the command line. To see the call and the effect
   of the linkage (LLVM tools on `PATH`):
@@ -1190,6 +1165,37 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
   arm, and stays on the flat path.
 - **Issue:** related to [Vx#2814](https://github.com/vx-lang/Vx/issues/2814), still open. Its
   four cases are arithmetic, literals and an untyped pattern, not a field of a binding.
+
+### F18. Fixed: a tensor moved from GPU memory to CPU memory stopped the program when dropped outside its scope
+
+- **Original revision / hardware:** `b7c41ef05dfb`, Apple M4 Pro with `fleet/m4-uma.vx`, found
+  while trying the `Executor` trait (ENGINES.md, E2); unchanged at `8b955de6e2e5`,
+  `76d91b803741`, `d0d9d25d5c98` and `311a9f4d3459` (SIGABRT).
+- **Verified fixed at `92adf25c94fe`** (Apple M2 Pro): the reproducer prints `first 0` and exits
+  0 on the flat code generator, the AST code generator and at `-O3`; so do a function that
+  returns a struct holding the transferred tensor and a struct field dropped in a scope of its
+  own. Fixed by Vx `422fcef35` (#4902, "on Apple, a transfer to CPU memory gives memory from
+  malloc"), which closed Vx#4267. On Apple, a transfer to CPU memory gave pages from `mmap`
+  under a Metal buffer, and the `free` that drops a tensor in CPU memory aborted on them. It now
+  gives memory from `malloc`, as the CUDA runtime does.
+- **Reproducer:** `repros/transferred_tensor_leaves_its_scope.vx`:
+
+  ```sh
+  scripts/vxc --host default --machine "$(scripts/vx-dir.sh)/fleet/m4-uma.vx" --run repros/transferred_tensor_leaves_its_scope.vx
+  ```
+
+- **Expected:** prints `first 0` and exits 0.
+- **Original behavior:** printed `first 0`, then SIGABRT, on both code generators. Two other
+  forms failed in the same way: a struct field that held the tensor (`HostColumn { values:
+  transfer(..) }`), and a function that returned a struct holding it. The same program with
+  `VX_METAL=0` exited 0, and so did one that kept the transferred tensor in the scope that made
+  it.
+- **Former workaround (removed):** `to_host` in `src/exec/gpu.vx` copied each transferred
+  tensor into a tensor made on the CPU, in the scope of the transfer, at the cost of a copy of
+  the column. It now keeps the transferred tensor.
+- **Issue:** [Vx#4267](https://github.com/vx-lang/Vx/issues/4267), closed by #4902.
+  [Vx#3200](https://github.com/vx-lang/Vx/issues/3200) (a tensor field of a
+  struct cannot be used from a device region) is related, but is a check error, not an abort.
 
 ### F20. Fixed: a tensor view of a pointer from `?` got the wrong element type on the flat path
 
