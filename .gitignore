@@ -9,3 +9,6 @@ __pycache__/
 
 # Scratch files that the benchmarks write and remove
 /benchmarks/*.tmp
+
+# The vinyl program (scripts/build-cli.sh)
+/build/

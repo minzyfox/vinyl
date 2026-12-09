@@ -1,0 +1,28 @@
+// `vinyl` without the Apple GPU driver: it builds with no machine file, on any machine. `explain`
+// still shows a GPU plan; `scan --engine apple_gpu` is refused. scripts/build-cli.sh builds it.
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import cli::app;
+
+fn main(root : Root, args : Vec<String>) -> i32 {
+  let files = &root.files;
+  let o = match parse_args(&args) {
+    Result<Options, String>::Ok(o) => {
+      o
+    }
+    Result<Options, String>::Err(reason) => {
+      return report_usage(&reason);
+    }
+  };
+  let code = run_inspect(files, &o);
+  if code >= 0 {
+    return code;
+  }
+  if uses_gpu(&o) {
+    eprintln!("error: this build of vinyl has no Apple GPU driver; build it with scripts/build-cli.sh --gpu on a Mac with Apple silicon");
+    return 2;
+  }
+  return scan_cpu(files, &o);
+}

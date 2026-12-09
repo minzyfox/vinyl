@@ -7,6 +7,9 @@
 #
 #   scripts/test-gpu.sh
 #
+# Then it runs scripts/test-cli.sh --gpu: the `vinyl` program with the GPU driver, whose scans on
+# the GPU must print the rows that the CPU's print.
+#
 # scripts/test-all.sh does not run it, as CI machines may have no Metal GPU.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -52,4 +55,7 @@ for name in "${tests[@]}"; do
     done
   done
 done
+if ! scripts/test-cli.sh --gpu; then
+  failed=1
+fi
 exit $failed

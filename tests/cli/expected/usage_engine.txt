@@ -1,0 +1,9 @@
+$ vinyl scan fixtures/generated/edges.parquet --engine tpu
+-- stderr
+error: the engine is cpu or apple_gpu
+usage:
+  vinyl schema FILE
+  vinyl explain FILE [--select a,b] [--filter 'x > 20'] [--engine cpu|apple_gpu]
+  vinyl scan FILE [--select a,b] [--filter 'x > 20'] [--engine cpu|apple_gpu]
+                  [--limit N|all] [--batches BUDGET]
+-- exit 2

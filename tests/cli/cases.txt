@@ -1,0 +1,36 @@
+# The cases of scripts/test-cli.sh: a name, then the arguments of `vinyl`. Each case's expected
+# standard output, standard error and exit code are in tests/cli/expected/NAME.txt. A case whose
+# name starts with `scan_` runs a second time on the Apple GPU with `scripts/test-cli.sh --gpu`,
+# and must give the same rows.
+schema_multi schema fixtures/generated/multi_page_groups.parquet
+schema_int64 schema fixtures/generated/unsupported/int64.parquet
+explain_cpu explain fixtures/generated/multi_page_groups.parquet --select value --filter id<3
+explain_gpu explain fixtures/generated/edges.parquet --engine apple_gpu --filter value>=20
+explain_unsupported explain fixtures/generated/unsupported/nullable.parquet
+scan_edges scan fixtures/generated/edges.parquet --limit all
+scan_limit scan fixtures/generated/multi_page_groups.parquet --limit 3
+scan_limit_zero scan fixtures/generated/edges.parquet --limit 0
+scan_empty scan fixtures/generated/empty.parquet
+scan_filter_float scan fixtures/generated/multi_page_groups.parquet --filter value<0 --select value,id --limit 5
+scan_filter_int scan fixtures/generated/edges.parquet --filter id!=7 --select value --limit all
+scan_filter_none scan fixtures/generated/edges.parquet --filter id>2147483647
+scan_mixed_supported scan fixtures/generated/unsupported/mixed.parquet --select id,value
+scan_batches scan fixtures/generated/multi_page_groups.parquet --batches 4k --limit 260
+scan_over_budget scan fixtures/generated/multi_page_groups.parquet --batches 100
+unsupported_int64 scan fixtures/generated/unsupported/int64.parquet
+unsupported_mixed scan fixtures/generated/unsupported/mixed.parquet
+malformed_payload scan fixtures/generated/malformed/truncated_payload.parquet
+malformed_suffix schema fixtures/generated/malformed/bad_suffix.parquet
+malformed_zero scan fixtures/generated/malformed/zero_bytes.parquet
+missing_file scan fixtures/generated/no_such_file.parquet
+unknown_column scan fixtures/generated/edges.parquet --select id,nope
+unknown_filter_column scan fixtures/generated/edges.parquet --filter nope>1
+filter_not_integer scan fixtures/generated/edges.parquet --filter id>3.5
+filter_too_large scan fixtures/generated/edges.parquet --filter id>2147483648
+filter_bad_operator scan fixtures/generated/edges.parquet --filter id~3
+usage_no_args scan
+usage_command frob fixtures/generated/edges.parquet
+usage_engine scan fixtures/generated/edges.parquet --engine tpu
+usage_limit scan fixtures/generated/edges.parquet --limit -1
+usage_budget scan fixtures/generated/edges.parquet --batches lots
+usage_schema_option schema fixtures/generated/edges.parquet --limit 3

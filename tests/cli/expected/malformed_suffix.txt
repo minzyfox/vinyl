@@ -1,0 +1,4 @@
+$ vinyl schema fixtures/generated/malformed/bad_suffix.parquet
+-- stderr
+error: not a Parquet file: the closing magic is not PAR1 (byte 341)
+-- exit 1

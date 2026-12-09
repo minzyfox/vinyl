@@ -1,0 +1,9 @@
+$ vinyl explain fixtures/generated/multi_page_groups.parquet --select value --filter id<3
+engine: cpu
+rows: 1025 in 4 row groups
+decode id INT32: filter only
+decode value FLOAT: output
+filter: id < 3
+output: value
+read: 11618 bytes in 8 column chunks
+-- exit 0

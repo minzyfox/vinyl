@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/edges.parquet --select id,nope
+-- stderr
+error: invalid request: select names a column the file does not have
+-- exit 2

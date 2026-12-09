@@ -10,6 +10,7 @@
 #   2. the walk of the parquet-testing corpus (scripts/test-thrift-corpus.sh). The pinned
 #      corpus is fetched first when it is not there.
 #   3. the Python fixture and corpus tests, with pyarrow 26.0.1
+#   4. the `vinyl` command-line program, built without the GPU driver (scripts/test-cli.sh)
 #
 # The Python tests use $VINYL_PYTHON when it is set: a Python that has pyarrow 26.0.1.
 # Otherwise they use `uv run --with pyarrow==26.0.1 python`. Without either, suite 3 fails.
@@ -68,6 +69,11 @@ if [ ${#python[@]} -ne 0 ]; then
       failed+=("$test")
     fi
   done
+fi
+
+echo "== vinyl command-line tests"
+if ! scripts/test-cli.sh; then
+  failed+=("command-line tests")
 fi
 
 if [ ${#failed[@]} -ne 0 ]; then

@@ -3,9 +3,11 @@
 A Parquet library written in [Vx](https://github.com/vx-lang/Vx), for reading and, later, writing
 Parquet files. Reads are meant to run the same scan on the CPU and the Apple GPU.
 
-> **Status: early and incomplete.** Vinyl can parse a Parquet file's metadata, plan a scan, and
-> collect a projected, filtered table of simple columns on the CPU. It cannot yet stream batches
-> or run on the GPU. Nothing here is ready for use.
+> **Status: early and incomplete.** Vinyl reads Parquet files of required `INT32` and `FLOAT`
+> columns, uncompressed and `PLAIN`-encoded: it selects columns, filters on one comparison, and
+> collects a table or streams batches, on the CPU or the Apple GPU. Most real files use more
+> than that, and Vinyl refuses them with a reason. The plan toward an alpha that reads the
+> numeric files pyarrow and Polars write by default is in [docs/TODO.md](docs/TODO.md).
 
 ## What Vinyl is meant to be
 
@@ -48,6 +50,7 @@ selection and one numeric comparison filter.
 | Row selection and `collect` on CPU, into Arrow-layout host arrays | Done |
 | Apple GPU execution: decode, filter and `collect` into device arrays | Done ([docs/ENGINES.md](docs/ENGINES.md)) |
 | `batches` under a memory budget, on CPU and Apple GPU | Done ([docs/BATCHES.md](docs/BATCHES.md)) |
+| The `vinyl` command-line program | Done (below) |
 | Arrow C Data Interface export | Not started |
 | Benchmarks against pyarrow and Polars | First data-read table ([docs/BENCHMARKS.md](docs/BENCHMARKS.md)) |
 
@@ -63,7 +66,7 @@ that revision is shared with the other projects that pin it, in `$VX_SNAPSHOT` (
 
 ```sh
 $VX_SNAPSHOT/build.sh      # once, and after the snapshot's vx-revision.txt changes
-scripts/test-all.sh        # Vx tests, the parquet-testing corpus walk, and Python fixture tests
+scripts/test-all.sh        # Vx tests, the corpus walk, Python fixture tests, and the CLI tests
 scripts/test-all.sh --fast # the flat code generator only
 scripts/test-gpu.sh        # the Apple GPU driver's tests, on Metal and on its CPU copy
 ```
@@ -86,12 +89,33 @@ The Python tests need pyarrow 26.0.1, through `uv` or `$VINYL_PYTHON`. The Apple
 (`scripts/test-gpu.sh`) and probe (`scripts/probe-apple-gpu.sh`) run separately and need Apple
 silicon.
 
+## The `vinyl` program
+
+`scripts/build-cli.sh` builds `build/vinyl`: with the Apple GPU driver on a Mac with Apple silicon,
+without it elsewhere (`--cpu` and `--gpu` choose).
+
+```sh
+build/vinyl schema fixtures/generated/multi_page_groups.parquet
+build/vinyl explain fixtures/generated/multi_page_groups.parquet --filter 'value > 20' --engine apple_gpu
+build/vinyl scan fixtures/generated/multi_page_groups.parquet --select value,id --filter 'value > 20'
+build/vinyl scan fixtures/generated/multi_page_groups.parquet --engine apple_gpu --batches 8k --limit 5
+```
+
+`scan` prints the first 20 rows (`--limit N` or `--limit all` for others), then the row count and
+the time the scan took. A filter is `column op value`, with `==`, `!=`, `<`, `<=`, `>` or `>=`; the
+value takes the column's type. `--batches BUDGET` reads the scan in batches within that many
+bytes (`64k`, `16m`). A file that Vinyl cannot read exits 1 with the reason and the byte offset; a
+wrong command line or request exits 2. `scripts/test-cli.sh` checks the program's output for each
+case in `tests/cli/cases.txt`; `scripts/test-all.sh` runs it, and `scripts/test-gpu.sh` runs it
+again with the GPU driver.
+
 ## Layout
 
 | Path | Contents |
 |---|---|
 | `src/` | The reading code, one directory per layer ([ENGINES.md](docs/ENGINES.md#layers)): the scan API in `scan.vx`; `file/` for input, footer, Thrift, metadata, support checks, pages and the work list; `values/` for element functions; `exec/` for the CPU and GPU drivers; Arrow arrays in `arrow.vx` |
-| `tests/` | Vx tests, the corpus manifest and the Python fixture tests |
+| `cli/` | The `vinyl` command-line program: `app.vx`, and a `main` for each build |
+| `tests/` | Vx tests, the corpus manifest, the Python fixture tests, and the command-line cases |
 | `fixtures/` | Small generated Parquet files with reference output |
 | `probes/`, `repros/` | Vx feature probes, and minimal reproductions of Vx issues |
 | `benchmarks/` | Micro-benchmarks for footer parsing and decoding, and the data-read benchmarks against pyarrow and Polars |

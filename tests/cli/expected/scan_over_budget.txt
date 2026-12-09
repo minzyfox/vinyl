@@ -1,0 +1,5 @@
+$ vinyl scan fixtures/generated/multi_page_groups.parquet --batches 100
+-- stderr
+error: over budget: a row group needs more memory than the budget (byte 4)
+--batches 3084 is the smallest budget that reads this scan
+-- exit 1

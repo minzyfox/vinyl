@@ -1,0 +1,795 @@
+// The `vinyl` command-line program: everything but the choice of driver, which each build's
+// `main` makes (cli/main_cpu.vx, cli/main_gpu.vx), as a build without the machine file cannot
+// import the GPU driver (docs/ENGINES.md, R4).
+//
+//   vinyl schema FILE
+//   vinyl explain FILE [--select a,b] [--filter 'x > 20'] [--engine cpu|apple_gpu]
+//   vinyl scan FILE [--select a,b] [--filter 'x > 20'] [--engine cpu|apple_gpu]
+//                   [--limit N|all] [--batches BUDGET]
+//
+// `scan` prints the rows as a table (the first 20 unless `--limit` says otherwise), then the row
+// count and the time the scan took. With `--batches`, it reads the scan in batches within the
+// budget (bytes, or with a k, m or g suffix for KiB, MiB, GiB) and prints each batch.
+//
+// Exit codes: 0 on success, 1 when the file cannot be read (an I/O error, a malformed or
+// unsupported file, a row group over the budget), 2 for a wrong command line or request.
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::time;
+import std::vec;
+import vinyl::error;
+import vinyl::arrow;
+import vinyl::scan;
+import vinyl::exec::executor;
+import vinyl::exec::cpu;
+
+const CMD_SCHEMA : i32 = 1;
+const CMD_EXPLAIN : i32 = 2;
+const CMD_SCAN : i32 = 3;
+
+// Rows that `scan` prints when `--limit` is not given.
+const DEFAULT_LIMIT : i64 = 20;
+
+const EXIT_OK : i32 = 0;
+const EXIT_FILE : i32 = 1;
+const EXIT_USAGE : i32 = 2;
+
+
+struct Options {
+  command : i32,
+  path : String,
+  select : Vec<String>,
+  has_select : bool,
+  filter : String,
+  has_filter : bool,
+  engine : Engine,
+  // -1 prints every row.
+  limit : i64,
+  // 0 reads the scan with `collect`.
+  budget : u64,
+}
+
+fn text(s : *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+fn copy_text(s : &String) -> String {
+  let mut c = String::new();
+  c.push_str(s);
+  return c;
+}
+
+fn is(s : &String, literal : *const i8) -> bool {
+  return s.eq(&text(literal));
+}
+
+pub fn usage() -> *const i8 {
+  return "usage:\n  vinyl schema FILE\n  vinyl explain FILE [--select a,b] [--filter 'x > 20'] [--engine cpu|apple_gpu]\n  vinyl scan FILE [--select a,b] [--filter 'x > 20'] [--engine cpu|apple_gpu]\n                  [--limit N|all] [--batches BUDGET]";
+}
+
+fn usage_error(reason : *const i8) -> Result<Options, String> {
+  return Result<Options, String>::Err(text(reason));
+}
+
+// The words of `s` between commas. An empty word is kept, so `plan` refuses it by name.
+fn split_commas(s : &String) -> Vec<String> {
+  let mut words = Vec<String>::new();
+  let mut from : i32 = 0;
+  let mut i : i32 = 0;
+  while i <= s.len() {
+    if i == s.len() || s.byte(i) == 44u8 {
+      match s.byte_range(from, i) {
+        Result<String, Utf8Error>::Ok(w) => {
+          let _pushed = words.push(w);
+        }
+        Result<String, Utf8Error>::Err(_e) => {
+          // A comma is ASCII, so a range between commas of UTF-8 text is UTF-8 text.
+        }
+      }
+      from = i + 1;
+    }
+    i += 1;
+  }
+  return words;
+}
+
+// A byte count: digits, then an optional k, m or g (KiB, MiB, GiB). 0 when it is not one.
+fn parse_budget(s : &String) -> u64 {
+  let bytes = s.to_bytes();
+  let n = bytes.len();
+  if n == 0 {
+    return 0u64;
+  }
+  let last = bytes[n - 1];
+  let mut scale : u64 = 1u64;
+  let mut digits = n;
+  if last == 107u8 || last == 75u8 {
+    scale = 1024u64;
+    digits = n - 1;
+  } else if last == 109u8 || last == 77u8 {
+    scale = 1048576u64;
+    digits = n - 1;
+  } else if last == 103u8 || last == 71u8 {
+    scale = 1073741824u64;
+    digits = n - 1;
+  }
+  match u64::parse(&bytes, 0, digits) {
+    Result<u64, ParseNumberError>::Ok(v) => {
+      if v > 0xFFFF_FFFF_FFFFu64 {
+        return 0u64;
+      }
+      return v * scale;
+    }
+    Result<u64, ParseNumberError>::Err(_e) => {
+      return 0u64;
+    }
+  }
+}
+
+// The command line, without the program's name in `args[0]`.
+pub fn parse_args(args : &Vec<String>) -> Result<Options, String> {
+  if args.len() < 3 {
+    return usage_error("give a command and a file");
+  }
+  let name = args.get_ref(1);
+  let mut command : i32 = 0;
+  if is(name, "schema") {
+    command = CMD_SCHEMA;
+  } else if is(name, "explain") {
+    command = CMD_EXPLAIN;
+  } else if is(name, "scan") {
+    command = CMD_SCAN;
+  } else {
+    return usage_error("the command is schema, explain or scan");
+  }
+  let mut o = Options {
+    command: command, path: copy_text(args.get_ref(2)), select: Vec<String>::new(),
+    has_select: false, filter: String::new(), has_filter: false, engine: Engine::Cpu,
+    limit: DEFAULT_LIMIT, budget: 0u64
+  };
+  let mut i : i32 = 3;
+  while i < args.len() {
+    let flag = args.get_ref(i);
+    if i + 1 >= args.len() {
+      return usage_error("an option has no value");
+    }
+    let value = args.get_ref(i + 1);
+    if command == CMD_SCHEMA {
+      return usage_error("schema takes no options");
+    }
+    if is(flag, "--select") {
+      o.select = split_commas(value);
+      o.has_select = true;
+    } else if is(flag, "--filter") {
+      o.filter = copy_text(value);
+      o.has_filter = true;
+    } else if is(flag, "--engine") {
+      if is(value, "cpu") {
+        o.engine = Engine::Cpu;
+      } else if is(value, "apple_gpu") {
+        o.engine = Engine::AppleGpu;
+      } else {
+        return usage_error("the engine is cpu or apple_gpu");
+      }
+    } else if is(flag, "--limit") && command == CMD_SCAN {
+      if is(value, "all") {
+        o.limit = -1i64;
+      } else {
+        let bytes = value.to_bytes();
+        match i64::parse(&bytes, 0, bytes.len()) {
+          Result<i64, ParseNumberError>::Ok(v) => {
+            if v < 0i64 {
+              return usage_error("--limit is a count of rows, or all");
+            }
+            o.limit = v;
+          }
+          Result<i64, ParseNumberError>::Err(_e) => {
+            return usage_error("--limit is a count of rows, or all");
+          }
+        }
+      }
+    } else if is(flag, "--batches") && command == CMD_SCAN {
+      o.budget = parse_budget(value);
+      if o.budget == 0u64 {
+        return usage_error("--batches is a budget in bytes, such as 65536, 64k or 16m");
+      }
+    } else {
+      return usage_error("unknown option");
+    }
+    i += 2;
+  }
+  return Result<Options, String>::Ok(o);
+}
+
+// The engine is taken as a parameter: the flat code generator declines a `match` on an enum
+// read through a reference (docs/FRICTION.md, F22).
+pub fn uses_gpu(o : &Options) -> bool {
+  return is_gpu(o.engine);
+}
+
+fn is_gpu(engine : Engine) -> bool {
+  match engine {
+    Engine::Cpu() => {
+      return false;
+    }
+    Engine::AppleGpu() => {
+      return true;
+    }
+  }
+}
+
+fn invalid(reason : *const i8) -> ParseError {
+  return parse_error(ErrorKind::InvalidRequest, 0u64, reason);
+}
+
+fn is_name_byte(b : u8) -> bool {
+  return b != 32u8 && b != 60u8 && b != 61u8 && b != 62u8 && b != 33u8;
+}
+
+// `name op value`, with optional spaces: op is ==, =, !=, <, <=, > or >=. The constant takes the
+// type of the column, so `value > 20` compares a FLOAT column with 20.0. A column that the file
+// does not have gets an INT32 constant, and `plan` refuses it by name.
+fn parse_filter(s : &Scan, f : &String) -> Result<Comparison, ParseError> {
+  let b = f.to_bytes();
+  let n = b.len();
+  let mut i : i32 = 0;
+  while i < n && b[i] == 32u8 {
+    i += 1;
+  }
+  let name_from = i;
+  while i < n && is_name_byte(b[i]) {
+    i += 1;
+  }
+  let name_to = i;
+  while i < n && b[i] == 32u8 {
+    i += 1;
+  }
+  if name_from == name_to || i >= n {
+    return Result<Comparison, ParseError>::Err(invalid("the filter is `column op value`, such as `value > 20`"));
+  }
+  let first = b[i];
+  let second = if i + 1 < n {
+    b[i + 1]
+  } else {
+    0u8
+  };
+  let mut op = CompareOp::Eq;
+  let mut width : i32 = 1;
+  if first == 61u8 {
+    if second == 61u8 {
+      width = 2;
+    }
+  } else if first == 33u8 && second == 61u8 {
+    op = CompareOp::Ne;
+    width = 2;
+  } else if first == 60u8 {
+    op = CompareOp::Lt;
+    if second == 61u8 {
+      op = CompareOp::Le;
+      width = 2;
+    }
+  } else if first == 62u8 {
+    op = CompareOp::Gt;
+    if second == 61u8 {
+      op = CompareOp::Ge;
+      width = 2;
+    }
+  } else {
+    return Result<Comparison, ParseError>::Err(invalid("the filter's operator is ==, !=, <, <=, > or >="));
+  }
+  i += width;
+  while i < n && b[i] == 32u8 {
+    i += 1;
+  }
+  let mut end = n;
+  while end > i && b[end - 1] == 32u8 {
+    end -= 1;
+  }
+  let name = match f.byte_range(name_from, name_to) {
+    Result<String, Utf8Error>::Ok(t) => {
+      t
+    }
+    Result<String, Utf8Error>::Err(_e) => {
+      return Result<Comparison, ParseError>::Err(invalid("the filter's column name is not UTF-8 text"));
+    }
+  };
+  let t = column_type(s, &name)?;
+  if t == TYPE_FLOAT {
+    match f32::parse(&b, i, end) {
+      Result<f32, ParseNumberError>::Ok(v) => {
+        return Result<Comparison, ParseError>::Ok(compare(name, op, float32(v)));
+      }
+      Result<f32, ParseNumberError>::Err(_e) => {
+        return Result<Comparison, ParseError>::Err(invalid("the filter's value is not a number"));
+      }
+    }
+  }
+  match i64::parse(&b, i, end) {
+    Result<i64, ParseNumberError>::Ok(v) => {
+      if v < -2147483648i64 || v > 2147483647i64 {
+        return Result<Comparison, ParseError>::Err(invalid("the filter's value does not fit the INT32 column"));
+      }
+      return Result<Comparison, ParseError>::Ok(compare(name, op, int32(v as i32)));
+    }
+    Result<i64, ParseNumberError>::Err(_e) => {
+      if t == TYPE_INT32 {
+        return Result<Comparison, ParseError>::Err(invalid("the filter's value is not an integer, as its INT32 column needs"));
+      }
+      return Result<Comparison, ParseError>::Err(invalid("the filter's value is not a number"));
+    }
+  }
+}
+
+// The physical type of the column called `name`, or -1 when the schema has none.
+fn column_type(s : &Scan, name : &String) -> Result<i32, ParseError> {
+  let schema = s.schema()?;
+  let mut i : i32 = 0;
+  while i < schema.columns.len() {
+    let c = schema.columns.get_ref(i);
+    if c.name.eq(name) {
+      return Result<i32, ParseError>::Ok(c.physical_type);
+    }
+    i += 1;
+  }
+  return Result<i32, ParseError>::Ok(-1);
+}
+
+// The scan that the options describe: the file's footer read and checked, the columns selected
+// and the filter recorded. No page is read.
+pub fn open_scan(files : &Files, o : &Options) -> Result<Scan, ParseError> {
+  let mut s = scan(files, &o.path)?;
+  if o.has_select {
+    let mut names = Vec<String>::new();
+    let mut i : i32 = 0;
+    while i < o.select.len() {
+      let _pushed = names.push(copy_text(o.select.get_ref(i)));
+      i += 1;
+    }
+    s.select(names);
+  }
+  if o.has_filter {
+    let c = parse_filter(&s, &o.filter)?;
+    s.filter(c);
+  }
+  return Result<Scan, ParseError>::Ok(s);
+}
+
+fn repetition_name(r : i32) -> *const i8 {
+  if r == 0 {
+    return "required";
+  }
+  if r == 1 {
+    return "optional";
+  }
+  if r == 2 {
+    return "repeated";
+  }
+  return "unknown repetition";
+}
+
+pub fn print_schema(s : &Scan) -> Result<u32, ParseError> {
+  let schema = s.schema()?;
+  let mut width : i32 = 6;
+  let mut i : i32 = 0;
+  while i < schema.columns.len() {
+    let n = schema.columns.get_ref(i).name.len();
+    if n > width {
+      width = n;
+    }
+    i += 1;
+  }
+  let mut head = text("column");
+  pad_to(&mut head, width + 2);
+  head.push_str(&text("type"));
+  println!("{}", head);
+  i = 0;
+  while i < schema.columns.len() {
+    let c = schema.columns.get_ref(i);
+    let mut line = copy_text(&c.name);
+    pad_to(&mut line, width + 2);
+    line.push_str(&text(type_name(c.physical_type)));
+    line.push_ascii(32u8);
+    line.push_str(&text(repetition_name(c.repetition)));
+    println!("{}", line);
+    i += 1;
+  }
+  let columns = schema.columns.len();
+  if columns == 1 {
+    println!("{} rows, 1 column", s.num_rows());
+  } else {
+    println!("{} rows, {} columns", s.num_rows(), columns);
+  }
+  return Result<u32, ParseError>::Ok(0u32);
+}
+
+pub fn print_explain(s : &Scan, engine : Engine) -> Result<u32, ParseError> {
+  let t = s.explain(engine)?;
+  print!("{}", t);
+  return Result<u32, ParseError>::Ok(0u32);
+}
+
+fn pad_to(s : &mut String, width : i32) -> void {
+  while s.len() < width {
+    s.push_ascii(32u8);
+  }
+}
+
+fn pad_left(s : &String, width : i32) -> String {
+  let mut out = String::new();
+  let mut n = s.len();
+  while n < width {
+    out.push_ascii(32u8);
+    n += 1;
+  }
+  out.push_str(s);
+  return out;
+}
+
+// `v` as the shortest decimal that reads back to it, as Python's `repr` writes it: positional
+// when its exponent is from -4 to 15, otherwise in scientific notation, such as `3.4028235e+38`.
+fn float_text(v : f32) -> String {
+  let t = v.to_string();
+  let b = t.to_bytes();
+  let n = b.len();
+  let mut i : i32 = 0;
+  let negative = n > 0 && b[0] == 45u8;
+  if negative {
+    i = 1;
+  }
+  // Only digits and one point: `inf` and `NaN` are kept as they are.
+  let mut point = n;
+  let mut k = i;
+  while k < n {
+    if b[k] == 46u8 {
+      point = k;
+    } else if b[k] < 48u8 || b[k] > 57u8 {
+      return t;
+    }
+    k += 1;
+  }
+  // The significant digits, without the point, and the exponent of the first one.
+  let mut digits = Vec<u8>::new();
+  let mut exp : i32 = point - i - 1;
+  let mut leading = true;
+  k = i;
+  while k < n {
+    if k != point {
+      if leading && b[k] == 48u8 {
+        exp -= 1;
+      } else {
+        leading = false;
+        let _pushed = digits.push(b[k]);
+      }
+    }
+    k += 1;
+  }
+  if leading {
+    return t;
+  }
+  if exp >= -4 && exp < 16 {
+    return t;
+  }
+  let mut last = digits.len();
+  while last > 1 && digits[last - 1] == 48u8 {
+    last -= 1;
+  }
+  let mut out = String::new();
+  if negative {
+    out.push_ascii(45u8);
+  }
+  out.push_ascii(digits[0]);
+  if last > 1 {
+    out.push_ascii(46u8);
+    let mut d : i32 = 1;
+    while d < last {
+      out.push_ascii(digits[d]);
+      d += 1;
+    }
+  }
+  out.push_ascii(101u8);
+  if exp < 0 {
+    out.push_ascii(45u8);
+    exp = 0 - exp;
+  } else {
+    out.push_ascii(43u8);
+  }
+  if exp < 10 {
+    out.push_ascii(48u8);
+  }
+  exp.append_to(&mut out);
+  return out;
+}
+
+// Row `r` of `a` as text. A FLOAT prints as the shortest decimal that reads back to its bits.
+fn value_text(a : &HostArray, r : i32) -> String {
+  match a {
+    HostArray::Int32(v) => {
+      return v.values[r].to_string();
+    }
+    HostArray::Float32(v) => {
+      return float_text(f32::from_bits(v.values[r]));
+    }
+  }
+}
+
+// Prints rows of a scan's output, a batch at a time, up to a limit across all of them.
+struct Printer {
+  limit : i64,
+  printed : i64,
+  rows : i64,
+  batches : i32,
+  started : i64,
+}
+
+pub fn printer(o : &Options) -> Printer {
+  return Printer {
+    limit: o.limit, printed: 0i64, rows: 0i64, batches: 0, started: Instant::now().as_nanos_i64()
+  };
+}
+
+impl Printer {
+  // Prints the rows of `b` that the limit leaves room for, as a table with a header. With
+  // `numbered`, a line names the batch first.
+  pub fn batch(self : &mut Printer, b : &HostBatch, numbered : bool) -> void {
+    self.batches += 1;
+    self.rows += b.num_rows;
+    if numbered {
+      println!("batch {}: {} rows", self.batches, b.num_rows);
+    }
+    let mut room = b.num_rows;
+    if self.limit >= 0i64 {
+      room = self.limit - self.printed;
+      if room > b.num_rows {
+        room = b.num_rows;
+      }
+      if room < 0i64 {
+        room = 0i64;
+      }
+    }
+    // A scan that kept no rows still shows its columns; a limit that is used up shows nothing.
+    if room == 0i64 && (numbered || b.num_rows > 0i64) {
+      return;
+    }
+    let shown = room as i32;
+    let columns = b.num_columns();
+    // Each column's width: its name or its widest shown value.
+    let mut widths = Vec<i32>::new();
+    let mut c : i32 = 0;
+    while c < columns {
+      let mut w = b.names.get_ref(c).len();
+      let mut r : i32 = 0;
+      while r < shown {
+        let n = value_text(b.arrays.get_ref(c), r).len();
+        if n > w {
+          w = n;
+        }
+        r += 1;
+      }
+      let _pushed = widths.push(w);
+      c += 1;
+    }
+    let mut head = String::new();
+    let mut rule = String::new();
+    c = 0;
+    while c < columns {
+      if c > 0 {
+        head.push_str(&text("  "));
+        rule.push_str(&text("  "));
+      }
+      head.push_str(&pad_left(b.names.get_ref(c), widths.get(c)));
+      let mut k : i32 = 0;
+      while k < widths.get(c) {
+        rule.push_ascii(45u8);
+        k += 1;
+      }
+      c += 1;
+    }
+    println!("{}", head);
+    println!("{}", rule);
+    let mut r : i32 = 0;
+    while r < shown {
+      let mut line = String::new();
+      c = 0;
+      while c < columns {
+        if c > 0 {
+          line.push_str(&text("  "));
+        }
+        line.push_str(&pad_left(&value_text(b.arrays.get_ref(c), r), widths.get(c)));
+        c += 1;
+      }
+      println!("{}", line);
+      r += 1;
+    }
+    self.printed += room;
+  }
+
+  // The row count, the rows left unprinted, and the time since the printer was made.
+  pub fn finish(self : &Printer, engine : Engine) -> void {
+    let ns = Instant::now().as_nanos_i64() - self.started;
+    let tenths = (ns + 50000i64) / 100000i64;
+    if self.printed < self.rows {
+      println!("... {} more rows (--limit all prints them)", self.rows - self.printed);
+    }
+    println!("{} rows in {}.{} ms on {}", self.rows, tenths / 10i64, tenths % 10i64,
+    text(engine_name(engine)));
+  }
+}
+
+fn kind_name(kind : ErrorKind) -> *const i8 {
+  match kind {
+    ErrorKind::Io() => {
+      return "I/O error";
+    }
+    ErrorKind::Truncated() => {
+      return "truncated";
+    }
+    ErrorKind::BadMagic() => {
+      return "not a Parquet file";
+    }
+    ErrorKind::BadLength() => {
+      return "bad length";
+    }
+    ErrorKind::Malformed() => {
+      return "malformed";
+    }
+    ErrorKind::Unsupported() => {
+      return "unsupported";
+    }
+    ErrorKind::Encrypted() => {
+      return "encrypted";
+    }
+    ErrorKind::InvalidRequest() => {
+      return "invalid request";
+    }
+    ErrorKind::OverBudget() => {
+      return "over budget";
+    }
+  }
+}
+
+fn separator(open : bool) -> String {
+  if open {
+    return text(", ");
+  }
+  return text(" (");
+}
+
+// Prints `e` to standard error and gives the exit code for it.
+pub fn report(e : &ParseError) -> i32 {
+  let mut line = text("error: ");
+  line.push_str(&text(kind_name(e.kind)));
+  line.push_str(&text(": "));
+  line.push_str(&text(e.reason));
+  // An error of the file says where in it; one of the request or the system has no place.
+  let code = error_kind_code(e.kind);
+  let placed = code != error_kind_code(ErrorKind::Io) && code != error_kind_code(ErrorKind::InvalidRequest);
+  let mut open = false;
+  if placed {
+    line.push_str(&text(" (byte "));
+    e.offset.append_to(&mut line);
+    open = true;
+  }
+  match e.column {
+    Option<i32>::Some(c) => {
+      line.push_str(&separator(open));
+      line.push_str(&text("column "));
+      c.append_to(&mut line);
+      open = true;
+    }
+    Option<i32>::None() => {}
+  }
+  match e.page {
+    Option<i32>::Some(p) => {
+      line.push_str(&separator(open));
+      line.push_str(&text("page "));
+      p.append_to(&mut line);
+      open = true;
+    }
+    Option<i32>::None() => {}
+  }
+  if open {
+    line.push_ascii(41u8);
+  }
+  eprintln!("{}", line);
+  if error_kind_code(e.kind) == error_kind_code(ErrorKind::InvalidRequest) {
+    return EXIT_USAGE;
+  }
+  return EXIT_FILE;
+}
+
+pub fn report_usage(reason : &String) -> i32 {
+  eprintln!("error: {}", reason);
+  eprintln!("{}", text(usage()));
+  return EXIT_USAGE;
+}
+
+// The commands that need no driver. Returns -1 for `scan`, which the caller's `main` runs with
+// the driver of the engine.
+pub fn run_inspect(files : &Files, o : &Options) -> i32 {
+  let s = match open_scan(files, o) {
+    Result<Scan, ParseError>::Ok(s) => {
+      s
+    }
+    Result<Scan, ParseError>::Err(e) => {
+      return report(&e);
+    }
+  };
+  let done = if o.command == CMD_SCHEMA {
+    print_schema(&s)
+  } else if o.command == CMD_EXPLAIN {
+    print_explain(&s, o.engine)
+  } else {
+    return -1;
+  };
+  match done {
+    Result<u32, ParseError>::Ok(_z) => {
+      return EXIT_OK;
+    }
+    Result<u32, ParseError>::Err(e) => {
+      return report(&e);
+    }
+  }
+}
+
+// Ends a scan read in batches with the error of one of them, and says what budget would read it.
+pub fn report_batch(e : &ParseError, smallest_budget : u64) -> i32 {
+  let code = report(e);
+  if error_kind_code(e.kind) == error_kind_code(ErrorKind::OverBudget) {
+    eprintln!("--batches {} is the smallest budget that reads this scan", smallest_budget);
+  }
+  return code;
+}
+
+// `scan` on the CPU driver.
+pub fn scan_cpu(files : &Files, o : &Options) -> i32 {
+  let mut s = match open_scan(files, o) {
+    Result<Scan, ParseError>::Ok(s) => {
+      s
+    }
+    Result<Scan, ParseError>::Err(e) => {
+      return report(&e);
+    }
+  };
+  let mut p = printer(o);
+  if o.budget == 0u64 {
+    match collect(&mut s, &mut CpuExecutor {}) {
+      Result<HostBatch, ParseError>::Ok(b) => {
+        p.batch(&b, false);
+      }
+      Result<HostBatch, ParseError>::Err(e) => {
+        return report(&e);
+      }
+    }
+  } else {
+    let mut it = match batches(&mut s, CpuExecutor {}, o.budget) {
+      Result<Batches<CpuExecutor>, ParseError>::Ok(it) => {
+        it
+      }
+      Result<Batches<CpuExecutor>, ParseError>::Err(e) => {
+        return report(&e);
+      }
+    };
+    let mut more = true;
+    while more {
+      match it.next() {
+        Option<Result<HostBatch, ParseError>>::Some(r) => {
+          match r {
+            Result<HostBatch, ParseError>::Ok(b) => {
+              p.batch(&b, true);
+            }
+            Result<HostBatch, ParseError>::Err(e) => {
+              return report_batch(&e, it.smallest_budget());
+            }
+          }
+        }
+        Option<Result<HostBatch, ParseError>>::None() => {
+          more = false;
+        }
+      }
+    }
+  }
+  p.finish(o.engine);
+  return EXIT_OK;
+}

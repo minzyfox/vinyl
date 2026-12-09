@@ -1,0 +1,4 @@
+$ vinyl explain fixtures/generated/unsupported/nullable.parquet
+engine: cpu
+unsupported: optional columns need definition levels (milestone 2) (byte 151)
+-- exit 0

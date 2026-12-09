@@ -1,0 +1,9 @@
+$ vinyl explain fixtures/generated/edges.parquet --engine apple_gpu --filter value>=20
+engine: apple_gpu
+rows: 36 in 1 row groups
+decode value FLOAT: output and filter
+decode id INT32: output
+filter: value >= float bits 41a00000
+output: id value
+read: 480 bytes in 2 column chunks
+-- exit 0

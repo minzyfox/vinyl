@@ -1,0 +1,37 @@
+$ vinyl scan fixtures/generated/edges.parquet --filter id!=7 --select value --limit all
+         value
+--------------
+             0
+            -0
+         1e-45
+        -1e-45
+-1.1754942e-38
+ 1.1754944e-38
+-1.1754944e-38
+             1
+            -1
+            20
+            21
+-3.4028235e+38
+           inf
+          -inf
+           NaN
+           NaN
+             0
+            -0
+        -1e-45
+ 1.1754942e-38
+-1.1754942e-38
+ 1.1754944e-38
+-1.1754944e-38
+             1
+            -1
+            21
+ 3.4028235e+38
+-3.4028235e+38
+           inf
+          -inf
+           NaN
+           NaN
+32 rows in X ms on cpu
+-- exit 0

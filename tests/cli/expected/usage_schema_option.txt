@@ -1,0 +1,9 @@
+$ vinyl schema fixtures/generated/edges.parquet --limit 3
+-- stderr
+error: schema takes no options
+usage:
+  vinyl schema FILE
+  vinyl explain FILE [--select a,b] [--filter 'x > 20'] [--engine cpu|apple_gpu]
+  vinyl scan FILE [--select a,b] [--filter 'x > 20'] [--engine cpu|apple_gpu]
+                  [--limit N|all] [--batches BUDGET]
+-- exit 2
