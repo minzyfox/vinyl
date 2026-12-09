@@ -164,7 +164,7 @@ many) and with `VX_METAL=0`.
 | Filter | a mask, then the selected row numbers | a mask of one byte per row; block ranks and counts, offsets on the host, then each selected row's lane searches for its row (`select_rows`, R9) |
 | Gather | each output column at the selected rows | one lane for each selected row, decoding that row only |
 | Parallel | one thread, then `tasks` across chunks | the grid |
-| Output | host Arrow arrays | device Arrow arrays; `to_host()` is a `transfer`, then a copy into a host tensor while F18 stands |
+| Output | host Arrow arrays | device Arrow arrays; `to_host()` is a `transfer` of each array to CPU memory |
 | Checked | the reference tests | the reference tests, with Metal dispatch confirmed and with `VX_METAL=0` |
 
 A driver for another GPU kind reuses `exec::gpu`'s source when the machine file names its
@@ -209,7 +209,7 @@ built it. If it is built, `Auto` can use it instead of its own policy.
 | A struct cannot be generic over memory | [repros/struct_generic_over_memory.vx](../repros/struct_generic_over_memory.vx) | E6025 on both code generators (F17) |
 | Tensors of a run-time size in any memory | `Tensor<i32, [?], Memory::HBM>::new([n])` in the probe | works |
 | A core trait with drivers in separate modules, one of them GPU-only (E2) | [probes/engines/executor/](../probes/engines/executor/) | works: the CPU-only program compiles with no machine file; the GPU program runs both drivers through one generic `collect<E : Executor>` and they agree on 1,000 words (flat, AST, `-O3`, `VX_METAL=0`) |
-| A tensor moved from GPU to CPU memory can leave its scope | [repros/transferred_tensor_leaves_its_scope.vx](../repros/transferred_tensor_leaves_its_scope.vx) | no: SIGABRT when it is dropped, on both code generators (F18). `to_host()` copies into a host tensor instead |
+| A tensor moved from GPU to CPU memory can leave its scope | [repros/transferred_tensor_leaves_its_scope.vx](../repros/transferred_tensor_leaves_its_scope.vx) | yes, since Vx `92adf25c94fe`: it was SIGABRT when dropped, on both code generators (F18, fixed) |
 | A kernel can write where a tensor says, if the host made the places disjoint | [repros/across_blocks_indexed_write.vx](../repros/across_blocks_indexed_write.vx) | no: E6032, "an index of the write must fix `g`" (F19, Vx#3450). So no threadgroup per page and no scatter (R9) |
 | One lane per output row, finding its page by a search | [probes/engines/row_per_lane.vx](../probes/engines/row_per_lane.vx) | works: 328 words over 5 pages (one empty) agree with the CPU, on Metal and with `VX_METAL=0` |
 | Chunk bytes to each engine with no copy (E1) | [probes/engines/chunk_bytes.vx](../probes/engines/chunk_bytes.vx) | see E1 below |

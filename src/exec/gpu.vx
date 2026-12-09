@@ -24,8 +24,7 @@
 // tables with empty pages first, inside and last, on Metal and on the CPU copy of the kernels.
 //
 // Device arrays live here, one holder per memory kind, because a struct cannot be generic over
-// the memory of a tensor field (F17). `to_host` copies each array into a tensor made on the CPU,
-// in the same scope as its transfer (F18).
+// the memory of a tensor field (F17). `to_host` moves a copy of each array to CPU memory.
 import core::convert;
 import core::option;
 import core::result;
@@ -415,34 +414,17 @@ impl DeviceArray {
     }
   }
 
-  // The values in CPU memory. Each one is copied into a tensor made on the CPU, in the scope of
-  // the transfer: a transferred tensor stops the program when it is dropped elsewhere (F18).
+  // The values in CPU memory.
   pub fn to_host(self : &DeviceArray) -> HostArray {
     match self {
       DeviceArray::Int32(a) => {
-        let n = a.len;
-        let moved = transfer(&a.values, Memory::CPU_DRAM);
-        let mut values = Tensor<i32, [?]>::new([n]);
-        let mut i : i32 = 0;
-        while i < n {
-          values[i] = moved[i];
-          i += 1;
-        }
         return HostArray::Int32(HostInt32Array {
-          values: values, len: n
+          values: transfer(&a.values, Memory::CPU_DRAM), len: a.len
         });
       }
       DeviceArray::Float32(a) => {
-        let n = a.len;
-        let moved = transfer(&a.values, Memory::CPU_DRAM);
-        let mut values = Tensor<u32, [?]>::new([n]);
-        let mut i : i32 = 0;
-        while i < n {
-          values[i] = moved[i];
-          i += 1;
-        }
         return HostArray::Float32(HostFloat32Array {
-          values: values, len: n
+          values: transfer(&a.values, Memory::CPU_DRAM), len: a.len
         });
       }
     }
