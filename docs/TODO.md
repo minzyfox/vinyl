@@ -421,6 +421,53 @@ scope, both engines match references, malformed inputs return errors, and a GPU
 consumer uses decoded batches. Memory behavior and performance are measured.
 This establishes the foundation rather than a fastest-reader claim.
 
+## Alpha — a demoable reader
+
+Planned 2026-12-09. Measurements and benchmarks wait until after the alpha: the open
+measurement items of milestone 1 and the measurement items of milestones 2 and 3 stay open, and
+no step below is blocked on them. Correctness checks are not deferred: each step lands with
+fixtures, references, malformed-input tests and the corpus walk, as before.
+
+Scope: any numeric table that pinned pyarrow or pinned Polars writes with default settings
+opens on the CPU: `INT32`, `INT64`, `FLOAT`, `DOUBLE`, `BOOLEAN`, required or nullable, plain or
+dictionary-encoded, uncompressed or Snappy. A string column, or any other unsupported column, is
+refused with an error that names the column, and only when the scan reads it (as today). The
+Apple GPU keeps its own support list, and a forced GPU scan of a column outside it is refused,
+never run on the CPU. Each step is one PR, in this order, and the CLI shows each one.
+
+- [ ] **A1. A `vinyl` command-line program**, over today's scope. Pure Vx, built by a script
+      beside the test scripts. `vinyl schema FILE`, `vinyl explain FILE ...`, and
+      `vinyl scan FILE [--select a,b] [--filter 'x > 20'] [--engine cpu|apple_gpu]
+      [--limit N]`, which prints the rows as a table, the row count and the time taken.
+      `--batches BUDGET` streams `batches` and prints each batch's size. Errors print their
+      kind, offset and reason, and exit nonzero. Done when a test runs each command on the
+      fixtures, compares the output with expected text, and checks the exit code of a refused
+      file, a malformed file and a wrong request.
+- [ ] **A2. `INT64`, `DOUBLE` and `BOOLEAN`, required, `PLAIN`.** Host arrays, filter constants
+      and comparisons for each (DOUBLE by its bits, as FLOAT). On the GPU: `INT64` and `DOUBLE`
+      as 64-bit integers and bits (Metal has no `double`), with the DOUBLE comparisons checked
+      as F6 checks FLOAT's; `BOOLEAN` is bit-packed, decoded on the GPU or refused there.
+- [ ] **A3. Nullable flat columns.** The RLE/bit-packed hybrid decoder, definition levels
+      (maximum level 1), and Arrow validity bitmaps in the host arrays. A null never matches a
+      comparison. The CLI prints nulls. The GPU refuses nullable columns until it decodes the
+      levels.
+- [ ] **A4. Dictionary encoding.** Dictionary pages, `RLE_DICTIONARY` and `PLAIN_DICTIONARY`
+      data pages, with each index checked against the dictionary's size. CPU first; the GPU
+      refuses them until it decodes them.
+- [ ] **A5. Snappy, in Vx.** Decompression only, on the CPU, with declared and actual lengths
+      checked and allocations bounded by the page header. Compared with a reference codec on
+      the fixtures and the corpus. A GPU scan of a compressed column is refused until the
+      staging is designed (milestone 3).
+- [ ] **A6. The page version that pinned Polars writes by default.** Check it first. If it is
+      V2, add `DATA_PAGE_V2` (levels uncompressed, values after them), with the quirks in
+      [polars.md](references/polars.md#9-quirks-of-real-world-files).
+- [ ] **A7. Alpha acceptance.** Fixtures written by pinned pyarrow and pinned Polars with
+      default settings, numeric columns only, with and without nulls, match their references
+      through `collect` and `batches` on the CPU, and through every GPU-supported column on the
+      GPU. A table with a string column opens, and a scan that skips it works. The corpus walk
+      reports the new accepted count. README's status and support matrix say what the alpha
+      reads on each engine, and the release is tagged `v0.1.0-alpha`.
+
 ## Milestone 2 — broader flat-column support
 
 - [ ] Extend fixtures, references, and the corpus manifest for each added feature.
