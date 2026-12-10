@@ -40,7 +40,7 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 | F21: Contracts: struct invariants and a search loop | A struct's value `invariant` is accepted but not enforced ([Vx#3818](https://github.com/vx-lang/Vx/issues/3818) plans it). The prover does not prove the bounds invariant of a binary-search-shaped loop, even with a step of 1. The same with the Vx solver, now the default, and with z3. Vinyl puts no contract on either (ENGINES.md, R10). Tracked in [#124](https://github.com/minzyfox/vinyl/issues/124). |
 | F22: A `match` on an enum from a `Vec` element | `match v.get_ref(i).role { .. }`, also through a local copy, is declined by the flat code generator, and the program falls back to the AST code generator. Worked around by passing the value to a function that matches its parameter. No Vx issue yet. Tracked in [#125](https://github.com/minzyfox/vinyl/issues/125). |
 | F23: A `pub` function of an executable keeps external linkage | Every function but `main` is `hidden`, so LLVM does not inline a large one with several callers, and keeps a copy of each one it inlined everywhere. At `06d0dc17338b`, `f32_bits_matches` in the CPU filter's loop cost 1.6 times what it costs with internal linkage, which matched Rust. At `ea0d9e8ca321` and `311a9f4d3459` internal linkage no longer inlines it, and is the slower of the two (399 ms against 303 at `311a9f4d3459`); not traced. The CPU driver no longer calls it there. [Vx#4571](https://github.com/vx-lang/Vx/issues/4571). Tracked in [#126](https://github.com/minzyfox/vinyl/issues/126). |
-| F24: An `if` as the extent of a generic tensor | In a function generic over a tensor's element type, an `if` expression as the extent fails MLIR verification on the AST code generator; the flat code generator builds it. Worked around with the extent in a `let` first (`room` in src/exec/cpu.vx). No Vx issue yet. Tracked in [#129](https://github.com/minzyfox/vinyl/issues/129). |
+| F24: An `if` as the extent of a generic tensor | In a function generic over a tensor's element type, an `if` expression as the extent fails MLIR verification on the AST code generator; the flat code generator builds it. Worked around with the extent in a `let` first (`room` in src/exec/cpu.vx). [Vx#4963](https://github.com/vx-lang/Vx/issues/4963). Tracked in [#129](https://github.com/minzyfox/vinyl/issues/129). |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices
 
@@ -475,10 +475,11 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   to a `let` first.
 - **Workaround:** bind the extent to a `let` before `Tensor<T, [?]>::new`. `scripts/test-vx.sh`
   runs every test on both code generators, which is how this was found.
-- **Issue:** none found. Searches of the Vx issues for `index_cast`, the verifier's message,
-  "MLIR verification failed", and generic tensors on the AST code generator found only other
-  shapes ([Vx#4266](https://github.com/vx-lang/Vx/issues/4266), closed, a tensor literal that
-  holds the variable of an `i64` loop).
+- **Issue:** [Vx#4963](https://github.com/vx-lang/Vx/issues/4963), open, filed 2026-12-09.
+  Searches of the Vx issues before it was filed, for `index_cast`, the verifier's message, "MLIR
+  verification failed", and generic tensors on the AST code generator, found only other shapes
+  ([Vx#4266](https://github.com/vx-lang/Vx/issues/4266), closed, a tensor literal that holds the
+  variable of an `i64` loop).
 
 ## Investigations
 
