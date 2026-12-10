@@ -483,8 +483,11 @@ never run on the CPU. Each step is one PR, in this order, and the CLI shows each
       the CPU's, bit for bit; `scripts/probe-apple-gpu.sh` checks the DOUBLE predicates on 2320
       pairs against Python's binary64, as F6's probe does FLOAT's. The CLI parses INT64, DOUBLE
       and `true`/`false` constants and prints each type. The corpus manifest now counts 3
-      supported files: `empty_data_pages_v1.parquet` reads its 3 rows, as upstream says
-      (pinned pyarrow 26.0.1 reads none), and `overflow_i16_page_cnt.parquet` its 40000. The
+      supported files: `empty_data_pages_v1.parquet` reads its 3 rows, as upstream says, and
+      `overflow_i16_page_cnt.parquet` its 40000. Pinned pyarrow 26.0.1 reads none of the first
+      one's rows: Arrow C++ takes a data page without values as the end of its column chunk, a
+      confirmed bug ([apache/arrow#55342](https://github.com/apache/arrow/issues/55342), with
+      a fix in review in apache/arrow#54582). The
       AST code generator's F24 is worked around in `room` (src/exec/cpu.vx).
 - [#71][71] **A3. Nullable flat columns.** The RLE/bit-packed hybrid decoder, definition levels
       (maximum level 1), and Arrow validity bitmaps in the host arrays. A null never matches a
