@@ -30,22 +30,22 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 
 | Entry | Status at the pinned revision |
 |---|---|
-| F3: `Vec` sizes and buffer methods | Partly addressed: `zeroed`, `extend_from_raw`, `reserve`, `set_len`, `truncate` and `clear` exist. Lengths are still `i32`; `resize` and `extend_from_slice` are absent. Vx#3271. Tracked in [#117](https://github.com/minzyfox/vinyl/issues/117). |
+| F3: `Vec` sizes and buffer methods | Partly addressed: `zeroed`, `extend_from_raw`, `reserve`, `set_len`, `truncate` and `clear` exist. Lengths are still `i32`; `resize` and `extend_from_slice` are absent. [Vx#3271](https://github.com/vx-lang/Vx/issues/3271). Tracked in [#117](https://github.com/minzyfox/vinyl/issues/117). |
 | F6: Metal subnormal FLOAT comparisons | Native comparisons flush subnormal inputs on Metal; all six bit-based IEEE predicates are implemented and verified. Tracked in [#118](https://github.com/minzyfox/vinyl/issues/118). |
-| F7: File errors | Mostly addressed: `File::open`, `read`, `write` and `seek_to` return `Result<_, FileError>`. Most failure categories still become `Os(code)`, and `read` always fills from the start of its buffer. `FileError` gained `InvalidInput`, so a full `match` needs a new arm. Vx#1341 is closed; no open issue tracks these two gaps. Tracked in [#119](https://github.com/minzyfox/vinyl/issues/119). |
-| F8: Bounded byte slices | Partly addressed: `core::slice::Slice<T>` and `Vec::slice` give a checked, borrowing view with an `i32` length; tasks may share one, and `Slice<u8>::find_byte` exists. `&[u8]` still does not parse. A struct cannot keep a `Slice` into bytes that its own owner holds, so `ByteReader` stays. Vx#534. Tracked in [#120](https://github.com/minzyfox/vinyl/issues/120). |
+| F7: File errors | Mostly addressed: `File::open`, `read`, `write` and `seek_to` return `Result<_, FileError>`. Most failure categories still become `Os(code)`, and `read` always fills from the start of its buffer. `FileError` gained `InvalidInput`, so a full `match` needs a new arm. [Vx#1341](https://github.com/vx-lang/Vx/issues/1341) is closed; no open issue tracks these two gaps. Tracked in [#119](https://github.com/minzyfox/vinyl/issues/119). |
+| F8: Bounded byte slices | Partly addressed: `core::slice::Slice<T>` and `Vec::slice` give a checked, borrowing view with an `i32` length; tasks may share one, and `Slice<u8>::find_byte` exists. `&[u8]` still does not parse. A struct cannot keep a `Slice` into bytes that its own owner holds, so `ByteReader` stays. [Vx#534](https://github.com/vx-lang/Vx/issues/534). Tracked in [#120](https://github.com/minzyfox/vinyl/issues/120). |
 | F14: Private constants | A `const` is visible in every file, and `pub const` does not parse: two files cannot each have a private constant of one name (E6012). No Vx issue for constants. Tracked in [#121](https://github.com/minzyfox/vinyl/issues/121). |
-| F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). Vx#4264. Tracked in [#122](https://github.com/minzyfox/vinyl/issues/122). |
-| F19: A kernel write at an index read from a tensor | A write in a loop of blocks at an index read from a tensor is E6032, even when the host made the indices disjoint. So no threadgroup per page and no scatter: each lane writes at `g * n + l` and finds its work by a search (ENGINES.md, R9). Vx#3450. Tracked in [#123](https://github.com/minzyfox/vinyl/issues/123). |
-| F21: Contracts: struct invariants and a search loop | A struct's value `invariant` is accepted but not enforced (Vx#3818 plans it). The prover does not prove the bounds invariant of a binary-search-shaped loop, even with a step of 1. The same with the Vx solver, now the default, and with z3. Vinyl puts no contract on either (ENGINES.md, R10). Tracked in [#124](https://github.com/minzyfox/vinyl/issues/124). |
+| F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). [Vx#4264](https://github.com/vx-lang/Vx/issues/4264). Tracked in [#122](https://github.com/minzyfox/vinyl/issues/122). |
+| F19: A kernel write at an index read from a tensor | A write in a loop of blocks at an index read from a tensor is E6032, even when the host made the indices disjoint. So no threadgroup per page and no scatter: each lane writes at `g * n + l` and finds its work by a search (ENGINES.md, R9). [Vx#3450](https://github.com/vx-lang/Vx/issues/3450). Tracked in [#123](https://github.com/minzyfox/vinyl/issues/123). |
+| F21: Contracts: struct invariants and a search loop | A struct's value `invariant` is accepted but not enforced ([Vx#3818](https://github.com/vx-lang/Vx/issues/3818) plans it). The prover does not prove the bounds invariant of a binary-search-shaped loop, even with a step of 1. The same with the Vx solver, now the default, and with z3. Vinyl puts no contract on either (ENGINES.md, R10). Tracked in [#124](https://github.com/minzyfox/vinyl/issues/124). |
 | F22: A `match` on an enum from a `Vec` element | `match v.get_ref(i).role { .. }`, also through a local copy, is declined by the flat code generator, and the program falls back to the AST code generator. Worked around by passing the value to a function that matches its parameter. No Vx issue yet. Tracked in [#125](https://github.com/minzyfox/vinyl/issues/125). |
-| F23: A `pub` function of an executable keeps external linkage | Every function but `main` is `hidden`, so LLVM does not inline a large one with several callers, and keeps a copy of each one it inlined everywhere. At `06d0dc17338b`, `f32_bits_matches` in the CPU filter's loop cost 1.6 times what it costs with internal linkage, which matched Rust. At `ea0d9e8ca321` and `311a9f4d3459` internal linkage no longer inlines it, and is the slower of the two (399 ms against 303 at `311a9f4d3459`); not traced. The CPU driver no longer calls it there. Vx#4571. Tracked in [#126](https://github.com/minzyfox/vinyl/issues/126). |
+| F23: A `pub` function of an executable keeps external linkage | Every function but `main` is `hidden`, so LLVM does not inline a large one with several callers, and keeps a copy of each one it inlined everywhere. At `06d0dc17338b`, `f32_bits_matches` in the CPU filter's loop cost 1.6 times what it costs with internal linkage, which matched Rust. At `ea0d9e8ca321` and `311a9f4d3459` internal linkage no longer inlines it, and is the slower of the two (399 ms against 303 at `311a9f4d3459`); not traced. The CPU driver no longer calls it there. [Vx#4571](https://github.com/vx-lang/Vx/issues/4571). Tracked in [#126](https://github.com/minzyfox/vinyl/issues/126). |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices
 
 - **Original revision:** `df51035d`
-- **Rechecked at `d0d9d25d5c98`:** unchanged; no commit touches `std/vec.vx`. Vx#3271 is open.
-- **Rechecked at `76d91b803741`:** Vx PRs #4351 and #4355 add four of the methods that Vx#3271
+- **Rechecked at `d0d9d25d5c98`:** unchanged; no commit touches `std/vec.vx`. [Vx#3271](https://github.com/vx-lang/Vx/issues/3271) is open.
+- **Rechecked at `76d91b803741`:** Vx PRs [#4351](https://github.com/vx-lang/Vx/issues/4351) and [#4355](https://github.com/vx-lang/Vx/issues/4355) add four of the methods that [Vx#3271](https://github.com/vx-lang/Vx/issues/3271)
   asks for: `reserve(extra : i32)`, `unsafe set_len(len : i32)`, `truncate`, `clear`, and also
   `capacity()`. `reserve` panics when the new length would not fit in an `i32`. `resize` and
   `extend_from_slice` are still absent, and lengths are still `i32`. `exec::cpu` now reserves the
@@ -55,7 +55,7 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   `i32` lengths.
 - **Rechecked at `c1c1398dd8ad`:** source inspection; `std/vec.vx` adds no sizing methods
   and no wider lengths since `a488cc3d976e`. Since `f6870935d3d7` it adds `IndexMut`
-  (`v[i].n = x`, Vx PR #4170), `PartialEq`/`Eq`/`Hash` for `Vec<T>`, and the out-of-line
+  (`v[i].n = x`, [Vx PR #4170](https://github.com/vx-lang/Vx/issues/4170)), `PartialEq`/`Eq`/`Hash` for `Vec<T>`, and the out-of-line
   index failure that fixed F2; `len()` still returns `i32`. Two methods added before that cover sizing
   and filling an output once:
   - `unsafe fn zeroed(len : i32) -> Vec<T>` makes `len` zeroed elements with one
@@ -160,10 +160,10 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   write-only `/dev/null` handle gives `Os(9)` (EBADF), and a `../` name in a `Folder`
   gives `NotInFolder`.
 - **Rechecked at `c1c1398dd8ad`:** the probes pass unchanged. `seek` takes
-  `&mut File` in place of `*mut File` since Vx PR #3894, so it needs no raw pointer; its
+  `&mut File` in place of `*mut File` since [Vx PR #3894](https://github.com/vx-lang/Vx/issues/3894), so it needs no raw pointer; its
   result is unchanged. `file_error` is unchanged. New since `f6870935d3d7`: `remove_file`,
-  `file_kind` and `PendingFile` (Vx PR #4156), which also return `FileError`.
-- **Rechecked at `b7c41ef05dfb`:** Vx PR #4251 adds `modified_time`, `set_modified_time`,
+  `file_kind` and `PendingFile` ([Vx PR #4156](https://github.com/vx-lang/Vx/issues/4156)), which also return `FileError`.
+- **Rechecked at `b7c41ef05dfb`:** [Vx PR #4251](https://github.com/vx-lang/Vx/issues/4251) adds `modified_time`, `set_modified_time`,
   `create_folder` and the variant `FileError::AlreadyExists`. A `match` that named every
   variant no longer compiles (E3020). `open_error` in `src/file/input.vx` and the probe now name it.
   `seek` and `read` are unchanged.
@@ -177,7 +177,7 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   no longer calls `vx_file_try_read`. `src/file/input.vx` and `probes/file_input/safe_api.vx` use
   `seek_to` and name `InvalidInput`; the probe checks that a seek before the start gives it.
 - **Rechecked at `d0d9d25d5c98`:** the probes pass unchanged; no commit touches `std/fs.vx`.
-  Vx#1341 was closed as complete on 2026-11-30, after PR #3613; its closing comment records
+  [Vx#1341](https://github.com/vx-lang/Vx/issues/1341) was closed as complete on 2026-11-30, after [PR #3613](https://github.com/vx-lang/Vx/issues/3613); its closing comment records
   `Os(code)` for the other failures as the shipped design. The two gaps under **Still missing** remain.
 - **Still missing:**
   - `FileError` drops most of the bridge's categories. Only bridge statuses 1
@@ -191,8 +191,8 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
     less than 2^31 bytes (F3).
   - ~~`String` has no safe constructor from a literal.~~ Fixed at `c1c1398dd8ad`: a string
     literal is its bytes and a NUL, so `String::from_bytes("abc", 3).unwrap()` needs no
-    `unsafe` (Vx PR #4137; checked on both code generators). `String::from_utf8(&v)` and
-    `String::from_bytes(p, n)` (Vx PR #4103, since `f6870935d3d7`) cover a path read from
+    `unsafe` ([Vx PR #4137](https://github.com/vx-lang/Vx/issues/4137); checked on both code generators). `String::from_utf8(&v)` and
+    `String::from_bytes(p, n)` ([Vx PR #4103](https://github.com/vx-lang/Vx/issues/4103), since `f6870935d3d7`) cover a path read from
     data.
 - **Workaround:** use the safe API for opening and reading. Treat `Os(code)` as an
   unclassified failure and keep the code for the message. Read into a scratch `Vec` and
@@ -214,8 +214,8 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   still takes a `&mut Vec<u8>`, and `Mapping` has no `as_slice`.
 - **Rechecked at `8b955de6e2e5`:** unchanged.
 - **Rechecked at `76d91b803741`:** `Slice<T>` is `Send` and `Sync` when `T` is `Sync`, so tasks
-  can share one (Vx PR #4346). `Slice<u8>::find_byte` searches as `memchr` does (PR #4352), and
-  `Vec` and `Slice` read SIMD lanes (PR #4379). `&[u8]` still does not parse, and the reason
+  can share one ([Vx PR #4346](https://github.com/vx-lang/Vx/issues/4346)). `Slice<u8>::find_byte` searches as `memchr` does ([PR #4352](https://github.com/vx-lang/Vx/issues/4352)), and
+  `Vec` and `Slice` read SIMD lanes ([PR #4379](https://github.com/vx-lang/Vx/issues/4379)). `&[u8]` still does not parse, and the reason
   Vinyl keeps `ByteReader` is unchanged.
 - **Rechecked at `d0d9d25d5c98`:** unchanged; `&[u8]` still does not parse, and no commit
   touches `core/slice.vx`.
@@ -231,7 +231,7 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   remaining length. Ranges are checked with subtraction after the offset is checked, so
   `offset + length` never overflows. `same_bytes` compares two readers with
   `core::ptr::compare_bytes`.
-- **Issue:** [Vx#534](https://github.com/vx-lang/Vx/issues/534), open: PR #4262 cites it
+- **Issue:** [Vx#534](https://github.com/vx-lang/Vx/issues/534), open: [PR #4262](https://github.com/vx-lang/Vx/issues/4262) cites it
   without closing it. [PR #1709](https://github.com/vx-lang/Vx/pull/1709) (fat slice references)
   is still a draft.
 
@@ -247,7 +247,7 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   ```
 
 - **Expected:** each file's `const LIMIT` is its own, as a function with no `pub` is private to
-  its file (Vx PR #3901): two files may each have a private `fn helper`, and the program
+  its file ([Vx PR #3901](https://github.com/vx-lang/Vx/issues/3901)): two files may each have a private `fn helper`, and the program
   prints `28 7`.
 - **Actual:** E6012, "const 'LIMIT' is declared in more than one input", on both code
   generators. `pub const` does not parse ("Expected 'fn' after 'pub', 'pkg' or 'extern'"). So
@@ -327,7 +327,7 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 - **Revision:** `76d91b803741`, found while deciding where Vinyl uses contracts (ENGINES.md, R10);
   rechecked unchanged at `d0d9d25d5c98`: (a) prints `19`, (b) is E8009. Rechecked at
   `06d0dc17338b`, where the solver written in Vx answers the prover's queries by default (Vx PR
-  #4557) and `VX_SOLVER=z3` chooses z3: unchanged with both.
+  [#4557](https://github.com/vx-lang/Vx/issues/4557)) and `VX_SOLVER=z3` chooses z3: unchanged with both.
   `requires` is checked at every call (E8006), `ensures` and loop invariants are proven over
   linear integer arithmetic with overflow in mind, and a proven contract leaves the optimized IR
   unchanged. Two gaps remain.
@@ -373,7 +373,7 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   as `is_output` in src/exec/cpu.vx already did. `scripts/test-vx.sh` shows the fallback, which
   is how this was found.
 - **Issue:** none found. Searches of the Vx issues for the decline message, a flat-path `match`
-  on an enum, and `get_ref` found only other shapes (Vx#4153 and Vx#2814, closed and open).
+  on an enum, and `get_ref` found only other shapes ([Vx#4153](https://github.com/vx-lang/Vx/issues/4153) and [Vx#2814](https://github.com/vx-lang/Vx/issues/2814), closed and open).
 - **Suggested change:** in the flat `match`, load the tag whenever the lowered subject is a
   pointer to a payload-free enum, whatever the AST type says.
 
@@ -447,11 +447,11 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   `key_in`, a few instructions (DECODE.md, step 2). Keep any element function that a hot loop
   calls small, or call it from one place. The GPU's kernels are compiled apart (MSL) and are not
   affected.
-- **Issue:** [Vx#4571](https://github.com/vx-lang/Vx/issues/4571). Vx#3937 plans internal
+- **Issue:** [Vx#4571](https://github.com/vx-lang/Vx/issues/4571). [Vx#3937](https://github.com/vx-lang/Vx/issues/3937) plans internal
   linkage for a private function; `f32_bits_matches` is `pub`, called from other files, so that
   would not cover it. Searches for linkage, internal linkage,
-  hidden visibility and dead functions found only Vx#3937, Vx#3321 (a private function's global
-  symbol) and Vx#3434 (two objects in one library). Vx#4293 (LTO with the runtime) is related.
+  hidden visibility and dead functions found only [Vx#3937](https://github.com/vx-lang/Vx/issues/3937), [Vx#3321](https://github.com/vx-lang/Vx/issues/3321) (a private function's global
+  symbol) and [Vx#3434](https://github.com/vx-lang/Vx/issues/3434) (two objects in one library). [Vx#4293](https://github.com/vx-lang/Vx/issues/4293) (LTO with the runtime) is related.
 - **Suggested change:** when vxc builds an executable from one module, give every function but
   `main`, the `extern` ones and those a kernel or the runtime calls by name internal linkage.
 
@@ -565,9 +565,9 @@ Zig comparisons say what to run.
   tensor freed before the second transfer, for a Vx issue if the copy is not intended; and
   `view_per_batch` over a file of several GiB, whole file against a window per batch.
 
-### I5. After Vx#1341: reading into part of a buffer
+### I5. After [Vx#1341](https://github.com/vx-lang/Vx/issues/1341): reading into part of a buffer
 
-- **Settled:** Vx#1341 closed as complete (F7). `File::read` takes a whole `Vec<u8>` and writes
+- **Settled:** [Vx#1341](https://github.com/vx-lang/Vx/issues/1341) closed as complete (F7). `File::read` takes a whole `Vec<u8>` and writes
   from its start, so a loop that fills a buffer in parts reads into a scratch `Vec` and copies
   (`LocalFile::read_range`, src/file/input.vx). There is no `read_exact`.
 - **Not known:** whether a writable slice can be written in the library, as `Slice<T>` is:
@@ -593,7 +593,7 @@ Zig comparisons say what to run.
   | `Result` per read over `_status` bytes (B) | 15.6–15.7 ms | | |
 
   Vx now pays 0.7 ms for the `Result`s, against 4.4 to 5.6 ms before; Rust pays 1.5 ms. The
-  range holds Vx #4485, "Compile ? so that a Result stays in registers at -O3", which is what
+  range holds [Vx #4485](https://github.com/vx-lang/Vx/issues/4485), "Compile ? so that a Result stays in registers at -O3", which is what
   the notes below suspected; not bisected. This bears on I1's decision: in Vx the sticky reader
   is now 4 to 5% faster than a `Result` per read, not 30%. The IR comparison below was not
   rerun.
@@ -636,7 +636,7 @@ pointer from `range_ptr(..)?` (F20).
 
 Built the pinned compiler (`06d0dc17338b`, 2026-12-03, 29 commits after `c764af261852`) in the
 shared snapshot. From this revision `vxc` proves contracts with the solver written in Vx and
-loads it from `libvx_solver` beside it (Vx PR #4557); cargo does not build that library, so at
+loads it from `libvx_solver` beside it ([Vx PR #4557](https://github.com/vx-lang/Vx/issues/4557)); cargo does not build that library, so at
 first every contract failed with "the library of the Vx solver is missing" (E8001, E8006, E8008,
 E8009). `$VX_SNAPSHOT/build.sh` and `scripts/build-vx.sh` now run Vx's
 `scripts/build_solver_library.sh` after cargo. Then `scripts/test-all.sh` (60 Vx test runs, none
@@ -713,7 +713,7 @@ needed a change.
 
 The pin moved earlier, from `76d68d306ed4` (63 commits), which fixes F11 and
 adds `File::map` (F9). A function, method or `extern` function with no `pub` is now
-private to its file (Vx PR #3901; `pkg` makes one visible to its package, PR #3954). A
+private to its file ([Vx PR #3901](https://github.com/vx-lang/Vx/issues/3901); `pkg` makes one visible to its package, [PR #3954](https://github.com/vx-lang/Vx/issues/3954)). A
 call from another file is E5005. So every function in `src/` that another file or a
 test calls is now `pub fn`; file-local helpers (`truncated`, `open_error`, `local_file`,
 `range_inside`, `read_some`, `end_too_early`, `f32_bits_cmp`) stay private. The
@@ -774,7 +774,7 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 | Feature the plan needs | Result | Probe |
 |---|---|---|
 | Start CPU threads, and share read-only data and a work queue between them | Works. A `tasks` block gives each `spawn` its own OS thread. Tasks borrow a `&Vec<u8>` and two `AtomicI64`s. The sum is the same with 1 and 4 tasks. 4 tasks are 4x faster (26 ms to 6 ms at `-O3`). | `probes/tasks_page_queue.vx` |
-| `Result<T, ParseError>` where `ParseError` has an `Option` field (Vx#2901) | Correct output, but the flat code generator declines the whole program. See F1. | `probes/result_struct_error.vx` |
+| `Result<T, ParseError>` where `ParseError` has an `Option` field ([Vx#2901](https://github.com/vx-lang/Vx/issues/2901)) | Correct output, but the flat code generator declines the whole program. See F1. | `probes/result_struct_error.vx` |
 | `?` through three levels of calls with that `Result` | Works on both code generators. | `probes/result_struct_error.vx` |
 | `Vec<u8>`, `Vec<i64>` in a tight loop | Works. `push` is as fast as in Rust. `get` and `set` are 4x to 6x slower than a raw pointer at `-O3` (F2). `Vec` lacks methods a decoder needs (F3). | `probes/vec_hot_loop.vx` |
 
@@ -884,14 +884,14 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 
 ### F9. Fixed: raw `mmap` had no `MAP_FAILED` helper
 
-- **Verified fixed at `06d0dc17338b`:** Vx PR #4342 (`952a1af8`, Vx#3547) adds
-  `std::mmap::mapping_failed(p)`, which compares with a pointer-width -1, and drops the Vx#714
+- **Verified fixed at `06d0dc17338b`:** [Vx PR #4342](https://github.com/vx-lang/Vx/issues/4342) (`952a1af8`, [Vx#3547](https://github.com/vx-lang/Vx/issues/3547)) adds
+  `std::mmap::mapping_failed(p)`, which compares with a pointer-width -1, and drops the [Vx#714](https://github.com/vx-lang/Vx/issues/714)
   comments from `std::mmap`, `std::fs` and `std::hash_map`. `probes/file_input/io.vx` now imports
   `std::mmap` and calls `mapping_failed` instead of its own `map_failed`, on all three variants of
   `scripts/probe-file-input.sh`.
 - **Original revision / host:** `a488cc3d976e`, 64-bit macOS; rechecked at `c1c1398dd8ad`,
   `b7c41ef05dfb`, `8b955de6e2e5`, `76d91b803741` and `d0d9d25d5c98` (source and probe
-  unchanged; the Vx#714 comments are still in `std/mmap.vx` and `std/fs.vx`).
+  unchanged; the [Vx#714](https://github.com/vx-lang/Vx/issues/714) comments are still in `std/mmap.vx` and `std/fs.vx`).
 - **New at `f6870935d3d7`:** [Vx PR #4007](https://github.com/vx-lang/Vx/pull/4007)
   adds `File::map(&self) -> Result<Mapping, FileError>`, which maps the whole file
   read-only. A failed map is a `FileError` (a write-only file gives `PermissionDenied`),
@@ -904,7 +904,7 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
   an invalid descriptor returns a non-null `MAP_FAILED` value.
 - **Original behavior:** `std::mmap` only declares `mmap`/`munmap`; `std::fs` repeats them.
   Neither provides a shared failure check. `std::mmap` and the `open_c_str` comment in
-  `std::fs` still cite Vx#714 as preventing failure detection, but `core::ptr::eq`, `is_null` and `is_null_mut` work.
+  `std::fs` still cite [Vx#714](https://github.com/vx-lang/Vx/issues/714) as preventing failure detection, but `core::ptr::eq`, `is_null` and `is_null_mut` work.
   [Vx#714](https://github.com/vx-lang/Vx/issues/714) is closed at the recheck.
 - **Former workaround (replaced):** compare with `core::ptr::eq(p as *const i8,
   unsafe { -1i64 as *const i8 })` on this 64-bit host. Null is a different value.
@@ -913,22 +913,22 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 - **Workaround from `f6870935d3d7`:** map a whole local file with `File::map` and keep
   the `Mapping` as the owner of the bytes. Use the raw `mmap` check above only for a
   range mapping, which `File::map` does not offer.
-- **Issue:** [Vx#3547](https://github.com/vx-lang/Vx/issues/3547), closed by PR #4342. It
+- **Issue:** [Vx#3547](https://github.com/vx-lang/Vx/issues/3547), closed by [PR #4342](https://github.com/vx-lang/Vx/issues/4342). It
   covered F9 and F10.
 
 ### F10. Fixed: a second declaration of an extern that `std` declares broke the AST generator
 
-- **Verified fixed at `06d0dc17338b`:** Vx PR #4342 (`952a1af8`, Vx#3547) keys the AST
+- **Verified fixed at `06d0dc17338b`:** [Vx PR #4342](https://github.com/vx-lang/Vx/issues/4342) (`952a1af8`, [Vx#3547](https://github.com/vx-lang/Vx/issues/3547)) keys the AST
   generator's extern declarations on the C name and the parameter types, so identical
   declarations, and ones that differ only in parameter names, become one. `std::fs` keeps its
   `pub` `mmap` and `munmap`. `repros/mmap_duplicate_imports.vx` runs on both generators, and
   `scripts/probe-file-input.sh` now expects it to.
 - **Original revision:** `a488cc3d976e`; second case added at `76d68d306ed4`; both rechecked
-  unchanged at `c1c1398dd8ad`. Vx PR #3996 makes the checker accept a call when any of
+  unchanged at `c1c1398dd8ad`. [Vx PR #3996](https://github.com/vx-lang/Vx/issues/3996) makes the checker accept a call when any of
   the duplicate declarations is visible, but the AST generator still emits each one.
-  Vx PR #4187 (`f6503337`) only adds E3072 for two declarations of one C function with
+  [Vx PR #4187](https://github.com/vx-lang/Vx/issues/4187) (`f6503337`) only adds E3072 for two declarations of one C function with
   different types; identical declarations, as in both reproducers, still fail.
-  Rechecked at `b7c41ef05dfb`: both reproducers fail on the AST generator as before. Vx PR #4251
+  Rechecked at `b7c41ef05dfb`: both reproducers fail on the AST generator as before. [Vx PR #4251](https://github.com/vx-lang/Vx/issues/4251)
   adds three bridge calls to `std::fs` (`vx_file_try_modified_time`,
   `vx_file_try_set_modified_time`, `vx_file_try_create_folder`), so a program that declared one
   of them itself now fails in the same way.
@@ -958,7 +958,7 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 - **Former workaround:** import only `std::fs`; it already declares both mapping operations
   and every file bridge call. Do not declare an extern that a `std` module you import
   already declares. Ordinary file and mmap checks then pass on both generators.
-- **Issue:** [Vx#3547](https://github.com/vx-lang/Vx/issues/3547), closed by PR #4342. It
+- **Issue:** [Vx#3547](https://github.com/vx-lang/Vx/issues/3547), closed by [PR #4342](https://github.com/vx-lang/Vx/issues/4342). It
   covered F9 and F10.
 
 ### F11. Fixed: `assert(false, ..)` failed the compile, also on a branch that may never run
@@ -984,7 +984,7 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
   time.
 - **Related:** [Vx#3118](https://github.com/vx-lang/Vx/issues/3118) is a different E8002
   bug, where the `assert` is true at run time but the checker uses the value a variable
-  had before a loop. Vx PR #3956 (`232d1e8b`, in `c1c1398dd8ad`) closes it; not
+  had before a loop. [Vx PR #3956](https://github.com/vx-lang/Vx/issues/3956) (`232d1e8b`, in `c1c1398dd8ad`) closes it; not
   reproduced in Vinyl.
 
 ### F12. Fixed: no hexadecimal integer literals
@@ -1044,10 +1044,10 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 - **Rechecked at `76d91b803741`:** unchanged: 12, 43, 136 and 41 ms (`Box`), one run of
   `scripts/probe.sh`.
 - **Rechecked at `8b955de6e2e5`:** unchanged: 12, 42, 138 and 41 ms (`Box`), medians of 5 runs.
-  Vx PR #4292 lets LLVM inline `Box::new`; the boxed case stays at the cost of a small error.
+  [Vx PR #4292](https://github.com/vx-lang/Vx/issues/4292) lets LLVM inline `Box::new`; the boxed case stays at the cost of a small error.
 - **Rechecked at `b7c41ef05dfb`:** unchanged: 13, 41 and 136 ms. The probe now also returns
   `Result<u64, Box<BigError>>`, the same error behind a pointer: 41 ms, the cost of a small
-  error. Medians of 5 runs; all four sums agree on both code generators. Vx PR #4220
+  error. Medians of 5 runs; all four sums agree on both code generators. [Vx PR #4220](https://github.com/vx-lang/Vx/issues/4220)
   (`Box::get`, `get_mut` and `into_inner`) lets code read a boxed error with no `unsafe`.
 - **Rechecked at `c1c1398dd8ad`:** unchanged. Medians of 5 runs: 12, 40 and 133 ms, the
   same as `f6870935d3d7` measured side by side. The reader measurements below are with
@@ -1148,8 +1148,8 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
   flat code generator (`VX_FLAT_DBG=1` shows "emitted module via the flat path"), on the AST
   code generator and at `-O3`, with and without `: i32` on the `let`. Fixed between
   `06d0dc17338b` and `ea0d9e8ca321`; not bisected. That range holds the code generator's
-  change to ask an MLIR type what it is rather than read its text (Vx #4589, #4604, #4606,
-  #4609, #4610, #4611 and #4613).
+  change to ask an MLIR type what it is rather than read its text ([Vx #4589](https://github.com/vx-lang/Vx/issues/4589), [#4604](https://github.com/vx-lang/Vx/issues/4604), [#4606](https://github.com/vx-lang/Vx/issues/4606),
+  [#4609](https://github.com/vx-lang/Vx/issues/4609), [#4610](https://github.com/vx-lang/Vx/issues/4610), [#4611](https://github.com/vx-lang/Vx/issues/4611) and [#4613](https://github.com/vx-lang/Vx/issues/4613)).
 - **Reproducer:** `repros/match_payload_field_type.vx`:
 
   ```sh
@@ -1177,8 +1177,8 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 - **Verified fixed at `92adf25c94fe`** (Apple M2 Pro): the reproducer prints `first 0` and exits
   0 on the flat code generator, the AST code generator and at `-O3`; so do a function that
   returns a struct holding the transferred tensor and a struct field dropped in a scope of its
-  own. Fixed by Vx `422fcef35` (#4902, "on Apple, a transfer to CPU memory gives memory from
-  malloc"), which closed Vx#4267. On Apple, a transfer to CPU memory gave pages from `mmap`
+  own. Fixed by Vx `422fcef35` ([#4902](https://github.com/vx-lang/Vx/issues/4902), "on Apple, a transfer to CPU memory gives memory from
+  malloc"), which closed [Vx#4267](https://github.com/vx-lang/Vx/issues/4267). On Apple, a transfer to CPU memory gave pages from `mmap`
   under a Metal buffer, and the `free` that drops a tensor in CPU memory aborted on them. It now
   gives memory from `malloc`, as the CUDA runtime does.
 - **Reproducer:** `repros/transferred_tensor_leaves_its_scope.vx`:
@@ -1196,7 +1196,7 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 - **Former workaround (removed):** `to_host` in `src/exec/gpu.vx` copied each transferred
   tensor into a tensor made on the CPU, in the scope of the transfer, at the cost of a copy of
   the column. It now keeps the transferred tensor.
-- **Issue:** [Vx#4267](https://github.com/vx-lang/Vx/issues/4267), closed by #4902.
+- **Issue:** [Vx#4267](https://github.com/vx-lang/Vx/issues/4267), closed by [#4902](https://github.com/vx-lang/Vx/issues/4902).
   [Vx#3200](https://github.com/vx-lang/Vx/issues/3200) (a tensor field of a
   struct cannot be used from a device region) is related, but is a check error, not an abort.
 
@@ -1207,9 +1207,9 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 - **Verified fixed at `311a9f4d3459`:** `repros/view_of_pointer_from_question_mark.vx` prints `7`
   on the flat code generator (`VX_FLAT_DBG=1` shows "emitted module via the flat path"), on the
   AST code generator and at `-O3`. Fixed between `ea0d9e8ca321` and `311a9f4d3459`; not
-  bisected, and no Vx PR names Vx#4396. That range holds the flat code generator's change to
+  bisected, and no Vx PR names [Vx#4396](https://github.com/vx-lang/Vx/issues/4396). That range holds the flat code generator's change to
   keep tensor types, struct field types and function signatures as values rather than text
-  (Vx #4692, #4698 and #4723).
+  ([Vx #4692](https://github.com/vx-lang/Vx/issues/4692), [#4698](https://github.com/vx-lang/Vx/issues/4698) and [#4723](https://github.com/vx-lang/Vx/issues/4723)).
 - **Reproducer:** `repros/view_of_pointer_from_question_mark.vx`:
 
   ```sh
