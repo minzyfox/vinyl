@@ -140,7 +140,7 @@ arrays; `to_host()` copies them into host arrays.
 With a filter, one launch decodes the filter column and writes a mask of one byte per row (the
 comparisons of src/values/compare.vx); `select_rows` ([src/exec/gpu_select.vx](../src/exec/gpu_select.vx)) turns
 it into the selected row numbers, in order; then one launch per output column decodes those rows
-only, one lane for each selected row. Vx has no prefix sum across lanes yet (Vx#3872), and a
+only, one lane for each selected row. Vx has no prefix sum across lanes yet ([Vx#3872](https://github.com/vx-lang/Vx/issues/3872)), and a
 lane cannot write at its prefix sum (R9), so `select_rows` takes three steps: each block's own
 thread ranks its 256 rows serially and counts them; the host sums the block counts into offsets
 (it needs the total to size the outputs anyway); and each selected row's lane searches the
@@ -210,7 +210,7 @@ built it. If it is built, `Auto` can use it instead of its own policy.
 | Tensors of a run-time size in any memory | `Tensor<i32, [?], Memory::HBM>::new([n])` in the probe | works |
 | A core trait with drivers in separate modules, one of them GPU-only (E2) | [probes/engines/executor/](../probes/engines/executor/) | works: the CPU-only program compiles with no machine file; the GPU program runs both drivers through one generic `collect<E : Executor>` and they agree on 1,000 words (flat, AST, `-O3`, `VX_METAL=0`) |
 | A tensor moved from GPU to CPU memory can leave its scope | [repros/transferred_tensor_leaves_its_scope.vx](../repros/transferred_tensor_leaves_its_scope.vx) | yes, since Vx `92adf25c94fe`: it was SIGABRT when dropped, on both code generators (F18, fixed) |
-| A kernel can write where a tensor says, if the host made the places disjoint | [repros/across_blocks_indexed_write.vx](../repros/across_blocks_indexed_write.vx) | no: E6032, "an index of the write must fix `g`" (F19, Vx#3450). So no threadgroup per page and no scatter (R9) |
+| A kernel can write where a tensor says, if the host made the places disjoint | [repros/across_blocks_indexed_write.vx](../repros/across_blocks_indexed_write.vx) | no: E6032, "an index of the write must fix `g`" (F19, [Vx#3450](https://github.com/vx-lang/Vx/issues/3450)). So no threadgroup per page and no scatter (R9) |
 | One lane per output row, finding its page by a search | [probes/engines/row_per_lane.vx](../probes/engines/row_per_lane.vx) | works: 328 words over 5 pages (one empty) agree with the CPU, on Metal and with `VX_METAL=0` |
 | Chunk bytes to each engine with no copy (E1) | [probes/engines/chunk_bytes.vx](../probes/engines/chunk_bytes.vx) | see E1 below |
 | The view of the file that `GpuExecutor::run` transfers is not copied, at any batch | [probes/engines/view_per_batch.vx](../probes/engines/view_per_batch.vx) | works: every transfer of a view from a `*const u8`, the first and every later one, is "made a buffer of N bytes for a batch", the mapping's own pages. A round trip over 64 MiB took 1.6 to 3.5 ms against 0.2 to 0.8 ms over 1 KiB, the cost of wrapping the pages at each wait |
