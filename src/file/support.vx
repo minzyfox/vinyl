@@ -1,7 +1,8 @@
 // What milestone 1 reads, and a named refusal for everything else.
 //
 // Milestone 1 reads flat files of required INT32 and FLOAT columns, written with PLAIN values in
-// uncompressed V1 data pages, with no dictionary (docs/TODO.md). Everything else in a valid file
+// uncompressed V1 data pages, with no dictionary (docs/TODO.md). The alpha's A2 adds INT64,
+// DOUBLE and BOOLEAN columns of the same kind. Everything else in a valid file
 // is refused as `Unsupported`, with a fixed reason naming the feature and the milestone that
 // adds it, at the file offset of the schema element or column chunk that uses it. Metadata that
 // contradicts itself (a chunk whose type is not its column's) is `Malformed`.
@@ -33,17 +34,8 @@ fn refuse(offset : u64, reason : *const i8) -> Result<u32, ParseError> {
   return Result<u32, ParseError>::Err(unsupported(offset, reason));
 }
 
-// The reason for a physical type that milestone 1 does not read.
+// The reason for a physical type that Vinyl does not read.
 fn type_reason(t : i32) -> *const i8 {
-  if t == TYPE_BOOLEAN {
-    return "BOOLEAN columns need milestone 2";
-  }
-  if t == TYPE_INT64 {
-    return "INT64 columns need milestone 2";
-  }
-  if t == TYPE_DOUBLE {
-    return "DOUBLE columns need milestone 2";
-  }
   if t == TYPE_BYTE_ARRAY || t == TYPE_FIXED_LEN_BYTE_ARRAY {
     return "BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY columns need milestone 4";
   }
@@ -202,7 +194,8 @@ pub fn check_file_shape(m : &FileMetaData) -> Result<u32, ParseError> {
   return Result<u32, ParseError>::Ok(0u32);
 }
 
-// One leaf of the schema: a required INT32 or FLOAT column with no logical type.
+// One leaf of the schema: a required INT32, INT64, FLOAT, DOUBLE or BOOLEAN column with no
+// logical type.
 fn check_leaf(e : &SchemaElement) -> Result<u32, ParseError> {
   let rep = match e.repetition {
     Option<i32>::Some(rep) => {
@@ -229,7 +222,7 @@ fn check_leaf(e : &SchemaElement) -> Result<u32, ParseError> {
       -1
     }
   };
-  if t != TYPE_INT32 && t != TYPE_FLOAT {
+  if t != TYPE_INT32 && t != TYPE_INT64 && t != TYPE_FLOAT && t != TYPE_DOUBLE && t != TYPE_BOOLEAN {
     return refuse(e.offset, type_reason(t));
   }
   let annotated = match e.converted_type {

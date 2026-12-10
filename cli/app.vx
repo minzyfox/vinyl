@@ -229,8 +229,9 @@ fn is_name_byte(b : u8) -> bool {
 }
 
 // `name op value`, with optional spaces: op is ==, =, !=, <, <=, > or >=. The constant takes the
-// type of the column, so `value > 20` compares a FLOAT column with 20.0. A column that the file
-// does not have gets an INT32 constant, and `plan` refuses it by name.
+// type of the column, so `value > 20` compares a FLOAT column with 20.0, and a BOOLEAN column
+// takes `true` or `false`. A column that the file does not have gets an INT32 constant, and
+// `plan` refuses it by name.
 fn parse_filter(s : &Scan, f : &String) -> Result<Comparison, ParseError> {
   let b = f.to_bytes();
   let n = b.len();
@@ -296,6 +297,33 @@ fn parse_filter(s : &Scan, f : &String) -> Result<Comparison, ParseError> {
     }
   };
   let t = column_type(s, &name)?;
+  if t == TYPE_BOOLEAN {
+    let word = match f.byte_range(i, end) {
+      Result<String, Utf8Error>::Ok(w) => {
+        w
+      }
+      Result<String, Utf8Error>::Err(_e) => {
+        return Result<Comparison, ParseError>::Err(invalid("the filter's value is not UTF-8 text"));
+      }
+    };
+    if is(&word, "true") {
+      return Result<Comparison, ParseError>::Ok(compare(name, op, boolean(true)));
+    }
+    if is(&word, "false") {
+      return Result<Comparison, ParseError>::Ok(compare(name, op, boolean(false)));
+    }
+    return Result<Comparison, ParseError>::Err(invalid("the filter's value is not true or false, as its BOOLEAN column needs"));
+  }
+  if t == TYPE_DOUBLE {
+    match f64::parse(&b, i, end) {
+      Result<f64, ParseNumberError>::Ok(v) => {
+        return Result<Comparison, ParseError>::Ok(compare(name, op, float64(v)));
+      }
+      Result<f64, ParseNumberError>::Err(_e) => {
+        return Result<Comparison, ParseError>::Err(invalid("the filter's value is not a number"));
+      }
+    }
+  }
   if t == TYPE_FLOAT {
     match f32::parse(&b, i, end) {
       Result<f32, ParseNumberError>::Ok(v) => {
@@ -308,6 +336,9 @@ fn parse_filter(s : &Scan, f : &String) -> Result<Comparison, ParseError> {
   }
   match i64::parse(&b, i, end) {
     Result<i64, ParseNumberError>::Ok(v) => {
+      if t == TYPE_INT64 {
+        return Result<Comparison, ParseError>::Ok(compare(name, op, int64(v)));
+      }
       if v < -2147483648i64 || v > 2147483647i64 {
         return Result<Comparison, ParseError>::Err(invalid("the filter's value does not fit the INT32 column"));
       }
@@ -316,6 +347,9 @@ fn parse_filter(s : &Scan, f : &String) -> Result<Comparison, ParseError> {
     Result<i64, ParseNumberError>::Err(_e) => {
       if t == TYPE_INT32 {
         return Result<Comparison, ParseError>::Err(invalid("the filter's value is not an integer, as its INT32 column needs"));
+      }
+      if t == TYPE_INT64 {
+        return Result<Comparison, ParseError>::Err(invalid("the filter's value is not a 64-bit integer, as its INT64 column needs"));
       }
       return Result<Comparison, ParseError>::Err(invalid("the filter's value is not a number"));
     }
@@ -430,7 +464,16 @@ fn pad_left(s : &String, width : i32) -> String {
 // `v` as the shortest decimal that reads back to it, as Python's `repr` writes it: positional
 // when its exponent is from -4 to 15, otherwise in scientific notation, such as `3.4028235e+38`.
 fn float_text(v : f32) -> String {
-  let t = v.to_string();
+  return decimal_text(v.to_string());
+}
+
+// A DOUBLE the same way, such as `1.7976931348623157e+308`.
+fn double_text(v : f64) -> String {
+  return decimal_text(v.to_string());
+}
+
+// The shortest decimal `t` that Vx writes for a float, in Python's notation.
+fn decimal_text(t : String) -> String {
   let b = t.to_bytes();
   let n = b.len();
   let mut i : i32 = 0;
@@ -502,14 +545,27 @@ fn float_text(v : f32) -> String {
   return out;
 }
 
-// Row `r` of `a` as text. A FLOAT prints as the shortest decimal that reads back to its bits.
+// Row `r` of `a` as text. A FLOAT or DOUBLE prints as the shortest decimal that reads back to its
+// bits, a BOOLEAN as `true` or `false`.
 fn value_text(a : &HostArray, r : i32) -> String {
   match a {
     HostArray::Int32(v) => {
       return v.values[r].to_string();
     }
+    HostArray::Int64(v) => {
+      return v.values[r].to_string();
+    }
     HostArray::Float32(v) => {
       return float_text(f32::from_bits(v.values[r]));
+    }
+    HostArray::Float64(v) => {
+      return double_text(f64::from_bits(v.values[r]));
+    }
+    HostArray::Boolean(v) => {
+      if v.get(r) {
+        return text("true");
+      }
+      return text("false");
     }
   }
 }

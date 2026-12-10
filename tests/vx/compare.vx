@@ -5,6 +5,8 @@
 // infinities and NaNs of both signs. The key ranges (`i32_range`, `f32_bits_range`, `key_in`)
 // must give the answer of `i32_matches` and `f32_bits_matches` for every operator code, known or
 // not, on every pair of edge values, and on pseudo-random values against every edge constant.
+// INT64 and DOUBLE get the same checks against `i64` and `f64` operators: `i64_matches`,
+// `f64_bits_matches`, and their key ranges (`i64_range`, `f64_bits_range`, `key_in64`).
 // Run with scripts/test-vx.sh. It prints "compare: ok".
 import core::num;
 import std::vec;
@@ -191,10 +193,186 @@ fn checks_ranges() -> i32 {
   return n;
 }
 
+fn longs() -> Vec<i64> {
+  let mut v = Vec<i64>::new();
+  let _a = v.push(-9223372036854775807i64 - 1i64);
+  let _b = v.push(-9223372036854775807i64);
+  let _c = v.push(-4294967296i64);
+  let _d = v.push(-2147483649i64);
+  let _e = v.push(-1i64);
+  let _f = v.push(0i64);
+  let _g = v.push(1i64);
+  let _h = v.push(2147483648i64);
+  let _i = v.push(4294967296i64);
+  let _j = v.push(9223372036854775806i64);
+  let _k = v.push(9223372036854775807i64);
+  return v;
+}
+
+// Zeros, subnormals, the smallest normals, 1, 20 and 21, the largest finite values, infinities
+// and NaNs, of both signs.
+fn double_bits() -> Vec<u64> {
+  let mut v = Vec<u64>::new();
+  let _0 = v.push(0u64);
+  let _1 = v.push(0x8000_0000_0000_0000u64);
+  let _2 = v.push(1u64);
+  let _3 = v.push(0x8000_0000_0000_0001u64);
+  let _4 = v.push(0x000F_FFFF_FFFF_FFFFu64);
+  let _5 = v.push(0x800F_FFFF_FFFF_FFFFu64);
+  let _6 = v.push(0x0010_0000_0000_0000u64);
+  let _7 = v.push(0x8010_0000_0000_0000u64);
+  let _8 = v.push(0x3FF0_0000_0000_0000u64);
+  let _9 = v.push(0xBFF0_0000_0000_0000u64);
+  let _10 = v.push(0x4034_0000_0000_0000u64);
+  let _11 = v.push(0x4035_0000_0000_0000u64);
+  let _12 = v.push(0x7FEF_FFFF_FFFF_FFFFu64);
+  let _13 = v.push(0xFFEF_FFFF_FFFF_FFFFu64);
+  let _14 = v.push(0x7FF0_0000_0000_0000u64);
+  let _15 = v.push(0xFFF0_0000_0000_0000u64);
+  let _16 = v.push(0x7FF8_0000_0000_0001u64);
+  let _17 = v.push(0xFFF8_0000_0000_0042u64);
+  return v;
+}
+
+fn i64_op(a : i64, op : i32, b : i64) -> bool {
+  if op == OP_EQ { return a == b; }
+  if op == OP_NE { return a != b; }
+  if op == OP_LT { return a < b; }
+  if op == OP_LE { return a <= b; }
+  if op == OP_GT { return a > b; }
+  return a >= b;
+}
+
+fn f64_op(a : f64, op : i32, b : f64) -> bool {
+  if op == OP_EQ { return a == b; }
+  if op == OP_NE { return a != b; }
+  if op == OP_LT { return a < b; }
+  if op == OP_LE { return a <= b; }
+  if op == OP_GT { return a > b; }
+  return a >= b;
+}
+
+fn checks_longs() -> i32 {
+  let v = longs();
+  let mut n : i32 = 0;
+  let mut op : i32 = OP_EQ;
+  while op <= OP_GE {
+    let mut i : i32 = 0;
+    while i < v.len() {
+      let mut j : i32 = 0;
+      while j < v.len() {
+        let a = v.get(i);
+        let b = v.get(j);
+        check(i64_matches(a, op, b) == i64_op(a, op, b), "i64_matches differs from the i64 operator");
+        n += 1;
+        j += 1;
+      }
+      i += 1;
+    }
+    op += 1;
+  }
+  check(!i64_matches(1i64, 6, 1i64), "an unknown operator code matches");
+  return n;
+}
+
+fn checks_doubles() -> i32 {
+  let v = double_bits();
+  let mut n : i32 = 0;
+  let mut op : i32 = OP_EQ;
+  while op <= OP_GE {
+    let mut i : i32 = 0;
+    while i < v.len() {
+      let mut j : i32 = 0;
+      while j < v.len() {
+        let a = v.get(i);
+        let b = v.get(j);
+        let want = f64_op(f64::from_bits(a), op, f64::from_bits(b));
+        check(f64_bits_matches(a, op, b) == want, "f64_bits_matches differs from the f64 operator");
+        n += 1;
+        j += 1;
+      }
+      i += 1;
+    }
+    op += 1;
+  }
+  check(f64_bits_matches(0x8000_0000_0000_0000u64, OP_EQ, 0u64), "-0 == +0");
+  check(!f64_bits_matches(0x7FF8_0000_0000_0001u64, OP_EQ, 0x7FF8_0000_0000_0001u64), "NaN == the same NaN");
+  check(f64_bits_matches(0xFFF0_0000_0000_0000u64, OP_LT, 0x8000_0000_0000_0001u64), "-inf < the smallest negative subnormal");
+  check(!f64_bits_matches(1u64, OP_EQ, 6), "an unknown operator code matches");
+  return n;
+}
+
+fn long_range_agrees(a : i64, op : i32, b : i64) -> bool {
+  let r = i64_range(op, b);
+  return key_in64(i64_key(a), r.lo, r.span, r.invert) == i64_matches(a, op, b);
+}
+
+fn double_range_agrees(a : u64, op : i32, b : u64) -> bool {
+  let r = f64_bits_range(op, b);
+  return key_in64(f64_key(a), r.lo, r.span, r.invert) == f64_bits_matches(a, op, b);
+}
+
+// The next of a sequence of pseudo-random 64-bit values (xorshift).
+fn next_random64(x : u64) -> u64 {
+  let mut y = x ^ (x << 13u64);
+  y = y ^ (y >> 7u64);
+  return y ^ (y << 17u64);
+}
+
+fn checks_ranges64() -> i32 {
+  let lv = longs();
+  let dv = double_bits();
+  let mut n : i32 = 0;
+  let mut op : i32 = -1;
+  while op <= OP_GE + 1 {
+    let mut j : i32 = 0;
+    while j < lv.len() {
+      let mut i : i32 = 0;
+      while i < lv.len() {
+        check(long_range_agrees(lv.get(i), op, lv.get(j)), "i64_range differs from i64_matches");
+        n += 1;
+        i += 1;
+      }
+      let mut x : u64 = 0x9E37_79B9_7F4A_7C15u64;
+      let mut k : i32 = 0;
+      while k < RANDOM_VALUES {
+        x = next_random64(x);
+        check(long_range_agrees(x as i64, op, lv.get(j)), "i64_range differs from i64_matches on a random value");
+        k += 1;
+      }
+      j += 1;
+    }
+    j = 0;
+    while j < dv.len() {
+      let mut i : i32 = 0;
+      while i < dv.len() {
+        check(double_range_agrees(dv.get(i), op, dv.get(j)), "f64_bits_range differs from f64_bits_matches");
+        n += 1;
+        i += 1;
+      }
+      let mut x : u64 = 0x9E37_79B9_7F4A_7C15u64;
+      let mut k : i32 = 0;
+      while k < RANDOM_VALUES {
+        x = next_random64(x);
+        check(double_range_agrees(x, op, dv.get(j)), "f64_bits_range differs from f64_bits_matches on a random value");
+        k += 1;
+      }
+      check(double_range_agrees(dv.get(j) + 1u64, op, dv.get(j)), "f64_bits_range differs above the constant");
+      check(double_range_agrees(dv.get(j) - 1u64, op, dv.get(j)), "f64_bits_range differs below the constant");
+      j += 1;
+    }
+    op += 1;
+  }
+  return n;
+}
+
 fn main() -> i32 {
   check(checks_ints() == 6 * 9 * 9, "not every INT32 pair was checked");
   check(checks_floats() == 6 * 18 * 18, "not every FLOAT pair was checked");
   check(checks_ranges() == 8 * (9 * 9 + 18 * 18), "not every pair was checked against its range");
+  check(checks_longs() == 6 * 11 * 11, "not every INT64 pair was checked");
+  check(checks_doubles() == 6 * 18 * 18, "not every DOUBLE pair was checked");
+  check(checks_ranges64() == 8 * (11 * 11 + 18 * 18), "not every 64-bit pair was checked against its range");
   println!("compare: ok");
   return 0;
 }

@@ -10,6 +10,7 @@ machine=$vx_dir/fleet/m4-uma.vx
 log_dir=$(mktemp -d "${TMPDIR:-/tmp}/vinyl-metal.XXXXXX")
 trap 'rm -rf "$log_dir"' EXIT
 python3 scripts/generate-float-comparison-probe.py "$log_dir/comparisons.vx"
+python3 scripts/generate-float-comparison-probe.py --double "$log_dir/double_comparisons.vx"
 cat > "$log_dir/expected" <<'EXPECTED'
 GPU scan probe: 0 decoded, 0 selected, bits/order/consumer verified
 GPU scan probe: 1 decoded, 1 selected, bits/order/consumer verified
@@ -47,28 +48,34 @@ for variant in flat ast O3; do
       if grep -q 'declined' "$log"; then cat "$log"; exit 1; fi
     fi
     echo "$variant VX_METAL=$metal: six scan cases passed"
-    comparison_log="$log_dir/$variant-$metal-comparisons.log"
-    if ! VX_METAL="$metal" VX_DISPATCH_VERBOSE=1 VX_FLAT_DBG=1 \
-      scripts/vxc "$@" --package vinyl=src --host default \
-      --machine "$machine" --run "$log_dir/comparisons.vx" \
-      > "$comparison_log" 2>&1; then
-      cat "$comparison_log"
-      exit 1
-    fi
-    if ! grep -qx 'FLOAT comparisons: 2320 pairs, six predicates, CPU/device match Python oracle' "$comparison_log"; then
-      cat "$comparison_log"; exit 1
-    fi
-    if [ "$metal" = 1 ]; then
-      launches=$(grep -cE '\[Vx Metal\].*: grid ' "$comparison_log" || true)
-      if [ "$launches" -ne 1 ] || ! grep -q '\[Vx Metal\] waited for 1 kernel,' "$comparison_log"; then
+    for kind in FLOAT DOUBLE; do
+      probe=$log_dir/comparisons.vx
+      if [ "$kind" = DOUBLE ]; then
+        probe=$log_dir/double_comparisons.vx
+      fi
+      comparison_log="$log_dir/$variant-$metal-$kind-comparisons.log"
+      if ! VX_METAL="$metal" VX_DISPATCH_VERBOSE=1 VX_FLAT_DBG=1 \
+        scripts/vxc "$@" --package vinyl=src --host default \
+        --machine "$machine" --run "$probe" \
+        > "$comparison_log" 2>&1; then
+        cat "$comparison_log"
+        exit 1
+      fi
+      if ! grep -qx "$kind comparisons: 2320 pairs, six predicates, CPU/device match Python oracle" "$comparison_log"; then
         cat "$comparison_log"; exit 1
       fi
-    fi
-    if [ "$variant" != ast ]; then
-      grep -q 'emitted module via the flat path' "$comparison_log"
-      if grep -q 'declined' "$comparison_log"; then cat "$comparison_log"; exit 1; fi
-    fi
-    echo "$variant VX_METAL=$metal: 2320 comparison pairs passed"
+      if [ "$metal" = 1 ]; then
+        launches=$(grep -cE '\[Vx Metal\].*: grid ' "$comparison_log" || true)
+        if [ "$launches" -ne 1 ] || ! grep -q '\[Vx Metal\] waited for 1 kernel,' "$comparison_log"; then
+          cat "$comparison_log"; exit 1
+        fi
+      fi
+      if [ "$variant" != ast ]; then
+        grep -q 'emitted module via the flat path' "$comparison_log"
+        if grep -q 'declined' "$comparison_log"; then cat "$comparison_log"; exit 1; fi
+      fi
+      echo "$variant VX_METAL=$metal: 2320 $kind comparison pairs passed"
+    done
     plain_log="$log_dir/$variant-$metal-plain.log"
     if ! VX_METAL="$metal" VX_DISPATCH_VERBOSE=1 VX_FLAT_DBG=1 \
       scripts/vxc "$@" --package vinyl=src --host default \
@@ -77,7 +84,7 @@ for variant in flat ast O3; do
       cat "$plain_log"
       exit 1
     fi
-    if ! grep -qx 'plain values: 600 words, CPU and GPU agree' "$plain_log"; then
+    if ! grep -qx 'plain values: 600 words, 300 double words, 600 bits, CPU and GPU agree' "$plain_log"; then
       cat "$plain_log"; exit 1
     fi
     if [ "$metal" = 1 ]; then

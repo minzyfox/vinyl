@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/unsupported/byte_array.parquet
+-- stderr
+error: unsupported: BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY columns need milestone 4 (byte 66)
+-- exit 1

@@ -149,6 +149,9 @@ fn column_is(b : &HostBatch, k : i32, name : *const i8, rows : &Vec<i64>) -> voi
         i += 1;
       }
     }
+    _ => {
+      panic("another type than the test expects");
+    }
   }
 }
 
@@ -286,8 +289,8 @@ fn refuses_like_plan(s : &mut Scan, what : *const i8) -> void {
 
 fn refuses(files : &Files) -> void {
   let mut a = open(files, "fixtures/generated/unsupported/mixed.parquet");
-  a.select(names1("big"));
-  refuses_like_plan(&mut a, "collect of an INT64 column");
+  a.select(names1("note"));
+  refuses_like_plan(&mut a, "collect of an optional column");
 
   let mut b = open(files, "fixtures/generated/edges.parquet");
   b.filter(compare(text("id"), CompareOp::Gt, float32(1.0f32)));

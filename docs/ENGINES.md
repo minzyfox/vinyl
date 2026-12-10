@@ -90,7 +90,9 @@ Each one is the single definition of a meaning. A driver calls it for value `i`.
 | `i32_matches(v, op, c)` | `v op c` as signed integers | 1 |
 | `f32_bits_matches(bits, op, c)` | IEEE `op` on encoded bits (`f32_bits_*`): NaN is unordered, -0 == +0 | 1 |
 | `key_in(key, lo, span, invert)`, `i32_key`, `f32_key` | the two above, with the range prepared once per scan by `i32_range` or `f32_bits_range`: what the CPU driver runs (DECODE.md, step 2) | 1 |
-| `plain_i64_at`, `plain_f64_at`, `bool_at` | INT64, DOUBLE, BOOLEAN | 2 |
+| `plain_i64_at`, `plain_u64_at`, `plain_bool_at` | INT64, DOUBLE bits, BOOLEAN (one bit, least significant first) | A2 |
+| `i64_matches`, `f64_bits_matches` (`f64_bits_*`) | as the two above, for INT64 and DOUBLE; a BOOLEAN compares as the INT32 0 or 1 | A2 |
+| `key_in64`, `i64_key`, `f64_key`, `i64_range`, `f64_bits_range` | the 64-bit key ranges the CPU driver runs | A2 |
 | `rle_bitpacked_*`, `dictionary_index_at` | levels and dictionary indices | 2 |
 | `delta_*`, `byte_array_*` | strings and delta encodings | 4 |
 
@@ -149,7 +151,10 @@ block-level prefix sum.
 
 `tests/gpu/collect_gpu.vx` checks that the GPU driver gives the CPU driver's batches bit for bit:
 five projections and, for every operator, the INT32 and FLOAT constants of `tests/vx/collect.vx`,
-on all four fixtures in scope. `tests/gpu/page_of.vx` checks the page search with empty pages,
+on all four fixtures in scope. `tests/gpu/types_gpu.vx` does the same for the INT64, DOUBLE and
+BOOLEAN columns of `types.parquet`, comparing a BOOLEAN bitmap byte by byte. A BOOLEAN kernel
+lane decodes the 8 rows of one byte of the output bitmap, so it still writes only its own
+index. `tests/gpu/page_of.vx` checks the page search with empty pages,
 and `tests/gpu/select.vx` the compaction on 42 masks. `tests/gpu/runs_gpu.vx` checks a plan
 narrowed to a run of row groups, and `tests/gpu/batches_gpu.vx` the batches under a sweep of
 budgets, both against the CPU driver. `scripts/test-gpu.sh` runs them on every

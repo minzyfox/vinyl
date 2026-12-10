@@ -26,6 +26,78 @@ FLOAT_BITS = [0, 0x80000000, 1, 0x80000001, 0x007fffff, 0x807fffff,
               0x41a00000, 0x41a80000, 0x7f7fffff, 0xff7fffff,
               0x7f800000, 0xff800000, 0x7fc00001, 0xffc00042]
 
+# The `types` fixture (alpha step A2): one required column of each physical type that Vinyl
+# reads, PLAIN and uncompressed, with edge values. Pages of 10 values, so a BOOLEAN page starts
+# inside a byte of the output bitmap, and row groups of 257 rows, so a row group does too.
+TYPES_SETTINGS = dict(SETTINGS, data_page_size=1, write_batch_size=10)
+TYPES_SCHEMA = pa.schema([pa.field('id', pa.int32(), nullable=False),
+                          pa.field('big', pa.int64(), nullable=False),
+                          pa.field('value', pa.float32(), nullable=False),
+                          pa.field('real', pa.float64(), nullable=False),
+                          pa.field('flag', pa.bool_(), nullable=False)])
+TYPES_ROWS = 1025
+LONGS = [0, -1, 2**63 - 1, -2**63, 2**31, -2**31 - 1, 2**32, 7, -42]
+# Zeros, subnormals, the smallest normals, 1, 20 and 21, the largest finite values, infinities
+# and NaNs, of both signs: the binary64 counterparts of FLOAT_BITS.
+DOUBLE_BITS = [0, 0x8000000000000000, 1, 0x8000000000000001,
+               0x000fffffffffffff, 0x800fffffffffffff, 0x0010000000000000, 0x8010000000000000,
+               0x3ff0000000000000, 0xbff0000000000000, 0x4034000000000000, 0x4035000000000000,
+               0x7fefffffffffffff, 0xffefffffffffffff, 0x7ff0000000000000, 0xfff0000000000000,
+               0x7ff8000000000001, 0xfff8000000000042]
+# The reference queries of `types`: (projection, filter), as dump_reference takes them.
+TYPES_QUERIES = {
+    'full': (None, None),
+    'project_big_real_flag': (['big', 'real', 'flag'], None),
+    'int64_lt_zero': (None, ('big', 'Lt', 0)),
+    'int64_eq_max_project_id': (['id'], ('big', 'Eq', 2**63 - 1)),
+    'double_gt_20_project_id_real': (['id', 'real'], ('real', 'Gt', 20.0)),
+    'double_ne_zero_project_real': (['real'], ('real', 'Ne', 0.0)),
+    'bool_eq_true_project_id': (['id'], ('flag', 'Eq', True)),
+    'bool_lt_true': (None, ('flag', 'Lt', True)),
+}
+
+
+def generate_types(output):
+    n = TYPES_ROWS
+    longs = [LONGS[i % len(LONGS)] for i in range(n)]
+    floats = [FLOAT_BITS[i % len(FLOAT_BITS)] for i in range(n)]
+    doubles = [DOUBLE_BITS[(i * 5) % len(DOUBLE_BITS)] for i in range(n)]
+    flags = [i % 3 == 0 for i in range(n)]
+    f_raw = b''.join(struct.pack('<I', b) for b in floats)
+    d_raw = b''.join(struct.pack('<Q', b) for b in doubles)
+    table = pa.Table.from_arrays([
+        pa.array(range(n), type=pa.int32()), pa.array(longs, type=pa.int64()),
+        pa.Array.from_buffers(pa.float32(), n, [None, pa.py_buffer(f_raw)]),
+        pa.Array.from_buffers(pa.float64(), n, [None, pa.py_buffer(d_raw)]),
+        pa.array(flags, type=pa.bool_())], schema=TYPES_SCHEMA)
+    path = output / 'types.parquet'
+    pq.write_table(table, path, row_group_size=257, **TYPES_SETTINGS)
+    file = pq.ParquetFile(path)
+    actual = file.read(use_threads=False)
+    if (column_values(actual['id']) != list(range(n)) or column_values(actual['big']) != longs
+            or column_values(actual['value']) != [f'{b:08x}' for b in floats]
+            or column_values(actual['real']) != [f'{b:016x}' for b in doubles]
+            or column_values(actual['flag']) != flags):
+        raise ValueError('types: value/bit roundtrip mismatch')
+    if any(file.schema.column(c).max_definition_level != 0 for c in range(5)):
+        raise ValueError('types: fixture columns must be required')
+    groups = inspect_pages(path)
+    for columns in groups:
+        for col in columns:
+            col.pop('payload')
+    flag_pages = [p['rows'] for g in groups[:3] for p in g[4]['pages']]
+    if len(groups) != 4 or len(flag_pages) < 3 or all(r % 8 == 0 for r in flag_pages):
+        raise ValueError('types: BOOLEAN pages must not all hold a multiple of 8 values')
+    queries = {name: dump_reference(path, projection, filter=flt)
+               for name, (projection, flt) in TYPES_QUERIES.items()}
+    reference = output / 'types.reference.json'
+    write_json(reference, queries)
+    return {'file': path.name, 'rows': n, 'classification': 'initial_scope',
+            'reference': reference.name, 'writer_settings': TYPES_SETTINGS,
+            'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+            'reference_sha256': hashlib.sha256(reference.read_bytes()).hexdigest(),
+            'row_groups': groups}
+
 
 def generate(output):
     output.mkdir(parents=True, exist_ok=True)
@@ -67,6 +139,7 @@ def generate(output):
             'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
             'reference_sha256': hashlib.sha256(reference.read_bytes()).hexdigest(),
             'row_groups': groups})
+    manifest['fixtures'].append(generate_types(output))
     count = generate_variants(output, SETTINGS)
     manifest['case_manifest'] = 'cases.manifest.json'
     write_json(output / 'manifest.json', manifest)

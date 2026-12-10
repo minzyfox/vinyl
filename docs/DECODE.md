@@ -20,7 +20,7 @@ Apple GPU path comes next.
 
 | In | Out (refused before any page is read) |
 |---|---|
-| Required flat `INT32` and `FLOAT` columns | Optional and repeated columns, other types |
+| Required flat `INT32`, `INT64`, `FLOAT`, `DOUBLE` and `BOOLEAN` columns | Optional and repeated columns, other types |
 | `PLAIN` values in V1 data pages | Dictionary pages, V2 pages, other encodings |
 | `UNCOMPRESSED` chunks | Every codec |
 | Many pages per chunk, many row groups | Nested schemas, encryption |

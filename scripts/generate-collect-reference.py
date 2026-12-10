@@ -4,7 +4,8 @@
 For each fixture in scope (fixtures/generated/manifest.json), each query of its
 `*.reference.json` becomes one case: the Vx test makes the same request with the scan API,
 collects it on the CPU, and compares the row count, the output columns and their order, and
-every value with what pyarrow read. FLOAT values are compared as IEEE binary32 bits.
+every value with what pyarrow read. FLOAT and DOUBLE values are compared as IEEE binary32 and
+binary64 bits.
 
 The references record each query's name, projection and values, but not its filter, so the
 filters are restated below from scripts/generate-parquet-fixtures.py. A query this script does
@@ -34,6 +35,14 @@ QUERIES = {
     'float_gt_20_project_id': (['id'], ('value', 'Gt', 'float32_bits(0x41a0_0000u32)')),
     'float_gt_zero': (None, ('value', 'Gt', 'float32_bits(0u32)')),
     'no_matches': (None, ('id', 'Gt', 'int32(2147483647)')),
+    # The `types` fixture (TYPES_QUERIES in scripts/generate-parquet-fixtures.py).
+    'project_big_real_flag': (['big', 'real', 'flag'], None),
+    'int64_lt_zero': (None, ('big', 'Lt', 'int64(0i64)')),
+    'int64_eq_max_project_id': (['id'], ('big', 'Eq', 'int64(9223372036854775807i64)')),
+    'double_gt_20_project_id_real': (['id', 'real'], ('real', 'Gt', 'float64_bits(0x4034_0000_0000_0000u64)')),
+    'double_ne_zero_project_real': (['real'], ('real', 'Ne', 'float64_bits(0u64)')),
+    'bool_eq_true_project_id': (['id'], ('flag', 'Eq', 'boolean(true)')),
+    'bool_lt_true': (None, ('flag', 'Lt', 'boolean(true)')),
 }
 
 
@@ -44,13 +53,18 @@ def vx_string(s):
 
 
 def render_values(physical_type, values):
-    if physical_type == 'INT32':
+    if physical_type in ('INT32', 'INT64'):
         return ' '.join(str(int(v)) for v in values)
-    if physical_type == 'FLOAT':
+    if physical_type in ('FLOAT', 'DOUBLE'):
+        digits = 8 if physical_type == 'FLOAT' else 16
         for v in values:
-            if len(v) != 8 or v != v.lower():
-                raise ValueError(f'a FLOAT reference value is not 8 lowercase hex digits: {v!r}')
+            if len(v) != digits or v != v.lower():
+                raise ValueError(f'a {physical_type} reference value is not {digits} lowercase hex digits: {v!r}')
         return ' '.join(values)
+    if physical_type == 'BOOLEAN':
+        if any(not isinstance(v, bool) for v in values):
+            raise ValueError('a BOOLEAN reference value is not true or false')
+        return ' '.join('true' if v else 'false' for v in values)
     raise ValueError(f'collect does not read {physical_type} yet')
 
 
@@ -63,15 +77,16 @@ def case(index, path, query, ref):
         sys.exit(f'error: {path} {query}: the projection is {ref["projection"]}, not {expected_projection}')
     if ref['float_representation'] != 'IEEE binary32 hex bits':
         sys.exit(f'error: {path} {query}: unknown float representation')
+    if ref.get('double_representation', 'IEEE binary64 hex bits') != 'IEEE binary64 hex bits':
+        sys.exit(f'error: {path} {query}: unknown double representation')
     types = {c['name']: c['physical_type'] for c in ref['schema']}
     rows = len(ref['row_ids'])
     what = vx_string(f'{path} {query}')
     lines = [f'// {path}: {query}', f'fn case_{index}(files : &Files) -> void {{',
              f'  let mut s = open(files, {vx_string("fixtures/generated/" + path)});']
     if projection is not None:
-        if len(projection) != 1:
-            raise ValueError('a projection of more than one column needs another helper')
-        lines.append(f'  s.select(names1({vx_string(projection[0])}));')
+        names = ', '.join(vx_string(n) for n in projection)
+        lines.append(f'  s.select(names{len(projection)}({names}));')
     if flt is not None:
         column, op, constant = flt
         lines.append(f'  s.filter(compare(text({vx_string(column)}), CompareOp::{op}, {constant}));')

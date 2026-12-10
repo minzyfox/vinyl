@@ -3,8 +3,8 @@
 A Parquet library written in [Vx](https://github.com/vx-lang/Vx), for reading and, later, writing
 Parquet files. Reads are meant to run the same scan on the CPU and the Apple GPU.
 
-> **Status: early and incomplete.** Vinyl reads Parquet files of required `INT32` and `FLOAT`
-> columns, uncompressed and `PLAIN`-encoded: it selects columns, filters on one comparison, and
+> **Status: early and incomplete.** Vinyl reads Parquet files of required `INT32`, `INT64`,
+> `FLOAT`, `DOUBLE` and `BOOLEAN` columns, uncompressed and `PLAIN`-encoded: it selects columns, filters on one comparison, and
 > collects a table or streams batches, on the CPU or the Apple GPU. Most real files use more
 > than that, and Vinyl refuses them with a reason. The plan toward an alpha that reads the
 > numeric files pyarrow and Polars write by default is in [docs/TODO.md](docs/TODO.md), and its
@@ -39,7 +39,9 @@ scan.batches(engine = apple_gpu, memory_budget = budget)
 
 The first milestone reads local files with required, flat `INT32` and `FLOAT` columns, `PLAIN`
 encoding, uncompressed V1 data pages, and any number of pages and row groups, with column
-selection and one numeric comparison filter.
+selection and one comparison filter. The alpha's first type step adds `INT64`, `DOUBLE` and
+`BOOLEAN` columns of the same kind, on both engines: the Apple GPU compares `DOUBLE` values by
+their bits, as Metal has no `double`.
 
 | Area | State |
 |---|---|

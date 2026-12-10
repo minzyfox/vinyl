@@ -1,0 +1,11 @@
+$ vinyl scan fixtures/generated/types.parquet --batches 8k --select flag,real --limit 3 --engine apple_gpu
+batch 1: 771 rows
+ flag                     real
+-----  -----------------------
+ true                        0
+false  -2.225073858507201e-308
+false                       20
+batch 2: 254 rows
+... 1022 more rows (--limit all prints them)
+1025 rows in X ms on apple_gpu
+-- exit 0

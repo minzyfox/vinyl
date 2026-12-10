@@ -20,7 +20,7 @@ machine=$vx_dir/fleet/m4-uma.vx
 log_dir=$(mktemp -d "${TMPDIR:-/tmp}/vinyl-gpu-tests.XXXXXX")
 trap 'rm -rf "$log_dir"' EXIT
 
-tests=(batches_gpu collect_gpu page_of runs_gpu select)
+tests=(batches_gpu collect_gpu page_of runs_gpu select types_gpu)
 
 failed=0
 for name in "${tests[@]}"; do

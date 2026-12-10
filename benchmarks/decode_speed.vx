@@ -96,6 +96,9 @@ fn main() -> i32 {
           ColumnValues::Float32Bits(_v) => {
             panic("wrong type");
           }
+          _ => {
+            panic("another type than the test expects");
+          }
         }
       }
       Result<ColumnValues, ParseError>::Err(_e) => {

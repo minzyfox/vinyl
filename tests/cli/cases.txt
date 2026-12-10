@@ -3,10 +3,11 @@
 # name starts with `scan_` runs a second time on the Apple GPU with `scripts/test-cli.sh --gpu`,
 # and must give the same rows.
 schema_multi schema fixtures/generated/multi_page_groups.parquet
-schema_int64 schema fixtures/generated/unsupported/int64.parquet
+schema_types schema fixtures/generated/types.parquet
 explain_cpu explain fixtures/generated/multi_page_groups.parquet --select value --filter id<3
 explain_gpu explain fixtures/generated/edges.parquet --engine apple_gpu --filter value>=20
 explain_unsupported explain fixtures/generated/unsupported/nullable.parquet
+explain_types explain fixtures/generated/types.parquet --select id,real --filter real>20
 scan_edges scan fixtures/generated/edges.parquet --limit all
 scan_limit scan fixtures/generated/multi_page_groups.parquet --limit 3
 scan_limit_zero scan fixtures/generated/edges.parquet --limit 0
@@ -14,10 +15,15 @@ scan_empty scan fixtures/generated/empty.parquet
 scan_filter_float scan fixtures/generated/multi_page_groups.parquet --filter value<0 --select value,id --limit 5
 scan_filter_int scan fixtures/generated/edges.parquet --filter id!=7 --select value --limit all
 scan_filter_none scan fixtures/generated/edges.parquet --filter id>2147483647
-scan_mixed_supported scan fixtures/generated/unsupported/mixed.parquet --select id,value
+scan_mixed_supported scan fixtures/generated/unsupported/mixed.parquet --select id,big,value
+scan_types scan fixtures/generated/types.parquet --limit 18
+scan_filter_int64 scan fixtures/generated/types.parquet --filter big<0 --select id,big --limit 6
+scan_filter_double scan fixtures/generated/types.parquet --filter real>=1 --select real,id --limit 9
+scan_filter_bool scan fixtures/generated/types.parquet --filter flag==false --select flag,id --limit 5
+scan_batches_types scan fixtures/generated/types.parquet --batches 8k --select flag,real --limit 3
 scan_batches scan fixtures/generated/multi_page_groups.parquet --batches 4k --limit 260
 scan_over_budget scan fixtures/generated/multi_page_groups.parquet --batches 100
-unsupported_int64 scan fixtures/generated/unsupported/int64.parquet
+unsupported_byte_array scan fixtures/generated/unsupported/byte_array.parquet
 unsupported_mixed scan fixtures/generated/unsupported/mixed.parquet
 malformed_payload scan fixtures/generated/malformed/truncated_payload.parquet
 malformed_suffix schema fixtures/generated/malformed/bad_suffix.parquet
@@ -28,6 +34,8 @@ unknown_filter_column scan fixtures/generated/edges.parquet --filter nope>1
 filter_not_integer scan fixtures/generated/edges.parquet --filter id>3.5
 filter_too_large scan fixtures/generated/edges.parquet --filter id>2147483648
 filter_bad_operator scan fixtures/generated/edges.parquet --filter id~3
+filter_not_bool scan fixtures/generated/types.parquet --filter flag==1
+filter_int64_not_integer scan fixtures/generated/types.parquet --filter big>1.5
 usage_no_args scan
 usage_command frob fixtures/generated/edges.parquet
 usage_engine scan fixtures/generated/edges.parquet --engine tpu

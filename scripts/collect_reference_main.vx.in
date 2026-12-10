@@ -50,39 +50,47 @@ fn hex_digit(v : u32) -> u8 {
   return 87u8 + v as u8;
 }
 
-// The values of an array as the references write them, separated by single spaces: INT32 in
-// decimal, FLOAT as 8 lowercase hexadecimal digits of its bits.
+fn push_hex32(s : &mut String, bits : u32) -> void {
+  let mut shift : u32 = 28u32;
+  loop {
+    s.push_ascii(hex_digit((bits >> shift) & 15u32));
+    if shift == 0u32 {
+      break;
+    }
+    shift -= 4u32;
+  }
+}
+
+// The values of an array as the references write them, separated by single spaces: INT32 and
+// INT64 in decimal, FLOAT and DOUBLE as 8 and 16 lowercase hexadecimal digits of their bits,
+// BOOLEAN as `true` or `false`.
 fn render(a : &HostArray) -> String {
   let mut s = String::new();
-  match a {
-    HostArray::Int32(x) => {
-      let mut i : i32 = 0;
-      while i < x.len {
-        if i > 0 {
-          s.push_ascii(32u8);
-        }
+  let n = a.len();
+  let mut i : i32 = 0;
+  while i < n {
+    if i > 0 {
+      s.push_ascii(32u8);
+    }
+    match a {
+      HostArray::Int32(x) => {
         s.push_str(&x.values[i].to_string());
-        i += 1;
+      }
+      HostArray::Int64(x) => {
+        s.push_str(&x.values[i].to_string());
+      }
+      HostArray::Float32(x) => {
+        push_hex32(&mut s, x.values[i]);
+      }
+      HostArray::Float64(x) => {
+        push_hex32(&mut s, (x.values[i] >> 32u64) as u32);
+        push_hex32(&mut s, x.values[i] as u32);
+      }
+      HostArray::Boolean(x) => {
+        s.push_str(&text(if x.get(i) { "true" } else { "false" }));
       }
     }
-    HostArray::Float32(x) => {
-      let mut i : i32 = 0;
-      while i < x.len {
-        if i > 0 {
-          s.push_ascii(32u8);
-        }
-        let bits = x.values[i];
-        let mut shift : u32 = 28u32;
-        loop {
-          s.push_ascii(hex_digit((bits >> shift) & 15u32));
-          if shift == 0u32 {
-            break;
-          }
-          shift -= 4u32;
-        }
-        i += 1;
-      }
-    }
+    i += 1;
   }
   return s;
 }
@@ -105,5 +113,17 @@ fn column_is(b : &HostBatch, k : i32, name : *const i8, values : *const i8, what
 fn names1(a : *const i8) -> Vec<String> {
   let mut v = Vec<String>::new();
   let _a = v.push(text(a));
+  return v;
+}
+
+fn names2(a : *const i8, b : *const i8) -> Vec<String> {
+  let mut v = names1(a);
+  let _b = v.push(text(b));
+  return v;
+}
+
+fn names3(a : *const i8, b : *const i8, c : *const i8) -> Vec<String> {
+  let mut v = names2(a, b);
+  let _c = v.push(text(c));
   return v;
 }

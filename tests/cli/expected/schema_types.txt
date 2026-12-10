@@ -1,0 +1,9 @@
+$ vinyl schema fixtures/generated/types.parquet
+column  type
+id      INT32 required
+big     INT64 required
+value   FLOAT required
+real    DOUBLE required
+flag    BOOLEAN required
+1025 rows, 5 columns
+-- exit 0

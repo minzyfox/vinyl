@@ -112,6 +112,9 @@ fn same_slice(part : &HostArray, whole : &HostArray, at : i32) -> bool {
         HostArray::Float32(_y) => {
           return false;
         }
+        _ => {
+          return false;
+        }
       }
     }
     HostArray::Float32(x) => {
@@ -132,7 +135,13 @@ fn same_slice(part : &HostArray, whole : &HostArray, at : i32) -> bool {
           }
           return true;
         }
+        _ => {
+          return false;
+        }
       }
+    }
+    _ => {
+      return false;
     }
   }
 }

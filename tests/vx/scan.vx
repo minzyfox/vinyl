@@ -247,6 +247,9 @@ fn filtered_plans(files : &Files) -> void {
         Constant::Int32(_v) => {
           panic("a FLOAT constant became an INT32 one");
         }
+        _ => {
+          panic("another type than the test expects");
+        }
       }
     }
     Option<Predicate>::None() => {
@@ -259,6 +262,9 @@ fn filtered_plans(files : &Files) -> void {
     }
     Constant::Int32(_v) => {
       panic("float32 made an INT32 constant");
+    }
+    _ => {
+      panic("another type than the test expects");
     }
   }
 
@@ -314,27 +320,27 @@ fn wrong_requests(files : &Files) -> void {
 
 // An unsupported file still shows its schema, and `explain` reports why it cannot be read.
 fn unsupported_files(files : &Files) -> void {
-  let s = open(files, "fixtures/generated/unsupported/int64.parquet");
+  let s = open(files, "fixtures/generated/unsupported/byte_array.parquet");
   match s.schema() {
     Result<Schema, ParseError>::Ok(schema) => {
       let mut found = false;
       let mut i : i32 = 0;
       while i < schema.columns.len() {
-        if schema.columns.get_ref(i).physical_type == TYPE_INT64 {
+        if schema.columns.get_ref(i).physical_type == TYPE_BYTE_ARRAY {
           found = true;
         }
         i += 1;
       }
-      check(found, "the int64 fixture shows an INT64 column");
+      check(found, "the byte_array fixture shows a BYTE_ARRAY column");
     }
     Result<Schema, ParseError>::Err(_e) => {
-      panic("the schema of an INT64 file does not read");
+      panic("the schema of a BYTE_ARRAY file does not read");
     }
   }
-  plan_fails(&s, UNSUPPORTED, "INT64 columns need milestone 2");
+  plan_fails(&s, UNSUPPORTED, "BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY columns need milestone 4");
   match s.explain(Engine::AppleGpu) {
     Result<String, ParseError>::Ok(t) => {
-      let want = text("engine: apple_gpu\nunsupported: INT64 columns need milestone 2 (byte ");
+      let want = text("engine: apple_gpu\nunsupported: BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY columns need milestone 4 (byte ");
       check(t.len() > want.len(), "explain of an unsupported file says why");
       match t.byte_range(0, want.len()) {
         Result<String, Utf8Error>::Ok(head) => {
@@ -426,8 +432,8 @@ fn chunk_of(s : &Scan, c : i32) -> ColumnMetaData {
 }
 
 // The mixed fixture has columns id (INT32), big (INT64), value (FLOAT), note (optional INT32) and
-// packed (Snappy INT32). A scan that reads only id and value plans. A scan that reads any other
-// column is refused for that column's feature.
+// packed (Snappy INT32). A scan that reads only id, big and value plans. A scan that reads note
+// or packed is refused for that column's feature.
 fn mixed_file(files : &Files) -> void {
   let path = "fixtures/generated/unsupported/mixed.parquet";
   let mut s = open(files, path);
@@ -448,12 +454,16 @@ fn mixed_file(files : &Files) -> void {
   check(p.read_bytes == (value.total_compressed_size + id.total_compressed_size) as u64,
   "the mixed scan reads only the bytes of id and value");
 
-  // Every column, as when nothing is selected: big is the first one milestone 1 does not read.
+  // Every column, as when nothing is selected: note is the first one Vinyl does not read.
   let all = open(files, path);
-  plan_fails(&all, UNSUPPORTED, "INT64 columns need milestone 2");
+  plan_fails(&all, UNSUPPORTED, "optional columns need definition levels (milestone 2)");
+  // big (INT64) plans on both engines, and an INT64 filter on it too.
   let mut big = open(files, path);
   big.select(names1("big"));
-  plan_fails(&big, UNSUPPORTED, "INT64 columns need milestone 2");
+  big.filter(compare(text("big"), CompareOp::Lt, int64(0i64)));
+  let pb = planned(&big, Engine::AppleGpu);
+  check(pb.columns.len() == 1, "the scan of big decodes one column");
+  check_column(&pb, 0, "big", 1, TYPE_INT64, 2);
   let mut packed = open(files, path);
   packed.select(names2("id", "packed"));
   plan_fails(&packed, UNSUPPORTED, "SNAPPY compression needs milestone 3");
@@ -463,10 +473,15 @@ fn mixed_file(files : &Files) -> void {
   note.filter(compare(text("note"), CompareOp::Gt, int32(1)));
   plan_fails(&note, UNSUPPORTED, "optional columns need definition levels (milestone 2)");
   // An unsupported filter column is refused as such, before its constant's type is compared.
-  let mut big_filter = open(files, path);
-  big_filter.select(names1("id"));
-  big_filter.filter(compare(text("big"), CompareOp::Gt, int32(1)));
-  plan_fails(&big_filter, UNSUPPORTED, "INT64 columns need milestone 2");
+  let mut note_float = open(files, path);
+  note_float.select(names1("id"));
+  note_float.filter(compare(text("note"), CompareOp::Gt, float32(1.0f32)));
+  plan_fails(&note_float, UNSUPPORTED, "optional columns need definition levels (milestone 2)");
+  // A readable INT64 column takes only an INT64 constant.
+  let mut big_int32 = open(files, path);
+  big_int32.select(names1("id"));
+  big_int32.filter(compare(text("big"), CompareOp::Gt, int32(1)));
+  plan_fails(&big_int32, INVALID_REQUEST, "the filter constant's type is not the column's type");
 }
 
 fn main(root : Root) -> i32 {

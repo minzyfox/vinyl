@@ -1,5 +1,0 @@
-$ vinyl schema fixtures/generated/unsupported/int64.parquet
-column       type
-unsupported  INT64 required
-2 rows, 1 column
--- exit 0

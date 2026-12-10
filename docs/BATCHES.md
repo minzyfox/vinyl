@@ -86,8 +86,11 @@ groups its work list holds, so a batch is a work list made for a run of row grou
 ## Counting a batch
 
 Each driver states what a run of row groups costs it, in one function beside the driver, so
-the count and the allocations change together. For milestone 1 (required `INT32` and `FLOAT`,
-4 bytes a value), with `R` rows in the run, `O` output columns and `S <= R` selected rows:
+the count and the allocations change together. The table is for `INT32` and `FLOAT` columns, 4
+bytes a value, with `R` rows in the run, `O` output columns and `S <= R` selected rows. An
+`INT64` or `DOUBLE` column counts 8 bytes a value instead. A `BOOLEAN` output column is a bitmap,
+`(S + 7) / 8` bytes, but the CPU decodes it, and holds an output filter column's values, one byte
+a value; the CPU's decode scratch counts the widest planned column.
 
 | Part | CPU driver | GPU driver |
 |---|---|---|

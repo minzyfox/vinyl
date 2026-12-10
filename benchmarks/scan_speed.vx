@@ -102,6 +102,9 @@ fn add_batch(c : &mut Checksum, b : &HostBatch) -> void {
           c.bits += u64::from(a.values[i]);
         }
       }
+      _ => {
+        panic("another type than the test expects");
+      }
     }
     k += 1;
   }

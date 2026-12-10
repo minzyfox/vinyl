@@ -1,0 +1,15 @@
+$ vinyl scan fixtures/generated/types.parquet --filter real>=1 --select real,id --limit 9
+                   real  id
+-----------------------  --
+                     20   2
+1.7976931348623157e+308   6
+                    inf  10
+                     21  13
+                      1  16
+                     20  20
+1.7976931348623157e+308  24
+                    inf  28
+                     21  31
+... 276 more rows (--limit all prints them)
+285 rows in X ms on cpu
+-- exit 0

@@ -1,7 +1,9 @@
 // The element functions of src/values/plain.vx in a Metal kernel give the CPU's words (docs/ENGINES.md,
 // layer 2). 600 words start at byte 3 of the bytes, so the reads are not 4-byte aligned, and the
 // words cross a 256-lane block boundary and end in a partial block. Every byte value appears, so
-// each word differs from its neighbours. scripts/probe-apple-gpu.sh runs it on Metal and with
+// each word differs from its neighbours. The same bytes are read as 300 8-byte words
+// (`plain_u64_at`, `plain_i64_at`) and as 600 bits (`plain_bool_at`), the values of alpha step A2.
+// scripts/probe-apple-gpu.sh runs it on Metal and with
 // VX_METAL=0, and checks the last line:
 //
 //   scripts/vxc --package vinyl=src --host default --machine "$(scripts/vx-dir.sh)/fleet/m4-uma.vx" \
@@ -20,10 +22,18 @@ fn main() -> i32 {
   // The CPU: a plain loop.
   let mut cpu_i = Tensor<i32, [?]>::new([WORDS]);
   let mut cpu_u = Tensor<u32, [?]>::new([WORDS]);
+  let mut cpu_l = Tensor<i64, [?]>::new([WORDS / 2]);
+  let mut cpu_d = Tensor<u64, [?]>::new([WORDS / 2]);
+  let mut cpu_b = Tensor<u8, [?]>::new([WORDS]);
   let mut i : i32 = 0;
   while i < WORDS {
     cpu_i[i] = plain_i32_at(&bytes, AT, i as i64);
     cpu_u[i] = plain_u32_at(&bytes, AT, i as i64);
+    cpu_b[i] = plain_bool_at(&bytes, AT, i as i64);
+    if i < WORDS / 2 {
+      cpu_l[i] = plain_i64_at(&bytes, AT, i as i64);
+      cpu_d[i] = plain_u64_at(&bytes, AT, i as i64);
+    }
     i += 1;
   }
 
@@ -31,6 +41,10 @@ fn main() -> i32 {
   let src = transfer(bytes, Memory::HBM);
   let mut gpu_i = Tensor<i32, [?], Memory::HBM>::new([WORDS]);
   let mut gpu_u = Tensor<u32, [?], Memory::HBM>::new([WORDS]);
+  let mut gpu_l = Tensor<i64, [?], Memory::HBM>::new([WORDS / 2]);
+  let mut gpu_d = Tensor<u64, [?], Memory::HBM>::new([WORDS / 2]);
+  let mut gpu_b = Tensor<u8, [?], Memory::HBM>::new([WORDS]);
+  let half = WORDS / 2;
   let blocks = (WORDS + 255) / 256;
   spawn on(Topology::Device) {
     for g in 0..blocks across blocks {
@@ -39,18 +53,39 @@ fn main() -> i32 {
         if w < WORDS {
           gpu_i[w] = plain_i32_at(&src, AT, w as i64);
           gpu_u[w] = plain_u32_at(&src, AT, w as i64);
+          gpu_b[w] = plain_bool_at(&src, AT, w as i64);
+          if w < half {
+            gpu_l[w] = plain_i64_at(&src, AT, w as i64);
+            gpu_d[w] = plain_u64_at(&src, AT, w as i64);
+          }
         }
       }
     }
   }
   let host_i = transfer(gpu_i, Memory::CPU_DRAM);
   let host_u = transfer(gpu_u, Memory::CPU_DRAM);
+  let host_l = transfer(gpu_l, Memory::CPU_DRAM);
+  let host_d = transfer(gpu_d, Memory::CPU_DRAM);
+  let host_b = transfer(gpu_b, Memory::CPU_DRAM);
 
   let mut k : i32 = 0;
   while k < WORDS {
     assert(cpu_i[k] == host_i[k], "the CPU and the GPU read a different INT32 word");
     assert(cpu_u[k] == host_u[k], "the CPU and the GPU read a different word");
     assert(cpu_i[k] == cpu_u[k] as i32, "plain_i32_at is not plain_u32_at as an i32");
+    assert(cpu_b[k] == host_b[k], "the CPU and the GPU read a different bit");
+    // Bit k is bit k % 8 of byte k / 8 from AT, least significant first.
+    let byte = bytes[AT + (k / 8) as i64];
+    assert(cpu_b[k] == (byte >> ((k % 8) as u8)) & 1u8, "plain_bool_at reads the wrong bit");
+    if k < half {
+      assert(cpu_l[k] == host_l[k], "the CPU and the GPU read a different INT64 word");
+      assert(cpu_d[k] == host_d[k], "the CPU and the GPU read a different 8-byte word");
+      assert(cpu_l[k] == cpu_d[k] as i64, "plain_i64_at is not plain_u64_at as an i64");
+      // An 8-byte word is two 4-byte words, the low one first.
+      let lo = cpu_u[2 * k] as u64;
+      let hi = cpu_u[2 * k + 1] as u64;
+      assert(cpu_d[k] == (lo | (hi << 32u64)), "an 8-byte word is not its two 4-byte words");
+    }
     k += 1;
   }
   // The first word is bytes 3 to 6, least significant first.
@@ -59,6 +94,6 @@ fn main() -> i32 {
   let b5 = ((5 * 151 + 7) % 256) as u32;
   let b6 = ((6 * 151 + 7) % 256) as u32;
   assert(cpu_u[0] == (b3 | (b4 << 8u32) | (b5 << 16u32) | (b6 << 24u32)), "the first word is wrong");
-  println!("plain values: {} words, CPU and GPU agree", WORDS);
+  println!("plain values: {} words, {} double words, {} bits, CPU and GPU agree", WORDS, half, WORDS);
   return 0;
 }

@@ -71,6 +71,9 @@ fn last_plus_first(r : Result<ColumnValues, ParseError>, n : i64) -> i64 {
         ColumnValues::Float32Bits(_v) => {
           panic("wrong type");
         }
+        _ => {
+          panic("another type than the test expects");
+        }
       }
     }
     Result<ColumnValues, ParseError>::Err(_e) => {
@@ -131,7 +134,7 @@ fn main(root : Root) -> i32 {
     let g = open_local(&root.files, &path).unwrap();
     let t2 = Instant::now();
     let m = g.map().unwrap();
-    let spans = pages_of(unsafe { m.reader(0u64, len) }.unwrap(), n, 0).unwrap();
+    let spans = pages_of(unsafe { m.reader(0u64, len) }.unwrap(), n, TYPE_INT32, 0).unwrap();
     let ptr : *const u8 = unsafe { m.range_ptr(0u64, len) }.unwrap();
     let view = unsafe { tensor_view_1d(ptr, len as i64) };
     let v = decode_spans(&view, 0u64, &spans, n, TYPE_INT32);

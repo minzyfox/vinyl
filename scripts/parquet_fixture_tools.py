@@ -1,5 +1,6 @@
 """Fixture-only inspection and canonical references, not the Vinyl reader."""
 import json
+import operator
 import struct
 
 import pyarrow as pa
@@ -104,8 +105,8 @@ def inspect_pages(path):
                         or page.get(2) != 0 or page.get(3) != 3 or page.get(4) != 3):
                     raise ValueError('fixture is not plain uncompressed data page V1')
                 count = page[1]
-                if count < 0 or header[3] != count * 4:
-                    raise ValueError('required 32-bit page payload length mismatch')
+                if count < 0 or header[3] != plain_bytes(column.physical_type, count):
+                    raise ValueError('required page payload length mismatch')
                 payload.extend(reader.take(header[3]))
                 pages.append({'offset': offset, 'rows': count})
             if sum(p['rows'] for p in pages) != group.num_rows:
@@ -116,19 +117,51 @@ def inspect_pages(path):
     return groups
 
 
+def plain_bytes(physical_type, count):
+    """The bytes of `count` PLAIN values of a required column."""
+    if physical_type == 'BOOLEAN':
+        return (count + 7) // 8
+    if physical_type in ('INT64', 'DOUBLE'):
+        return count * 8
+    if physical_type in ('INT32', 'FLOAT'):
+        return count * 4
+    raise ValueError(f'unsupported fixture physical type {physical_type}')
+
+
 def column_values(column):
+    """Values as the references write them: integers and booleans as JSON values, FLOAT and
+    DOUBLE as lowercase hex of their bits (8 and 16 digits), so -0 and NaN payloads stay exact."""
     column = column.combine_chunks()
     if column.null_count:
         raise ValueError('initial fixture references require non-null columns')
     if pa.types.is_float32(column.type):
         raw = column.buffers()[1]
-        return [f'{x[0]:08x}' for x in struct.iter_unpack('<I', raw)] if raw else []
-    if pa.types.is_int32(column.type):
+        return [f'{x[0]:08x}' for x in struct.iter_unpack('<I', raw[:len(column) * 4])] if raw else []
+    if pa.types.is_float64(column.type):
+        raw = column.buffers()[1]
+        return [f'{x[0]:016x}' for x in struct.iter_unpack('<Q', raw[:len(column) * 8])] if raw else []
+    if pa.types.is_int32(column.type) or pa.types.is_int64(column.type) or pa.types.is_boolean(column.type):
         return column.to_pylist()
     raise ValueError(f'unsupported reference type {column.type}')
 
 
-def dump_reference(path, columns=None, float_gt_bits=None, int_gt=None):
+OPERATORS = {'Eq': operator.eq, 'Ne': operator.ne, 'Lt': operator.lt, 'Le': operator.le,
+             'Gt': operator.gt, 'Ge': operator.ge}
+
+
+def comparable(value):
+    """A reference value as Python compares it: FLOAT and DOUBLE hex bits as a float, which
+    follows IEEE rules (NaN unordered, -0 == +0); booleans with False < True."""
+    if isinstance(value, str) and len(value) == 8:
+        return struct.unpack('!f', bytes.fromhex(value))[0]
+    if isinstance(value, str) and len(value) == 16:
+        return struct.unpack('!d', bytes.fromhex(value))[0]
+    return value
+
+
+def dump_reference(path, columns=None, float_gt_bits=None, int_gt=None, filter=None):
+    """`filter` is (column, operator name, constant), the constant as `comparable` returns
+    values; `float_gt_bits` and `int_gt` are the older filters on `value` and `id`."""
     file = pq.ParquetFile(path)
     table = file.read(use_threads=False)
     values = {name: column_values(table[name]) for name in table.column_names}
@@ -138,6 +171,9 @@ def dump_reference(path, columns=None, float_gt_bits=None, int_gt=None):
         selected = [i for i in selected if struct.unpack('!f', bytes.fromhex(values['value'][i]))[0] > threshold]
     if int_gt is not None:
         selected = [i for i in selected if values['id'][i] > int_gt]
+    if filter is not None:
+        name, op, constant = filter
+        selected = [i for i in selected if OPERATORS[op](comparable(values[name][i]), constant)]
     projection = table.column_names if columns is None else columns
     schema = []
     for i, field in enumerate(table.schema):
@@ -145,11 +181,14 @@ def dump_reference(path, columns=None, float_gt_bits=None, int_gt=None):
         schema.append({'name': field.name, 'physical_type': physical.physical_type,
                        'required': physical.max_definition_level == 0,
                        'max_repetition_level': physical.max_repetition_level})
-    return {'format': 1, 'float_representation': 'IEEE binary32 hex bits',
+    reference = {'format': 1, 'float_representation': 'IEEE binary32 hex bits',
             'schema': schema, 'source_rows': table.num_rows,
             'row_groups': [file.metadata.row_group(i).num_rows for i in range(file.metadata.num_row_groups)],
             'projection': projection, 'row_ids': selected,
             'columns': {name: [values[name][i] for i in selected] for name in projection}}
+    if any(c['physical_type'] == 'DOUBLE' for c in schema):
+        reference['double_representation'] = 'IEEE binary64 hex bits'
+    return reference
 
 
 def write_json(path, value):

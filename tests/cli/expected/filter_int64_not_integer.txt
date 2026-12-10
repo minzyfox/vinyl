@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/types.parquet --filter big>1.5
+-- stderr
+error: invalid request: the filter's value is not a 64-bit integer, as its INT64 column needs
+-- exit 2

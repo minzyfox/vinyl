@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/types.parquet --filter flag==1
+-- stderr
+error: invalid request: the filter's value is not true or false, as its BOOLEAN column needs
+-- exit 2

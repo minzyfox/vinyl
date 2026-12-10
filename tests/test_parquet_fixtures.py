@@ -60,7 +60,8 @@ class FixtureTests(unittest.TestCase):
 
     def test_actual_pages_and_row_groups(self):
         manifest = json.loads((self.output / 'manifest.json').read_text())
-        groups = manifest['fixtures'][-1]['row_groups']
+        fixtures = {f['file']: f for f in manifest['fixtures']}
+        groups = fixtures['multi_page_groups.parquet']['row_groups']
         self.assertEqual(len(groups), 4)
         for group in groups[:3]:
             for column in group:
@@ -72,8 +73,7 @@ class FixtureTests(unittest.TestCase):
         cases = {Path(c['file']).stem: c for c in manifest['cases']
                  if c['classification'] == 'unsupported'}
         self.assertEqual(set(cases), {'nullable', 'dictionary', 'snappy', 'page_v2',
-                                      'int64', 'double', 'boolean', 'byte_array', 'nested_list',
-                                      'mixed'})
+                                      'byte_array', 'nested_list', 'mixed'})
         for name, case in cases.items():
             file = pq.ParquetFile(self.output / case['file'])
             self.assertGreater(file.read().num_rows, 0, name)
@@ -99,9 +99,28 @@ class FixtureTests(unittest.TestCase):
                 self.assertEqual(PageHeader(path.read_bytes()[start:]).fields()[1], 3)
             else:
                 dtype = file.schema_arrow.field(0).type
-                types = {'int64': pa.int64(), 'double': pa.float64(), 'boolean': pa.bool_(),
-                         'byte_array': pa.binary(), 'nested_list': pa.list_(pa.int32())}
+                types = {'byte_array': pa.binary(), 'nested_list': pa.list_(pa.int32())}
                 self.assertEqual(dtype, types[name])
+
+    def test_types_fixture_has_each_type_and_bit_pages(self):
+        file = pq.ParquetFile(self.output / 'types.parquet')
+        self.assertEqual([file.schema.column(c).physical_type for c in range(5)],
+                         ['INT32', 'INT64', 'FLOAT', 'DOUBLE', 'BOOLEAN'])
+        self.assertTrue(all(file.schema.column(c).max_definition_level == 0 for c in range(5)))
+        groups = inspect_pages(self.output / 'types.parquet')
+        self.assertEqual([sum(p['rows'] for p in g[4]['pages']) for g in groups], [257, 257, 257, 254])
+        # A BOOLEAN page of 10 values takes 2 bytes; the page walk checked each size.
+        self.assertTrue(all(p['rows'] == 10 for g in groups[:3] for p in g[4]['pages'][:-1]))
+        full = dump_reference(self.output / 'types.parquet')
+        self.assertEqual(full['double_representation'], 'IEEE binary64 hex bits')
+        self.assertEqual(full['columns']['big'][:4], [0, -1, 2**63 - 1, -2**63])
+        self.assertEqual(full['columns']['flag'][:4], [True, False, False, True])
+        # NaN is unordered, -0 equals +0, and False < True.
+        ne_zero = dump_reference(self.output / 'types.parquet', ['real'], filter=('real', 'Ne', 0.0))
+        self.assertIn('7ff8000000000001', ne_zero['columns']['real'])
+        self.assertNotIn('8000000000000000', ne_zero['columns']['real'])
+        below_true = dump_reference(self.output / 'types.parquet', ['flag'], filter=('flag', 'Lt', True))
+        self.assertEqual(set(below_true['columns']['flag']), {False})
 
     def test_malformed_cases_are_distinct_from_unsupported(self):
         manifest = json.loads((self.output / 'cases.manifest.json').read_text())

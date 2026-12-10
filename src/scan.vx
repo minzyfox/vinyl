@@ -9,7 +9,7 @@
 //
 // `select` and `filter` only record the request. `plan` checks it: an unknown column, a
 // repeated column or a constant of the wrong type is `InvalidRequest`. A file or a request
-// that milestone 1 cannot read is `Unsupported`. The plan holds byte ranges of column chunks,
+// that Vinyl cannot read is `Unsupported`. The plan holds byte ranges of column chunks,
 // checked against the file, but no page is read here.
 //
 // The plan decodes the filter column first and the other output columns after it, as Polars
@@ -48,11 +48,14 @@ enum CompareOp {
 
 impl Copy for CompareOp {}
 
-// The constant of a comparison. A FLOAT constant keeps its bits, so -0.0 and NaN payloads stay
-// exact.
+// The constant of a comparison. A FLOAT or DOUBLE constant keeps its bits, so -0.0 and NaN
+// payloads stay exact. A BOOLEAN compares as 0 or 1, so false < true.
 enum Constant {
   Int32(i32),
+  Int64(i64),
   Float32Bits(u32),
+  Float64Bits(u64),
+  Boolean(bool),
 }
 
 impl Copy for Constant {}
@@ -61,12 +64,28 @@ pub fn int32(v : i32) -> Constant {
   return Constant::Int32(v);
 }
 
+pub fn int64(v : i64) -> Constant {
+  return Constant::Int64(v);
+}
+
 pub fn float32(v : f32) -> Constant {
   return Constant::Float32Bits(v.to_bits());
 }
 
 pub fn float32_bits(bits : u32) -> Constant {
   return Constant::Float32Bits(bits);
+}
+
+pub fn float64(v : f64) -> Constant {
+  return Constant::Float64Bits(v.to_bits());
+}
+
+pub fn float64_bits(bits : u64) -> Constant {
+  return Constant::Float64Bits(bits);
+}
+
+pub fn boolean(v : bool) -> Constant {
+  return Constant::Boolean(v);
 }
 
 // `column op value`, as the caller wrote it. `plan` resolves the column.
@@ -213,23 +232,38 @@ fn constant_fits(value : Constant, t : i32) -> bool {
     Constant::Int32(_v) => {
       return t == TYPE_INT32;
     }
+    Constant::Int64(_v) => {
+      return t == TYPE_INT64;
+    }
     Constant::Float32Bits(_b) => {
       return t == TYPE_FLOAT;
+    }
+    Constant::Float64Bits(_b) => {
+      return t == TYPE_DOUBLE;
+    }
+    Constant::Boolean(_b) => {
+      return t == TYPE_BOOLEAN;
     }
   }
 }
 
-// True when `engine` decodes and filters columns of physical type `t`. Milestone 1 gives both
-// engines the same scope: required INT32 and FLOAT, PLAIN, uncompressed V1 pages. `check_column`
-// and `check_page` refuse the rest for every engine. This table is where the engines will
-// differ, for example on DOUBLE.
+// The physical types that Vinyl reads, in required columns of PLAIN values.
+fn reads_type(t : i32) -> bool {
+  return t == TYPE_INT32 || t == TYPE_INT64 || t == TYPE_FLOAT || t == TYPE_DOUBLE || t == TYPE_BOOLEAN;
+}
+
+// True when `engine` decodes and filters columns of physical type `t`. Both engines read the
+// same types: required INT32, INT64, FLOAT, DOUBLE and BOOLEAN, PLAIN, in uncompressed V1 pages.
+// The Apple GPU compares DOUBLE values by their bits, as Metal has no `double`.
+// `check_column` and `check_page` refuse the rest for every engine. This table is where the
+// engines will differ, for example on nullable or dictionary columns.
 fn engine_reads(engine : Engine, t : i32) -> bool {
   match engine {
     Engine::Cpu() => {
-      return t == TYPE_INT32 || t == TYPE_FLOAT;
+      return reads_type(t);
     }
     Engine::AppleGpu() => {
-      return t == TYPE_INT32 || t == TYPE_FLOAT;
+      return reads_type(t);
     }
   }
 }
@@ -382,15 +416,35 @@ fn push_hex32(s : &mut String, bits : u32) -> void {
   }
 }
 
+// Append `bits` as 16 lowercase hexadecimal digits, as the fixture references write DOUBLE values.
+fn push_hex64(s : &mut String, bits : u64) -> void {
+  push_hex32(s, (bits >> 32u64) as u32);
+  push_hex32(s, bits as u32);
+}
+
 fn constant_text(value : Constant) -> String {
   match value {
     Constant::Int32(v) => {
+      return v.to_string();
+    }
+    Constant::Int64(v) => {
       return v.to_string();
     }
     Constant::Float32Bits(b) => {
       let mut s = text("float bits ");
       push_hex32(&mut s, b);
       return s;
+    }
+    Constant::Float64Bits(b) => {
+      let mut s = text("double bits ");
+      push_hex64(&mut s, b);
+      return s;
+    }
+    Constant::Boolean(b) => {
+      if b {
+        return text("true");
+      }
+      return text("false");
     }
   }
 }
@@ -529,7 +583,7 @@ impl Scan {
   }
 
   // Check the request, the file and the engine, and plan the work. Reads no page. Only the
-  // columns the scan reads must be ones milestone 1 reads; a file-wide refusal (encryption, a
+  // columns the scan reads must be ones Vinyl reads; a file-wide refusal (encryption, a
   // nested schema) or a contradiction in the metadata refuses every scan.
   pub fn plan(self : &Scan, engine : Engine) -> Result<ScanPlan, ParseError> {
     let m = &self.meta;
@@ -551,7 +605,7 @@ impl Scan {
       if filter_column < 0 {
         return Result<ScanPlan, ParseError>::Err(invalid("filter names a column the file does not have"));
       }
-      // Refuse an unsupported column before its constant: a constant cannot fit an INT64 column.
+      // Refuse an unsupported column before its constant: no constant fits a BYTE_ARRAY column.
       let _readable = check_column(m, filter_column)?;
       let t = match m.schema.get(filter_column + 1).physical_type {
         Option<i32>::Some(t) => {
@@ -700,7 +754,7 @@ impl Scan {
     });
   }
 
-  // The plan as text, for a person. A file or request that milestone 1 cannot read gives the
+  // The plan as text, for a person. A file or request that Vinyl cannot read gives the
   // reason as text, not an error: reporting what is unsupported is what `explain` is for. Other
   // errors (I/O, malformed metadata, a wrong request) are returned.
   pub fn explain(self : &Scan, engine : Engine) -> Result<String, ParseError> {
