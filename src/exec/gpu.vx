@@ -731,27 +731,27 @@ impl DeviceArray {
     }
   }
 
-  // The values in CPU memory.
+  // The values in CPU memory. The GPU reads only required columns, so no value is null.
   pub fn to_host(self : &DeviceArray) -> HostArray {
     match self {
       DeviceArray::Int32(a) => {
         return HostArray::Int32(HostInt32Array {
-          values: transfer(&a.values, Memory::CPU_DRAM), len: a.len
+          values: transfer(&a.values, Memory::CPU_DRAM), len: a.len, validity: all_valid()
         });
       }
       DeviceArray::Int64(a) => {
         return HostArray::Int64(HostInt64Array {
-          values: transfer(&a.values, Memory::CPU_DRAM), len: a.len
+          values: transfer(&a.values, Memory::CPU_DRAM), len: a.len, validity: all_valid()
         });
       }
       DeviceArray::Float32(a) => {
         return HostArray::Float32(HostFloat32Array {
-          values: transfer(&a.values, Memory::CPU_DRAM), len: a.len
+          values: transfer(&a.values, Memory::CPU_DRAM), len: a.len, validity: all_valid()
         });
       }
       DeviceArray::Float64(a) => {
         return HostArray::Float64(HostFloat64Array {
-          values: transfer(&a.values, Memory::CPU_DRAM), len: a.len
+          values: transfer(&a.values, Memory::CPU_DRAM), len: a.len, validity: all_valid()
         });
       }
       DeviceArray::Boolean(a) => {
@@ -764,7 +764,7 @@ impl DeviceArray {
           b += 1;
         }
         return HostArray::Boolean(HostBooleanArray {
-          bits: bits, len: a.len
+          bits: bits, len: a.len, validity: all_valid()
         });
       }
     }

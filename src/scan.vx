@@ -130,6 +130,8 @@ struct PlannedColumn {
   // The column's position among the file's columns, and in each row group's chunks.
   column : i32,
   physical_type : i32,
+  // True for an optional column, whose rows may be null (maximum definition level 1).
+  nullable : bool,
   role : ColumnRole,
 }
 
@@ -247,16 +249,16 @@ fn constant_fits(value : Constant, t : i32) -> bool {
   }
 }
 
-// The physical types that Vinyl reads, in required columns of PLAIN values.
+// The physical types that Vinyl reads, in flat columns of PLAIN values.
 fn reads_type(t : i32) -> bool {
   return t == TYPE_INT32 || t == TYPE_INT64 || t == TYPE_FLOAT || t == TYPE_DOUBLE || t == TYPE_BOOLEAN;
 }
 
 // True when `engine` decodes and filters columns of physical type `t`. Both engines read the
-// same types: required INT32, INT64, FLOAT, DOUBLE and BOOLEAN, PLAIN, in uncompressed V1 pages.
+// same types: INT32, INT64, FLOAT, DOUBLE and BOOLEAN, PLAIN, in uncompressed V1 pages.
 // The Apple GPU compares DOUBLE values by their bits, as Metal has no `double`.
-// `check_column` and `check_page` refuse the rest for every engine. This table is where the
-// engines will differ, for example on nullable or dictionary columns.
+// `check_column` and `check_page` refuse the rest for every engine. This table and
+// `engine_reads_nulls` are where the engines differ.
 fn engine_reads(engine : Engine, t : i32) -> bool {
   match engine {
     Engine::Cpu() => {
@@ -264,6 +266,19 @@ fn engine_reads(engine : Engine, t : i32) -> bool {
     }
     Engine::AppleGpu() => {
       return reads_type(t);
+    }
+  }
+}
+
+// True when `engine` reads optional columns. The Apple GPU does not decode definition levels
+// yet, so a forced GPU scan of an optional column is refused, never run on the CPU.
+fn engine_reads_nulls(engine : Engine) -> bool {
+  match engine {
+    Engine::Cpu() => {
+      return true;
+    }
+    Engine::AppleGpu() => {
+      return false;
     }
   }
 }
@@ -466,7 +481,7 @@ impl Scan {
   }
 
   // The leaf columns of a flat schema, from the footer alone. It works for files that `plan`
-  // refuses, such as one with INT64 or optional columns, so they can still be inspected. A
+  // refuses, such as one with BYTE_ARRAY or compressed columns, so they can still be inspected. A
   // nested schema is `Unsupported`.
   pub fn schema(self : &Scan) -> Result<Schema, ParseError> {
     let n = self.meta.schema.len();
@@ -650,6 +665,19 @@ impl Scan {
         parse_error(ErrorKind::Unsupported, e.offset, "the engine does not read this column's type")
         );
       }
+      let nullable = match e.repetition {
+        Option<i32>::Some(r) => {
+          r == REPETITION_OPTIONAL
+        }
+        Option<i32>::None() => {
+          false
+        }
+      };
+      if nullable && !engine_reads_nulls(engine) {
+        return Result<ScanPlan, ParseError>::Err(
+        parse_error(ErrorKind::Unsupported, e.offset, "the Apple GPU does not read optional columns yet")
+        );
+      }
       let mut is_output = false;
       let mut j : i32 = 0;
       while j < outputs.len() {
@@ -666,7 +694,7 @@ impl Scan {
         ColumnRole::FilterOnly
       };
       let _pushed = columns.push(PlannedColumn {
-        name: name_string(e.name, e.offset)?, column: c, physical_type: t, role: role
+        name: name_string(e.name, e.offset)?, column: c, physical_type: t, nullable: nullable, role: role
       });
       i += 1;
     }
@@ -722,7 +750,7 @@ impl Scan {
         }
         if cm.num_values != rg.num_rows {
           return Result<ScanPlan, ParseError>::Err(
-          parse_error(ErrorKind::Malformed, chunk.offset, "a required column chunk's num_values is not its row group's num_rows")
+          parse_error(ErrorKind::Malformed, chunk.offset, "a flat column chunk's num_values is not its row group's num_rows")
           );
         }
         let _pushed = chunks.push(ChunkRange {
@@ -797,7 +825,7 @@ impl ScanPlan {
       let mut name = String::new();
       name.push_str(&c.name);
       let _pushed = columns.push(PlannedColumn {
-        name: name, column: c.column, physical_type: c.physical_type, role: c.role
+        name: name, column: c.column, physical_type: c.physical_type, nullable: c.nullable, role: c.role
       });
       i += 1;
     }
@@ -884,6 +912,9 @@ impl ScanPlan {
       s.push_str(&c.name);
       s.push_ascii(32u8);
       s.push_str(&text(type_name(c.physical_type)));
+      if c.nullable {
+        s.push_str(&text(" optional"));
+      }
       s.push_str(&text(": "));
       s.push_str(&text(role_name(c.role)));
       s.push_ascii(10u8);

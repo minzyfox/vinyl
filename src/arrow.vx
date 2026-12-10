@@ -4,41 +4,71 @@
 // back, and its length. A FLOAT or DOUBLE column keeps the bits of each value, so a `u32` or `u64`
 // buffer has the same bytes as Arrow's float32 or float64 buffer. A BOOLEAN column is Arrow's
 // bitmap: one bit for each value, value `i` in bit `i % 8` of byte `i / 8`, and the bits after
-// the last value 0. Validity bitmaps come with nullable columns (milestone 2), and offsets
-// with strings (milestone 4). Their layout functions will be written here once, generic over the
-// memory of the tensor.
+// the last value 0. An optional column adds Arrow's validity bitmap, in the same bit order: bit
+// `i` is 1 when value `i` is there and 0 when it is null. A null's slot in the values holds 0.
+// When no value is null the bitmap is left out (0 bytes), as Arrow allows. Offsets come with
+// strings (milestone 4).
 //
 // Names carry the `Host` prefix: device arrays live in the GPU driver, and a name that two
 // imported modules declare is unusable (docs/FRICTION.md, F15).
 import std::string;
 import std::vec;
 
+// Which values of an array are there. `bits` is a bitmap of the array's length, or empty when
+// `null_count` is 0.
+struct Validity {
+  bits : Tensor<u8, [?]>,
+  null_count : i32,
+}
+
+// The validity of an array with no nulls.
+pub fn all_valid() -> Validity {
+  return Validity {
+    bits: Tensor<u8, [?]>::new([0]), null_count: 0
+  };
+}
+
+impl Validity {
+  // True when value `i` of the array is there. `i` is inside the array.
+  pub fn is_valid(self : &Validity, i : i32) -> bool {
+    if self.null_count == 0 {
+      return true;
+    }
+    return ((self.bits[i / 8] >> ((i % 8) as u8)) & 1u8) != 0u8;
+  }
+}
+
 struct HostInt32Array {
   values : Tensor<i32, [?]>,
   len : i32,
+  validity : Validity,
 }
 
 // The bits of each FLOAT value.
 struct HostFloat32Array {
   values : Tensor<u32, [?]>,
   len : i32,
+  validity : Validity,
 }
 
 struct HostInt64Array {
   values : Tensor<i64, [?]>,
   len : i32,
+  validity : Validity,
 }
 
 // The bits of each DOUBLE value.
 struct HostFloat64Array {
   values : Tensor<u64, [?]>,
   len : i32,
+  validity : Validity,
 }
 
 // `len` values in a bitmap of `(len + 7) / 8` bytes.
 struct HostBooleanArray {
   bits : Tensor<u8, [?]>,
   len : i32,
+  validity : Validity,
 }
 
 enum HostArray {
@@ -67,7 +97,7 @@ pub fn host_int32_array(v : &Vec<i32>) -> HostInt32Array {
     i += 1;
   }
   return HostInt32Array {
-    values: values, len: n
+    values: values, len: n, validity: all_valid()
   };
 }
 
@@ -80,7 +110,7 @@ pub fn host_float32_array(v : &Vec<u32>) -> HostFloat32Array {
     i += 1;
   }
   return HostFloat32Array {
-    values: values, len: n
+    values: values, len: n, validity: all_valid()
   };
 }
 
@@ -93,7 +123,7 @@ pub fn host_int64_array(v : &Vec<i64>) -> HostInt64Array {
     i += 1;
   }
   return HostInt64Array {
-    values: values, len: n
+    values: values, len: n, validity: all_valid()
   };
 }
 
@@ -106,7 +136,7 @@ pub fn host_float64_array(v : &Vec<u64>) -> HostFloat64Array {
     i += 1;
   }
   return HostFloat64Array {
-    values: values, len: n
+    values: values, len: n, validity: all_valid()
   };
 }
 
@@ -133,7 +163,7 @@ pub fn host_boolean_array(v : &Vec<u8>) -> HostBooleanArray {
     b += 1;
   }
   return HostBooleanArray {
-    bits: bits, len: n
+    bits: bits, len: n, validity: all_valid()
   };
 }
 
@@ -146,6 +176,49 @@ impl HostBooleanArray {
 }
 
 impl HostArray {
+  pub fn null_count(self : &HostArray) -> i32 {
+    match self {
+      HostArray::Int32(a) => {
+        return a.validity.null_count;
+      }
+      HostArray::Int64(a) => {
+        return a.validity.null_count;
+      }
+      HostArray::Float32(a) => {
+        return a.validity.null_count;
+      }
+      HostArray::Float64(a) => {
+        return a.validity.null_count;
+      }
+      HostArray::Boolean(a) => {
+        return a.validity.null_count;
+      }
+    }
+  }
+
+  // True when value `i`, which is below `len`, is there. (A `match` binds the array by value, so
+  // this matches each kind instead of returning a reference to its validity.)
+  pub fn is_valid(self : &HostArray, i : i32) -> bool {
+    assert(i >= 0 && i < self.len(), "HostArray::is_valid: no such value");
+    match self {
+      HostArray::Int32(a) => {
+        return a.validity.is_valid(i);
+      }
+      HostArray::Int64(a) => {
+        return a.validity.is_valid(i);
+      }
+      HostArray::Float32(a) => {
+        return a.validity.is_valid(i);
+      }
+      HostArray::Float64(a) => {
+        return a.validity.is_valid(i);
+      }
+      HostArray::Boolean(a) => {
+        return a.validity.is_valid(i);
+      }
+    }
+  }
+
   pub fn len(self : &HostArray) -> i32 {
     match self {
       HostArray::Int32(a) => {

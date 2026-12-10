@@ -134,10 +134,11 @@ fn main(root : Root) -> i32 {
     let g = open_local(&root.files, &path).unwrap();
     let t2 = Instant::now();
     let m = g.map().unwrap();
-    let spans = pages_of(unsafe { m.reader(0u64, len) }.unwrap(), n, TYPE_INT32, 0).unwrap();
+    let spans = pages_of(unsafe { m.reader(0u64, len) }.unwrap(), n, TYPE_INT32, false, 0).unwrap();
     let ptr : *const u8 = unsafe { m.range_ptr(0u64, len) }.unwrap();
     let view = unsafe { tensor_view_1d(ptr, len as i64) };
-    let v = decode_spans(&view, 0u64, &spans, n, TYPE_INT32);
+    let d = decode_spans(&view, 0u64, &spans, n, TYPE_INT32, false);
+    let v = d.values;
     let _m = map_ms.push(ms(t2));
     sum_map = last_plus_first(Result<ColumnValues, ParseError>::Ok(v), n);
     run += 1;

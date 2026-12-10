@@ -20,7 +20,7 @@ Apple GPU path comes next.
 
 | In | Out (refused before any page is read) |
 |---|---|
-| Required flat `INT32`, `INT64`, `FLOAT`, `DOUBLE` and `BOOLEAN` columns | Optional and repeated columns, other types |
+| Flat `INT32`, `INT64`, `FLOAT`, `DOUBLE` and `BOOLEAN` columns, required or optional (CPU) | Repeated columns, other types; optional columns on the Apple GPU |
 | `PLAIN` values in V1 data pages | Dictionary pages, V2 pages, other encodings |
 | `UNCOMPRESSED` chunks | Every codec |
 | Many pages per chunk, many row groups | Nested schemas, encryption |
@@ -43,6 +43,9 @@ flowchart LR
 ```
 
 A required column has no levels, so row `i` of a row group is value `i` of every chunk in it.
+An optional column's chunk is decoded to one entry for each row too, with 0 in a null row's
+slot, and a byte for each row that says whether it has a value (see "Optional columns" below),
+so the same row numbers select it.
 The filter column's row numbers select rows in all the other columns. The work goes one column
 at a time, so only one decoded chunk is in memory at once. The pages were walked and checked
 before the first decode, into the work list (src/file/work.vx); each chunk is read through a tensor
@@ -59,6 +62,50 @@ HostBatch     = { names: Vec<String>, arrays: Vec<HostArray> (in output order), 
 
 A host array is a `Tensor<_, [?]>` in CPU memory and its length. A FLOAT array holds the bits,
 the same bytes as Arrow's float32 buffer.
+
+## Optional columns (alpha step A3)
+
+A flat optional column has a maximum definition level of 1. Each V1 data page of it starts with
+its definition levels, before its values:
+
+```text
+body = levels_len : u32 LE
+       levels     : levels_len bytes, RLE/bit-packed hybrid, bit width 1, one level per row
+       values     : PLAIN, one for each level of 1
+```
+
+`num_values` in the page header counts the levels, that is the rows. The hybrid decoder is
+[src/values/hybrid.vx](../src/values/hybrid.vx): `next_run` reads one run header (an RLE run of
+one value repeated, or a bit-packed run of groups of 8 values), and `read_levels` reads a page's
+levels, counts the ones of 1, and writes a byte for each row when asked. It is written for bit
+widths 0 to 32, so dictionary indexes (A4) reuse it. It refuses, with a file offset: a header
+that runs past the stream or does not fit in 32 bits, a run of no values (as Arrow C++ does), an
+RLE value that runs past the stream or does not fit its bit width, a level above the maximum,
+the bytes of wanted bit-packed values past the stream, and a stream that ends before its rows.
+The padding values of the last bit-packed run, and its missing padding bytes, are accepted.
+
+The page walk (`pages_of`) reads the levels once to count the values, since a page's size must
+be `4 + levels_len + plain_bytes(type, present)`. It refuses definition levels that are not
+`RLE` (the deprecated `BIT_PACKED`) as `Unsupported`, a body shorter than 4 bytes as
+`Truncated`, and a `levels_len` past the page as `BadLength`. An optional page of no rows may
+have no bytes at all. Each `PageSpan` records where the levels and values are and how many
+values are present. `decode_spans` reads the levels again into one byte for each row, reads the
+present values to the front of the page's rows, and moves them from the last back to their rows
+(`spread`), writing 0 in each null row.
+
+The CPU driver selects rows by value, then drops the null rows from the selection
+(`drop_nulls`), so a null never matches, also for `!=`. An output column that is optional gets
+an Arrow validity bitmap, placed with the same selection as its values, and the null count; a
+column with no nulls in the output leaves the bitmap out. The filter column's own output has no
+nulls, as no null passes.
+
+The tests: tests/vx/hybrid.vx round-trips random streams from an encoder of its own at every
+bit width, and checks each refusal; tests/vx/decode.vx decodes hand-built optional pages and
+checks each refusal of the walk; `fixtures/generated/nullable.parquet` (pinned pyarrow, one
+optional column of each type with its own pattern of nulls, an all-null column, and both kinds
+of run) has 9 reference queries in tests/vx/collect_reference.vx, with nulls; and the corpus
+file `int32_with_null_pages.parquet`, written by parquet-mr, reads its 1000 rows and 275 nulls
+as pyarrow does.
 
 ## Step 1: decode one chunk
 

@@ -1,0 +1,396 @@
+// Checks the RLE / bit-packed hybrid decoder (src/values/hybrid.vx) with property tests and hand-made
+// streams.
+//
+// The property tests encode random values with an encoder written here, independent of the
+// decoder: random mixes of RLE runs and bit-packed runs, at every bit width from 0 to 32, with
+// the stream placed at an odd byte of a larger buffer. They decode the stream again and compare
+// every value. Some streams stop inside their last bit-packed run, with its padding bytes cut
+// off, as a writer may leave them. The definition-level reader gets the same treatment for
+// maximum levels 1, 2 and 3. Then each refusal of the decoder is checked with its kind and file
+// offset. The generator is a fixed xorshift, so a failure repeats. Run with scripts/test-vx.sh.
+// It prints "hybrid: ok".
+import core::ptr;
+import core::convert;
+import core::option;
+import core::result;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::values::hybrid;
+
+const TRUNCATED : i32 = 2;
+const MALFORMED : i32 = 5;
+
+// The file offset of byte 0 of every buffer, and the byte where each stream starts.
+const BASE : u64 = 5000u64;
+const AT : i64 = 3i64;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+struct Rng {
+  state : u64,
+}
+
+impl Rng {
+  fn next(self : &mut Rng) -> u64 {
+    let mut x = self.state;
+    x = x ^ (x << 13u64);
+    x = x ^ (x >> 7u64);
+    x = x ^ (x << 17u64);
+    self.state = x;
+    return x;
+  }
+
+  // A number in 0 .. n.
+  fn below(self : &mut Rng, n : u64) -> u64 {
+    return self.next() % n;
+  }
+}
+
+fn mask(width : u32) -> u64 {
+  if width == 0u32 {
+    return 0u64;
+  }
+  if width >= 32u32 {
+    return 0xFFFF_FFFFu64;
+  }
+  return (1u64 << u64::from(width)) - 1u64;
+}
+
+fn push_varint(v : &mut Vec<u8>, value : u64) -> void {
+  let mut x = value;
+  while x >= 128u64 {
+    let _pushed = v.push(((x & 127u64) as u8) | 128u8);
+    x = x >> 7u64;
+  }
+  let _pushed = v.push(x as u8);
+}
+
+// An RLE run of `count` copies of `value`.
+fn push_rle(v : &mut Vec<u8>, width : u32, count : u64, value : u32) -> void {
+  push_varint(v, count << 1u64);
+  let mut j : u32 = 0u32;
+  while j * 8u32 < width {
+    let _pushed = v.push(((value >> (j * 8u32)) & 255u32) as u8);
+    j += 1u32;
+  }
+}
+
+// A bit-packed run of the values `vals[from .. from + 8 * groups)`, which must exist: the bits
+// of each value, least significant first, one after another from bit 0 of the first byte.
+fn push_packed(v : &mut Vec<u8>, width : u32, vals : &Vec<u32>, from : i32, groups : i32) -> void {
+  push_varint(v, ((groups as u64) << 1u64) | 1u64);
+  let mut acc : u64 = 0u64;
+  let mut bits : u64 = 0u64;
+  let mut i : i32 = 0;
+  while i < groups * 8 {
+    acc = acc | (u64::from(vals.get(from + i)) << bits);
+    bits += u64::from(width);
+    while bits >= 8u64 {
+      let _pushed = v.push((acc & 255u64) as u8);
+      acc = acc >> 8u64;
+      bits -= 8u64;
+    }
+    i += 1;
+  }
+  // 8 values of any width fill whole bytes.
+  check(bits == 0u64, "push_packed: a group did not end on a byte");
+}
+
+// Random values below `limit` (at most 2^32) in random runs, encoded after `AT` junk bytes.
+// `vals` gets every value the stream holds, padding included; `n` is how many to decode.
+struct Encoded {
+  bytes : Vec<u8>,
+  vals : Vec<u32>,
+  n : i64,
+  len : i64,
+}
+
+fn encode_random(rng : &mut Rng, width : u32, limit : u64) -> Encoded {
+  let mut bytes = Vec<u8>::new();
+  let mut j : i64 = 0i64;
+  while j < AT {
+    let _pushed = bytes.push(0xEEu8);
+    j += 1i64;
+  }
+  let mut vals = Vec<u32>::new();
+  let runs = 1u64 + rng.below(12u64);
+  let mut n : i64 = 0i64;
+  let mut r : u64 = 0u64;
+  while r < runs {
+    if rng.below(2u64) == 0u64 {
+      // Sometimes a long run, so a header takes more than one byte.
+      let count = if rng.below(8u64) == 0u64 { 100u64 + rng.below(400u64) } else { 1u64 + rng.below(20u64) };
+      let value = (rng.next() % limit) as u32;
+      push_rle(&mut bytes, width, count, value);
+      let mut k : u64 = 0u64;
+      while k < count {
+        let _pushed = vals.push(value);
+        k += 1u64;
+      }
+      n += count as i64;
+    } else {
+      let groups = 1 + rng.below(4u64) as i32;
+      let from = vals.len();
+      let mut k : i32 = 0;
+      while k < groups * 8 {
+        let _pushed = vals.push((rng.next() % limit) as u32);
+        k += 1;
+      }
+      push_packed(&mut bytes, width, &vals, from, groups);
+      n += i64::from(groups * 8);
+      // A last run whose padding is not wanted: stop 1 to 7 values short of its end, and cut
+      // the bytes that only those values use.
+      if r + 1u64 == runs && rng.below(2u64) == 0u64 {
+        let pad = 1i64 + rng.below(7u64) as i64;
+        n -= pad;
+        let used = ((n - i64::from(from)) * i64::from(width) + 7i64) / 8i64;
+        let have = i64::from(groups) * i64::from(width);
+        bytes.truncate(bytes.len() - ((have - used) as i32));
+      }
+    }
+    r += 1u64;
+  }
+  let len = i64::from(bytes.len()) - AT;
+  // Junk after the stream, which the decoder must not read as part of it.
+  let _after = bytes.push(0xFFu8);
+  return Encoded {
+    bytes: bytes, vals: vals, n: n, len: len
+  };
+}
+
+// The first `n` values of the stream, through `next_run` and `unpacked_at`: the loop that a
+// dictionary index decoder runs.
+fn decode_values(bytes : &Tensor<u8, [?]>, at : i64, len : i64, width : u32, n : i64) -> Result<Vec<u32>, ParseError> {
+  let mut s = hybrid_stream(at, len, BASE, width);
+  let mut out = Vec<u32>::new();
+  let mut done : i64 = 0i64;
+  while done < n {
+    let run = s.next_run(bytes, n - done)?;
+    let take = if run.count < n - done { run.count } else { n - done };
+    let mut i : i64 = 0i64;
+    while i < take {
+      let v = if run.packed { unpacked_at(bytes, run.at, i, width) } else { run.value };
+      let _pushed = out.push(v);
+      i += 1i64;
+    }
+    done += take;
+  }
+  return Result<Vec<u32>, ParseError>::Ok(out);
+}
+
+fn values_round_trip(rng : &mut Rng) -> void {
+  let mut width : u32 = 0u32;
+  while width <= 32u32 {
+    let mut trial : i32 = 0;
+    while trial < 40 {
+      let e = encode_random(rng, width, mask(width) + 1u64);
+      let b = unsafe { tensor_view_1d(e.bytes.as_mut_ptr() as *const u8, i64::from(e.bytes.len())) };
+      match decode_values(&b, AT, e.len, width, e.n) {
+        Result<Vec<u32>, ParseError>::Ok(got) => {
+          check(i64::from(got.len()) == e.n, "a round trip gave a wrong number of values");
+          let mut i : i32 = 0;
+          while i < got.len() {
+            if got.get(i) != e.vals.get(i) {
+              println!("width {} trial {} value {}: {} != {}", width, trial, i, got.get(i), e.vals.get(i));
+              panic("a round trip changed a value");
+            }
+            i += 1;
+          }
+        }
+        Result<Vec<u32>, ParseError>::Err(_e) => {
+          println!("width {} trial {}", width, trial);
+          panic("a valid stream was refused");
+        }
+      }
+      trial += 1;
+    }
+    width += 1u32;
+  }
+}
+
+fn levels_round_trip(rng : &mut Rng) -> void {
+  let mut max : u32 = 1u32;
+  while max <= 3u32 {
+    let width = bit_width(max);
+    let mut trial : i32 = 0;
+    while trial < 100 {
+      let e = encode_random(rng, width, u64::from(max) + 1u64);
+      let b = unsafe { tensor_view_1d(e.bytes.as_mut_ptr() as *const u8, i64::from(e.bytes.len())) };
+      // Write after 5 bytes that must stay untouched.
+      let mut out = Vec<u8>::new();
+      let mut k : i64 = 0i64;
+      while k < e.n + 5i64 {
+        let _pushed = out.push(7u8);
+        k += 1i64;
+      }
+      let mut want_present : i64 = 0i64;
+      let mut i : i32 = 0;
+      while i64::from(i) < e.n {
+        if e.vals.get(i) == max {
+          want_present += 1i64;
+        }
+        i += 1;
+      }
+      let mut none = Vec<u8>::new();
+      match read_levels(&b, BASE, AT, e.len, e.n, max, false, &mut none, 0) {
+        Result<i64, ParseError>::Ok(p) => {
+          check(p == want_present, "counting levels gave a wrong number present");
+        }
+        Result<i64, ParseError>::Err(_e) => {
+          panic("counting refused valid levels");
+        }
+      }
+      match read_levels(&b, BASE, AT, e.len, e.n, max, true, &mut out, 5) {
+        Result<i64, ParseError>::Ok(p) => {
+          check(p == want_present, "reading levels gave a wrong number present");
+        }
+        Result<i64, ParseError>::Err(_e) => {
+          panic("reading refused valid levels");
+        }
+      }
+      k = 0i64;
+      while k < 5i64 {
+        check(out.get(k as i32) == 7u8, "reading levels wrote before its first byte");
+        k += 1i64;
+      }
+      i = 0;
+      while i64::from(i) < e.n {
+        let want : u8 = if e.vals.get(i) == max { 1u8 } else { 0u8 };
+        check(out.get(5 + i) == want, "reading levels wrote a wrong presence");
+        i += 1;
+      }
+      trial += 1;
+    }
+    max += 1u32;
+  }
+}
+
+fn bytes_of(a : u8, b : u8, c : u8, d : u8, e : u8, f : u8, count : i32) -> Vec<u8> {
+  let mut v = Vec<u8>::new();
+  let _a = v.push(a);
+  let _b = v.push(b);
+  let _c = v.push(c);
+  let _d = v.push(d);
+  let _e = v.push(e);
+  let _f = v.push(f);
+  v.truncate(count);
+  return v;
+}
+
+// `decode_values` over all of `v` from byte 0 fails with `kind` at file offset `BASE + at`.
+fn refused(v : &Vec<u8>, width : u32, n : i64, kind : i32, at : u64, what : *const i8) -> void {
+  let b = unsafe { tensor_view_1d(v.as_mut_ptr() as *const u8, i64::from(v.len())) };
+  match decode_values(&b, 0i64, i64::from(v.len()), width, n) {
+    Result<Vec<u32>, ParseError>::Ok(_got) => {
+      panic(what);
+    }
+    Result<Vec<u32>, ParseError>::Err(e) => {
+      let wrong = error_kind_code(e.kind) != kind || e.offset != BASE + at;
+      if wrong {
+        println!("{}: kind {} at {}", unsafe { String::from_c_str(what) }, error_kind_code(e.kind), e.offset);
+      }
+      check(!wrong, what);
+    }
+  }
+}
+
+fn accepted(v : &Vec<u8>, width : u32, n : i64, what : *const i8) -> Vec<u32> {
+  let b = unsafe { tensor_view_1d(v.as_mut_ptr() as *const u8, i64::from(v.len())) };
+  match decode_values(&b, 0i64, i64::from(v.len()), width, n) {
+    Result<Vec<u32>, ParseError>::Ok(got) => {
+      return got;
+    }
+    Result<Vec<u32>, ParseError>::Err(_e) => {
+      panic(what);
+    }
+  }
+}
+
+fn refusals() -> void {
+  // An empty stream, and one that ends after a run.
+  refused(&Vec<u8>::new(), 1u32, 1i64, TRUNCATED, 0u64, "an empty stream");
+  refused(&bytes_of(0x04u8, 0x01u8, 0u8, 0u8, 0u8, 0u8, 2), 1u32, 3i64, TRUNCATED, 2u64,
+  "a stream that ends before its values");
+  // A header whose continuation bit runs off the stream, and one of 5 bytes that still goes on.
+  refused(&bytes_of(0x80u8, 0x80u8, 0u8, 0u8, 0u8, 0u8, 2), 1u32, 1i64, TRUNCATED, 0u64,
+  "a header past the stream");
+  refused(&bytes_of(0x82u8, 0x80u8, 0x80u8, 0x80u8, 0x80u8, 0x01u8, 6), 1u32, 1i64, MALFORMED, 0u64,
+  "a header of more than 5 bytes");
+  // 5 bytes that end, but hold a value of 2^32 or more.
+  refused(&bytes_of(0x82u8, 0x80u8, 0x80u8, 0x80u8, 0x10u8, 0x00u8, 6), 1u32, 1i64, MALFORMED, 0u64,
+  "a header above 2^32");
+  // Runs of no values.
+  refused(&bytes_of(0x00u8, 0x01u8, 0u8, 0u8, 0u8, 0u8, 2), 1u32, 1i64, MALFORMED, 0u64,
+  "an RLE run of no values");
+  refused(&bytes_of(0x01u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1), 1u32, 1i64, MALFORMED, 0u64,
+  "a bit-packed run of no groups");
+  // An RLE value cut short (width 9 takes 2 bytes), and one too wide for its width.
+  refused(&bytes_of(0x02u8, 0x01u8, 0u8, 0u8, 0u8, 0u8, 2), 9u32, 1i64, TRUNCATED, 1u64,
+  "an RLE value past the stream");
+  refused(&bytes_of(0x02u8, 0x02u8, 0u8, 0u8, 0u8, 0u8, 2), 1u32, 1i64, MALFORMED, 1u64,
+  "an RLE value too wide for width 1");
+  // At width 0 an RLE run has no value bytes, so the stream ends right after its header.
+  refused(&bytes_of(0x02u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1), 0u32, 2i64, TRUNCATED, 1u64,
+  "a width-0 stream that ends before its values");
+  // A bit-packed run of one group of width 3 needs 3 bytes; 2 hold only 5 values.
+  refused(&bytes_of(0x03u8, 0xFFu8, 0xFFu8, 0u8, 0u8, 0u8, 3), 3u32, 6i64, TRUNCATED, 1u64,
+  "a bit-packed run shorter than the values wanted");
+  let five = accepted(&bytes_of(0x03u8, 0xFFu8, 0xFFu8, 0u8, 0u8, 0u8, 3), 3u32, 5i64,
+  "a bit-packed run cut after the values wanted");
+  check(five.len() == 5 && five.get(0) == 7u32 && five.get(4) == 7u32, "five values of 7");
+  // Width 0: an RLE run has no value bytes, and a bit-packed run no bytes at all.
+  let zeros = accepted(&bytes_of(0x06u8, 0x03u8, 0u8, 0u8, 0u8, 0u8, 2), 0u32, 11i64,
+  "width-0 runs");
+  check(zeros.len() == 11 && zeros.get(10) == 0u32, "eleven zeros");
+  // Width 32: the top bit of a packed value survives.
+  let mut wide = bytes_of(0x03u8, 0x78u8, 0x56u8, 0x34u8, 0x92u8, 0u8, 5);
+  let mut k : i32 = 0;
+  while k < 28 {
+    let _pushed = wide.push(0u8);
+    k += 1;
+  }
+  let top = accepted(&wide, 32u32, 8i64, "a width-32 group");
+  check(top.get(0) == 0x9234_5678u32 && top.get(7) == 0u32, "a width-32 value");
+
+  // Levels: width 2 holds 3, which is above a maximum of 2, in an RLE run and in a packed one.
+  let mut none = Vec<u8>::new();
+  let high = bytes_of(0x02u8, 0x03u8, 0u8, 0u8, 0u8, 0u8, 2);
+  let hb = unsafe { tensor_view_1d(high.as_mut_ptr() as *const u8, i64::from(high.len())) };
+  match read_levels(&hb, BASE, 0i64, 2i64, 1i64, 2u32, false, &mut none, 0) {
+    Result<i64, ParseError>::Ok(_p) => {
+      panic("an RLE level above the maximum");
+    }
+    Result<i64, ParseError>::Err(e) => {
+      check(error_kind_code(e.kind) == MALFORMED && e.offset == BASE + 1u64, "an RLE level above the maximum");
+    }
+  }
+  // One group of width 2: levels 2, 2, 2, 2, then 2, 3 in the second byte.
+  let packed = bytes_of(0x03u8, 0xAAu8, 0xEAu8, 0u8, 0u8, 0u8, 3);
+  let pb = unsafe { tensor_view_1d(packed.as_mut_ptr() as *const u8, i64::from(packed.len())) };
+  match read_levels(&pb, BASE, 0i64, 3i64, 8i64, 2u32, false, &mut none, 0) {
+    Result<i64, ParseError>::Ok(_p) => {
+      panic("a packed level above the maximum");
+    }
+    Result<i64, ParseError>::Err(e) => {
+      check(error_kind_code(e.kind) == MALFORMED && e.offset == BASE + 2u64, "a packed level above the maximum");
+    }
+  }
+}
+
+fn main() -> i32 {
+  check(bit_width(0u32) == 0u32 && bit_width(1u32) == 1u32 && bit_width(2u32) == 2u32, "bit_width of small values");
+  check(bit_width(3u32) == 2u32 && bit_width(4u32) == 3u32 && bit_width(0xFFFF_FFFFu32) == 32u32, "bit_width");
+  let mut rng = Rng {
+    state: 0x9E37_79B9_7F4A_7C15u64
+  };
+  values_round_trip(&mut rng);
+  levels_round_trip(&mut rng);
+  refusals();
+  println!("hybrid: ok");
+  return 0;
+}

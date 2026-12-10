@@ -35,7 +35,7 @@ pub fn work_list(plan : ScanPlan, file : &MappedFile) -> Result<WorkList, ParseE
       let range = plan.row_groups.get_ref(g).chunks.get(c);
       // `file` outlives `r`, which is used only in this iteration.
       let r = unsafe { file.reader(range.offset, range.len) }?;
-      let spans = pages_of(r, range.num_values, t, column)?;
+      let spans = pages_of(r, range.num_values, t, plan.columns.get_ref(c).nullable, column)?;
       let _pushed = groups.push(spans);
       g += 1;
     }

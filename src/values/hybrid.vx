@@ -1,0 +1,219 @@
+// The RLE / bit-packed hybrid encoding of Parquet, which the format calls `RLE`.
+//
+// Definition levels use it (alpha step A3), and dictionary indexes will (A4). A stream is a
+// sequence of runs, each starting with a ULEB128 header:
+//
+//   header & 1 == 0: an RLE run of `header >> 1` copies of one value, stored in
+//                    ceil(width / 8) little-endian bytes;
+//   header & 1 == 1: a bit-packed run of `header >> 1` groups of 8 values, `width` bits each,
+//                    packed from the least significant bit of the first byte.
+//
+// A reader wants `n` values from the stream and stops there: the last bit-packed run may hold
+// padding values past `n`, and its padding bytes may be missing, as long as the bytes of the
+// values wanted are there. Everything else that could make a read leave the stream is refused:
+// a header that runs past the stream or does not fit in 32 bits, a run of no values, an RLE
+// value that runs past the stream or does not fit in `width` bits, a bit-packed run whose wanted
+// values run past the stream, and a stream that ends before `n` values. Arrow C++ refuses runs
+// of no values too.
+//
+// The functions read a tensor in CPU memory, and check every index against the stream's end
+// before they read it. A stream is `bytes[at .. at + len)`, and `base` is the file offset of
+// `bytes[0]`, so errors report file offsets.
+import core::result;
+import std::vec;
+import vinyl::error;
+
+// The bits needed to store values up to `max`: 0 for 0, 1 for 1, 2 for 2 and 3, and so on.
+pub fn bit_width(max : u32) -> u32 {
+  let mut w : u32 = 0u32;
+  while w < 32u32 && (max >> w) != 0u32 {
+    w += 1u32;
+  }
+  return w;
+}
+
+// Value `i` of `width` bits (0 to 32) of a bit-packed run whose first byte is `bytes[at]`. The
+// caller has checked that every byte of the value lies inside the stream.
+pub fn unpacked_at(bytes : &Tensor<u8, [?]>, at : i64, i : i64, width : u32) -> u32 {
+  if width == 0u32 {
+    return 0u32;
+  }
+  let w = width as i64;
+  let bit = i * w;
+  let first = at + (bit >> 3i64);
+  let last = at + ((bit + w - 1i64) >> 3i64);
+  // At most 5 bytes: 7 bits of offset and 32 of value.
+  let mut v : u64 = 0u64;
+  let mut k = last;
+  while k >= first {
+    v = (v << 8u64) | (bytes[k] as u64);
+    k -= 1i64;
+  }
+  v = v >> ((bit & 7i64) as u64);
+  let mask = if width == 32u32 { 0xFFFF_FFFFu64 } else { (1u64 << (width as u64)) - 1u64 };
+  return (v & mask) as u32;
+}
+
+// One run, as its header declares it.
+struct HybridRun {
+  packed : bool,
+  // The values the run declares: copies of `value`, or 8 for each group of a bit-packed run.
+  count : i64,
+  // The value of an RLE run.
+  value : u32,
+  // The index in `bytes` of a bit-packed run's first byte.
+  at : i64,
+}
+
+impl Copy for HybridRun {}
+
+// A stream being read: the index of its next byte, and the index after its last.
+struct HybridStream {
+  pos : i64,
+  end : i64,
+  base : u64,
+  width : u32,
+}
+
+pub fn hybrid_stream(at : i64, len : i64, base : u64, width : u32) -> HybridStream {
+  assert(width <= 32u32, "hybrid_stream: a bit width above 32");
+  return HybridStream {
+    pos: at, end: at + len, base: base, width: width
+  };
+}
+
+fn stream_error(kind : ErrorKind, s : &HybridStream, at : i64, reason : *const i8) -> ParseError {
+  return parse_error(kind, s.base + (at as u64), reason);
+}
+
+impl HybridStream {
+  // The next run, of which the reader still wants `left` values (at least 1). A bit-packed run
+  // needs the bytes of only the values wanted; the stream moves past all of its bytes, or to
+  // its end when they are cut short.
+  pub fn next_run(self : &mut HybridStream, bytes : &Tensor<u8, [?]>, left : i64) -> Result<HybridRun, ParseError> {
+    let start = self.pos;
+    if start >= self.end {
+      return Result<HybridRun, ParseError>::Err(stream_error(ErrorKind::Truncated, self, start,
+      "an RLE/bit-packed stream ends before its values"));
+    }
+    // The header: a ULEB128 varint of at most 5 bytes, below 2^32.
+    let mut header : u64 = 0u64;
+    let mut k : i64 = 0i64;
+    loop {
+      if k == 5i64 {
+        return Result<HybridRun, ParseError>::Err(stream_error(ErrorKind::Malformed, self, start,
+        "an RLE/bit-packed run header does not fit in 32 bits"));
+      }
+      if start + k >= self.end {
+        return Result<HybridRun, ParseError>::Err(stream_error(ErrorKind::Truncated, self, start,
+        "an RLE/bit-packed run header runs past its stream"));
+      }
+      let b = bytes[start + k];
+      header = header | (((b & 0x7Fu8) as u64) << ((k * 7i64) as u64));
+      k += 1i64;
+      if b < 128u8 {
+        break;
+      }
+    }
+    if header > 0xFFFF_FFFFu64 {
+      return Result<HybridRun, ParseError>::Err(stream_error(ErrorKind::Malformed, self, start,
+      "an RLE/bit-packed run header does not fit in 32 bits"));
+    }
+    let p = start + k;
+    let w = self.width as i64;
+    if (header & 1u64) == 1u64 {
+      let count = ((header >> 1u64) as i64) * 8i64;
+      if count == 0i64 {
+        return Result<HybridRun, ParseError>::Err(stream_error(ErrorKind::Malformed, self, start,
+        "an RLE/bit-packed run holds no values"));
+      }
+      let wanted = if count < left { count } else { left };
+      let need = (wanted * w + 7i64) / 8i64;
+      if need > self.end - p {
+        return Result<HybridRun, ParseError>::Err(stream_error(ErrorKind::Truncated, self, p,
+        "a bit-packed run is shorter than its values"));
+      }
+      let declared = (count / 8i64) * w;
+      self.pos = if declared < self.end - p { p + declared } else { self.end };
+      return Result<HybridRun, ParseError>::Ok(HybridRun {
+        packed: true, count: count, value: 0u32, at: p
+      });
+    }
+    let count = (header >> 1u64) as i64;
+    if count == 0i64 {
+      return Result<HybridRun, ParseError>::Err(stream_error(ErrorKind::Malformed, self, start,
+      "an RLE/bit-packed run holds no values"));
+    }
+    let value_bytes = (w + 7i64) / 8i64;
+    if value_bytes > self.end - p {
+      return Result<HybridRun, ParseError>::Err(stream_error(ErrorKind::Truncated, self, p,
+      "an RLE run's value runs past its stream"));
+    }
+    let mut value : u64 = 0u64;
+    let mut j : i64 = 0i64;
+    while j < value_bytes {
+      value = value | ((bytes[p + j] as u64) << ((j * 8i64) as u64));
+      j += 1i64;
+    }
+    if (value >> (self.width as u64)) != 0u64 {
+      return Result<HybridRun, ParseError>::Err(stream_error(ErrorKind::Malformed, self, p,
+      "an RLE run's value does not fit its bit width"));
+    }
+    self.pos = p + value_bytes;
+    return Result<HybridRun, ParseError>::Ok(HybridRun {
+      packed: false, count: count, value: value as u32, at: p
+    });
+  }
+}
+
+// Read `n` levels, each at most `max` (1 to 255), from the stream `bytes[at .. at + len)`, and
+// count the levels equal to `max`: the values present. When `write`, `out[o + i]` becomes 1 for
+// each level `i` equal to `max` and 0 for the others; `out` holds at least `o + n` bytes. A
+// level above `max` is `Malformed`.
+pub fn read_levels(bytes : &Tensor<u8, [?]>, base : u64, at : i64, len : i64, n : i64, max : u32, write : bool, out : &mut Vec<u8>, o : i32) -> Result<i64, ParseError> {
+  assert(max >= 1u32 && max <= 255u32, "read_levels: a maximum level outside 1 to 255");
+  let mut s = hybrid_stream(at, len, base, bit_width(max));
+  let mut done : i64 = 0i64;
+  let mut present : i64 = 0i64;
+  while done < n {
+    let run = s.next_run(bytes, n - done)?;
+    let take = if run.count < n - done { run.count } else { n - done };
+    if !run.packed {
+      if run.value > max {
+        return Result<i64, ParseError>::Err(parse_error(ErrorKind::Malformed, base + (run.at as u64),
+        "a definition level is above its column's maximum"));
+      }
+      let bit : u8 = if run.value == max { 1u8 } else { 0u8 };
+      if bit == 1u8 {
+        present += take;
+      }
+      if write {
+        let mut i : i64 = 0i64;
+        while i < take {
+          out[o + ((done + i) as i32)] = bit;
+          i += 1i64;
+        }
+      }
+    } else {
+      let mut i : i64 = 0i64;
+      while i < take {
+        let v = unpacked_at(bytes, run.at, i, s.width);
+        if v > max {
+          return Result<i64, ParseError>::Err(parse_error(ErrorKind::Malformed,
+          base + ((run.at + (i * (s.width as i64)) / 8i64) as u64),
+          "a definition level is above its column's maximum"));
+        }
+        let bit : u8 = if v == max { 1u8 } else { 0u8 };
+        if bit == 1u8 {
+          present += 1i64;
+        }
+        if write {
+          out[o + ((done + i) as i32)] = bit;
+        }
+        i += 1i64;
+      }
+    }
+    done += take;
+  }
+  return Result<i64, ParseError>::Ok(present);
+}

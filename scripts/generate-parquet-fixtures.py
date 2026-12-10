@@ -99,6 +99,101 @@ def generate_types(output):
             'row_groups': groups}
 
 
+# The `nullable` fixture (alpha step A3): a required `id`, then one optional column of each
+# physical type that Vinyl reads, PLAIN and uncompressed, with pages of 10 rows and row groups of
+# 257 rows as in `types`. Each optional column has its own pattern of nulls, so the definition
+# levels come out as bit-packed runs (mixed nulls), RLE runs (long stretches) and both in one page:
+#   note  INT32   null when i % 4 == 1
+#   big   INT64   null when i % 3 == 0
+#   value FLOAT   null in all of row group 1 (rows 257 to 513), and when i % 7 == 3 elsewhere
+#   real  DOUBLE  optional, but never null
+#   flag  BOOLEAN null when i % 5 == 2, and in rows 600 to 699
+#   gone  INT32   always null
+NULLABLE_SCHEMA = pa.schema([pa.field('id', pa.int32(), nullable=False),
+                             pa.field('note', pa.int32()),
+                             pa.field('big', pa.int64()),
+                             pa.field('value', pa.float32()),
+                             pa.field('real', pa.float64()),
+                             pa.field('flag', pa.bool_()),
+                             pa.field('gone', pa.int32())])
+NULLABLE_ROWS = 1025
+NULLABLE_QUERIES = {
+    'full': (None, None),
+    'project_flag_gone_note': (['flag', 'gone', 'note'], None),
+    'note_gt_zero': (None, ('note', 'Gt', 0)),
+    'big_ne_zero_project_id_big': (['id', 'big'], ('big', 'Ne', 0)),
+    'value_le_20_project_value_id': (['value', 'id'], ('value', 'Le', 20.0)),
+    'real_lt_zero_project_real': (['real'], ('real', 'Lt', 0.0)),
+    'flag_eq_false_project_id_flag': (['id', 'flag'], ('flag', 'Eq', False)),
+    'gone_eq_zero': (None, ('gone', 'Eq', 0)),
+    'id_lt_100_project_note_value_flag': (['note', 'value', 'flag'], ('id', 'Lt', 100)),
+}
+
+
+def nullable_values(n):
+    """The columns of the `nullable` fixture, as Python values (FLOAT and DOUBLE as bits)."""
+    note = [None if i % 4 == 1 else INTS[i % len(INTS)] for i in range(n)]
+    big = [None if i % 3 == 0 else LONGS[i % len(LONGS)] for i in range(n)]
+    value = [None if 257 <= i < 514 or i % 7 == 3 else FLOAT_BITS[i % len(FLOAT_BITS)] for i in range(n)]
+    real = [DOUBLE_BITS[(i * 5) % len(DOUBLE_BITS)] for i in range(n)]
+    flag = [None if i % 5 == 2 or 600 <= i < 700 else i % 3 == 0 for i in range(n)]
+    return note, big, value, real, flag
+
+
+def bits_array(dtype, width, code, bits):
+    """An Arrow FLOAT or DOUBLE array with these exact bits, and nulls where `bits` has None."""
+    raw = b''.join(struct.pack(code, 0 if b is None else b) for b in bits)
+    mask = pa.array([b is not None for b in bits], type=pa.bool_())
+    nulls = sum(b is None for b in bits)
+    validity = mask.buffers()[1] if nulls else None
+    return pa.Array.from_buffers(dtype, len(bits), [validity, pa.py_buffer(raw)], null_count=nulls)
+
+
+def generate_nullable(output):
+    n = NULLABLE_ROWS
+    note, big, value, real, flag = nullable_values(n)
+    table = pa.Table.from_arrays([
+        pa.array(range(n), type=pa.int32()), pa.array(note, type=pa.int32()),
+        pa.array(big, type=pa.int64()), bits_array(pa.float32(), 4, '<I', value),
+        bits_array(pa.float64(), 8, '<Q', real), pa.array(flag, type=pa.bool_()),
+        pa.array([None] * n, type=pa.int32())], schema=NULLABLE_SCHEMA)
+    path = output / 'nullable.parquet'
+    pq.write_table(table, path, row_group_size=257, **TYPES_SETTINGS)
+    file = pq.ParquetFile(path)
+    actual = file.read(use_threads=False)
+    if (column_values(actual['id']) != list(range(n)) or column_values(actual['note']) != note
+            or column_values(actual['big']) != big
+            or column_values(actual['value']) != [None if b is None else f'{b:08x}' for b in value]
+            or column_values(actual['real']) != [f'{b:016x}' for b in real]
+            or column_values(actual['flag']) != flag
+            or column_values(actual['gone']) != [None] * n):
+        raise ValueError('nullable: value/bit roundtrip mismatch')
+    levels = [file.schema.column(c).max_definition_level for c in range(7)]
+    if levels != [0, 1, 1, 1, 1, 1, 1]:
+        raise ValueError(f'nullable: definition levels {levels}, not id required and the rest optional')
+    groups = inspect_pages(path)
+    # inspect_pages checked each page's size against the values its levels count; check the
+    # counts against pyarrow's nulls too.
+    for g, columns in enumerate(groups):
+        for c, col in enumerate(columns):
+            col.pop('payload')
+            if c == 0:
+                continue
+            chunk = actual.column(c).slice(g * 257, file.metadata.row_group(g).num_rows)
+            present = sum(p['present'] for p in col['pages'])
+            if present != len(chunk) - chunk.null_count:
+                raise ValueError(f'nullable: group {g} column {c} levels count {present} values')
+    queries = {name: dump_reference(path, projection, filter=flt)
+               for name, (projection, flt) in NULLABLE_QUERIES.items()}
+    reference = output / 'nullable.reference.json'
+    write_json(reference, queries)
+    return {'file': path.name, 'rows': n, 'classification': 'initial_scope',
+            'reference': reference.name, 'writer_settings': TYPES_SETTINGS,
+            'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+            'reference_sha256': hashlib.sha256(reference.read_bytes()).hexdigest(),
+            'row_groups': groups}
+
+
 def generate(output):
     output.mkdir(parents=True, exist_ok=True)
     manifest = {'format': 1, 'pyarrow': PYARROW_VERSION, 'writer_settings': SETTINGS,
@@ -140,6 +235,7 @@ def generate(output):
             'reference_sha256': hashlib.sha256(reference.read_bytes()).hexdigest(),
             'row_groups': groups})
     manifest['fixtures'].append(generate_types(output))
+    manifest['fixtures'].append(generate_nullable(output))
     count = generate_variants(output, SETTINGS)
     manifest['case_manifest'] = 'cases.manifest.json'
     write_json(output / 'manifest.json', manifest)

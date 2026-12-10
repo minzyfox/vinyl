@@ -1,4 +1,4 @@
 $ vinyl scan fixtures/generated/unsupported/mixed.parquet
 -- stderr
-error: unsupported: optional columns need definition levels (milestone 2) (byte 399)
+error: unsupported: SNAPPY compression needs milestone 3 (byte 724)
 -- exit 1

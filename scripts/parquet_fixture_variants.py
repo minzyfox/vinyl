@@ -14,16 +14,13 @@ def generate_variants(output, settings):
     basic = pa.Table.from_arrays([pa.array([0, -1, 7, 42], type=pa.int32()),
                                   pa.array([0, 1, 20, 21], type=pa.float32())], schema=required)
     variants = [
-        ('nullable', 'nullable_columns', 'Definition levels and nulls require milestone 2.',
-         pa.table({'id': pa.array([0, None, 7, 42], type=pa.int32()),
-                   'value': pa.array([0, 1, None, 21], type=pa.float32())}), {}),
         ('dictionary', 'dictionary_encoding', 'Dictionary pages require milestone 2.', basic,
          {'use_dictionary': ['id'], 'column_encoding': None}),
         ('snappy', 'compression_snappy', 'Snappy requires milestone 3.', basic, {'compression': 'SNAPPY'}),
         ('page_v2', 'data_page_v2', 'Data page V2 requires milestone 2.', basic, {'data_page_version': '2.0'}),
     ]
-    # Required columns that Vinyl reads (INT32, INT64 and FLOAT), between and before columns it
-    # does not: optional, and Snappy-compressed. A scan of only `id`, `big` and `value` reads it.
+    # Columns that Vinyl reads (required INT32, INT64 and FLOAT, and the optional INT32 `note`)
+    # before one it does not: Snappy-compressed. A scan that skips `packed` reads it.
     mixed_schema = pa.schema([pa.field('id', pa.int32(), nullable=False),
                               pa.field('big', pa.int64(), nullable=False),
                               pa.field('value', pa.float32(), nullable=False),
@@ -35,8 +32,8 @@ def generate_variants(output, settings):
                                   pa.array([1, None, 3, None], type=pa.int32()),
                                   pa.array([5, 6, 7, 8], type=pa.int32())], schema=mixed_schema)
     variants.append(('mixed', 'mixed_columns',
-                     'Columns note (optional) and packed (Snappy) are outside the scope; id, big '
-                     'and value are inside it, so a scan of only those reads the file.',
+                     'Column packed (Snappy) is outside the scope; id, big, value and note '
+                     '(optional) are inside it, so a scan that skips packed reads the file.',
                      mixed, {'compression': {'id': 'NONE', 'big': 'NONE', 'value': 'NONE',
                                              'note': 'NONE', 'packed': 'SNAPPY'}}))
     for name, dtype, values in [

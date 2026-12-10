@@ -1,0 +1,4 @@
+$ vinyl explain fixtures/generated/nullable.parquet --engine apple_gpu --select id,note
+engine: apple_gpu
+unsupported: the Apple GPU does not read optional columns yet (byte 57098)
+-- exit 0

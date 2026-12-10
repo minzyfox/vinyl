@@ -1,6 +1,6 @@
 // Checks the work list (src/file/work.vx, docs/ENGINES.md layer 1) and the mapped file it reads.
 //
-// For every planned chunk of the four fixtures in scope, the work list's spans must be the spans
+// For every planned chunk of the six fixtures in scope, optional columns included, the work list's spans must be the spans
 // that `pages_of` gives over a `read_range` of the same chunk, lie inside the chunk, and hold its
 // values; and `decode_spans` over a view of the mapped file must give the values that
 // `decode_chunk` gives over the read bytes. For files that fail inside a chunk, `collect`, which
@@ -92,26 +92,37 @@ fn spans_of(r : Result<Vec<PageSpan>, ParseError>) -> Vec<PageSpan> {
   }
 }
 
-fn values_of(r : Result<ColumnValues, ParseError>) -> ColumnValues {
+fn decoded_of(r : Result<Decoded, ParseError>) -> Decoded {
   match r {
-    Result<ColumnValues, ParseError>::Ok(v) => {
-      return v;
+    Result<Decoded, ParseError>::Ok(d) => {
+      return d;
     }
-    Result<ColumnValues, ParseError>::Err(_e) => {
+    Result<Decoded, ParseError>::Err(_e) => {
       panic("a fixture chunk does not decode");
     }
   }
 }
 
-fn same_values(a : &ColumnValues, b : &ColumnValues) -> bool {
-  match a {
+// The two decodes have the same type, values, validity and null count.
+fn same_decoded(a : &Decoded, b : &Decoded) -> bool {
+  if a.nulls != b.nulls || !(a.valid == b.valid) {
+    return false;
+  }
+  match &a.values {
     ColumnValues::Int32(x) => {
-      match b {
+      match &b.values {
         ColumnValues::Int32(y) => {
           return x == y;
         }
-        ColumnValues::Float32Bits(_y) => {
+        _ => {
           return false;
+        }
+      }
+    }
+    ColumnValues::Int64(x) => {
+      match &b.values {
+        ColumnValues::Int64(y) => {
+          return x == y;
         }
         _ => {
           return false;
@@ -119,10 +130,7 @@ fn same_values(a : &ColumnValues, b : &ColumnValues) -> bool {
       }
     }
     ColumnValues::Float32Bits(x) => {
-      match b {
-        ColumnValues::Int32(_y) => {
-          return false;
-        }
+      match &b.values {
         ColumnValues::Float32Bits(y) => {
           return x == y;
         }
@@ -131,8 +139,25 @@ fn same_values(a : &ColumnValues, b : &ColumnValues) -> bool {
         }
       }
     }
-    _ => {
-      return false;
+    ColumnValues::Float64Bits(x) => {
+      match &b.values {
+        ColumnValues::Float64Bits(y) => {
+          return x == y;
+        }
+        _ => {
+          return false;
+        }
+      }
+    }
+    ColumnValues::Boolean(x) => {
+      match &b.values {
+        ColumnValues::Boolean(y) => {
+          return x == y;
+        }
+        _ => {
+          return false;
+        }
+      }
     }
   }
 }
@@ -167,7 +192,7 @@ fn walks_fixture(files : &Files, path : *const i8) -> i32 {
         }
       };
       let want = spans_of(pages_of(unsafe { vec_reader(&bytes, range.offset) }, range.num_values, pc.physical_type,
-      pc.column));
+      pc.nullable, pc.column));
       check(got.len() == want.len(), "the work list has another number of pages");
       let mut held : i64 = 0;
       let mut k : i32 = 0;
@@ -175,7 +200,8 @@ fn walks_fixture(files : &Files, path : *const i8) -> i32 {
         let a = got.get_ref(k);
         let b = want.get_ref(k);
         check(a.body_offset == b.body_offset && a.byte_len == b.byte_len &&
-        a.num_values == b.num_values && a.first_value == b.first_value,
+        a.num_values == b.num_values && a.first_value == b.first_value &&
+        a.levels_offset == b.levels_offset && a.levels_len == b.levels_len && a.present == b.present,
         "a span of the work list differs from the page walk");
         check(a.body_offset >= range.offset && a.body_offset - range.offset <= range.len &&
         a.byte_len <= range.len - (a.body_offset - range.offset), "a span leaves its chunk");
@@ -195,12 +221,12 @@ fn walks_fixture(files : &Files, path : *const i8) -> i32 {
         }
       };
       let view = unsafe { tensor_view_1d(pv, range.len as i64) };
-      let mapped = decode_spans(&view, range.offset, got, range.num_values, pc.physical_type);
-      let read = values_of(decode_chunk(unsafe {
+      let mapped = decode_spans(&view, range.offset, got, range.num_values, pc.physical_type, pc.nullable);
+      let read = decoded_of(decode_column_chunk(unsafe {
         vec_reader(&bytes, range.offset)
       },
-      range.num_values, pc.physical_type, pc.column));
-      check(same_values(&mapped, &read), "the mapped file decodes other values");
+      range.num_values, pc.physical_type, pc.nullable, pc.column));
+      check(same_decoded(&mapped, &read), "the mapped file decodes other values");
       count += got.len();
       c += 1;
     }
@@ -222,10 +248,10 @@ fn chunk_by_chunk_error(files : &Files, path : *const i8) -> Option<ParseError> 
       let range = p.row_groups.get_ref(g).chunks.get(c);
       match s.file.read_range(range.offset, range.len) {
         Result<Vec<u8>, ParseError>::Ok(bytes) => {
-          match decode_chunk(unsafe { vec_reader(&bytes, range.offset) }, range.num_values,
-          pc.physical_type, pc.column) {
-            Result<ColumnValues, ParseError>::Ok(_v) => {}
-            Result<ColumnValues, ParseError>::Err(e) => {
+          match decode_column_chunk(unsafe { vec_reader(&bytes, range.offset) }, range.num_values,
+          pc.physical_type, pc.nullable, pc.column) {
+            Result<Decoded, ParseError>::Ok(_v) => {}
+            Result<Decoded, ParseError>::Err(e) => {
               return Option<ParseError>::Some(e);
             }
           }
@@ -306,6 +332,8 @@ fn main(root : Root) -> i32 {
   check(walks_fixture(files, "fixtures/generated/edges.parquet") > 0, "edges has no pages");
   check(walks_fixture(files, "fixtures/generated/multi_page_groups.parquet") > 4,
   "multi_page_groups has too few pages");
+  check(walks_fixture(files, "fixtures/generated/types.parquet") > 4, "types has too few pages");
+  check(walks_fixture(files, "fixtures/generated/nullable.parquet") > 4, "nullable has too few pages");
 
   // Each fixture that plans but fails inside a chunk fails in the same place through `collect`.
   let mut failing : i32 = 0;

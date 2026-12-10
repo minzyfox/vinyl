@@ -72,6 +72,41 @@ class PageHeader:
             previous = field
 
 
+def hybrid_levels(data, n, width):
+    """The first `n` values of an RLE/bit-packed hybrid stream of `width`-bit values. A plain
+    reading of the Parquet spec, written for the fixtures; it shares no code with Vinyl."""
+    out = []
+    pos = 0
+    while len(out) < n:
+        header = 0
+        shift = 0
+        while True:
+            if pos >= len(data):
+                raise ValueError('levels end inside a run header')
+            byte = data[pos]
+            pos += 1
+            header |= (byte & 127) << shift
+            shift += 7
+            if byte < 128:
+                break
+        count = header >> 1
+        if count == 0:
+            raise ValueError('a run of no values')
+        if header & 1:
+            size = count * width
+            bits = int.from_bytes(data[pos:pos + size], 'little')
+            values = [(bits >> (i * width)) & ((1 << width) - 1) for i in range(count * 8)]
+            pos += size
+        else:
+            size = (width + 7) // 8
+            values = [int.from_bytes(data[pos:pos + size], 'little')] * count
+            pos += size
+        out.extend(values)
+    if pos > len(data):
+        raise ValueError('levels run past their stream')
+    return out[:n]
+
+
 def inspect_pages(path):
     data = path.read_bytes()
     if data[:4] != b'PAR1' or data[-4:] != b'PAR1':
@@ -84,6 +119,7 @@ def inspect_pages(path):
         columns = []
         for c in range(group.num_columns):
             column = group.column(c)
+            optional = metadata.schema.column(c).max_definition_level == 1
             if column.compression != 'UNCOMPRESSED' or column.has_dictionary_page:
                 raise ValueError('fixture must be uncompressed without dictionaries')
             if group.num_rows == 0 and column.total_compressed_size == 0:
@@ -99,16 +135,28 @@ def inspect_pages(path):
             while reader.pos < len(reader.data):
                 offset = start + reader.pos
                 header = reader.fields()
-                # PageType.DATA_PAGE=0; Encoding.PLAIN=0; level Encoding.RLE=3.
+                # PageType.DATA_PAGE=0; Encoding.PLAIN=0; definition levels Encoding.RLE=3. A flat
+                # column has no repetition levels, so their encoding may be RLE or BIT_PACKED (4).
                 page = header.get(5, {})
                 if (header.get(1) != 0 or header.get(2) != header.get(3)
-                        or page.get(2) != 0 or page.get(3) != 3 or page.get(4) != 3):
+                        or page.get(2) != 0 or page.get(3) != 3 or page.get(4) not in (3, 4)):
                     raise ValueError('fixture is not plain uncompressed data page V1')
                 count = page[1]
-                if count < 0 or header[3] != plain_bytes(column.physical_type, count):
-                    raise ValueError('required page payload length mismatch')
-                payload.extend(reader.take(header[3]))
-                pages.append({'offset': offset, 'rows': count})
+                body = reader.take(header[3])
+                entry = {'offset': offset, 'rows': count}
+                if optional:
+                    # V1: a 4-byte length, the RLE definition levels, then the present values.
+                    size = int.from_bytes(body[:4], 'little')
+                    levels = hybrid_levels(body[4:4 + size], count, 1)
+                    present = sum(levels)
+                    body = body[4 + size:]
+                    entry['present'] = present
+                else:
+                    present = count
+                if count < 0 or len(body) != plain_bytes(column.physical_type, present):
+                    raise ValueError('page payload length mismatch')
+                payload.extend(body)
+                pages.append(entry)
             if sum(p['rows'] for p in pages) != group.num_rows:
                 raise ValueError('page row counts disagree with metadata')
             columns.append({'name': column.path_in_schema, 'pages': pages,
@@ -130,16 +178,16 @@ def plain_bytes(physical_type, count):
 
 def column_values(column):
     """Values as the references write them: integers and booleans as JSON values, FLOAT and
-    DOUBLE as lowercase hex of their bits (8 and 16 digits), so -0 and NaN payloads stay exact."""
+    DOUBLE as lowercase hex of their bits (8 and 16 digits), so -0 and NaN payloads stay exact,
+    and a null as JSON null."""
     column = column.combine_chunks()
-    if column.null_count:
-        raise ValueError('initial fixture references require non-null columns')
-    if pa.types.is_float32(column.type):
+    valid = column.is_valid().to_pylist()
+    if pa.types.is_float32(column.type) or pa.types.is_float64(column.type):
+        width, code, digits = (4, '<I', 8) if pa.types.is_float32(column.type) else (8, '<Q', 16)
         raw = column.buffers()[1]
-        return [f'{x[0]:08x}' for x in struct.iter_unpack('<I', raw[:len(column) * 4])] if raw else []
-    if pa.types.is_float64(column.type):
-        raw = column.buffers()[1]
-        return [f'{x[0]:016x}' for x in struct.iter_unpack('<Q', raw[:len(column) * 8])] if raw else []
+        start = column.offset * width
+        bits = [x[0] for x in struct.iter_unpack(code, raw[start:start + len(column) * width])] if raw else []
+        return [f'{b:0{digits}x}' if ok else None for b, ok in zip(bits, valid)]
     if pa.types.is_int32(column.type) or pa.types.is_int64(column.type) or pa.types.is_boolean(column.type):
         return column.to_pylist()
     raise ValueError(f'unsupported reference type {column.type}')
@@ -151,12 +199,18 @@ OPERATORS = {'Eq': operator.eq, 'Ne': operator.ne, 'Lt': operator.lt, 'Le': oper
 
 def comparable(value):
     """A reference value as Python compares it: FLOAT and DOUBLE hex bits as a float, which
-    follows IEEE rules (NaN unordered, -0 == +0); booleans with False < True."""
+    follows IEEE rules (NaN unordered, -0 == +0); booleans with False < True; a null as None,
+    which `matches` never passes."""
     if isinstance(value, str) and len(value) == 8:
         return struct.unpack('!f', bytes.fromhex(value))[0]
     if isinstance(value, str) and len(value) == 16:
         return struct.unpack('!d', bytes.fromhex(value))[0]
     return value
+
+
+def matches(op, value, constant):
+    """`value op constant`, where a null never matches, whatever the operator."""
+    return value is not None and OPERATORS[op](comparable(value), constant)
 
 
 def dump_reference(path, columns=None, float_gt_bits=None, int_gt=None, filter=None):
@@ -173,7 +227,7 @@ def dump_reference(path, columns=None, float_gt_bits=None, int_gt=None, filter=N
         selected = [i for i in selected if values['id'][i] > int_gt]
     if filter is not None:
         name, op, constant = filter
-        selected = [i for i in selected if OPERATORS[op](comparable(values[name][i]), constant)]
+        selected = [i for i in selected if matches(op, values[name][i], constant)]
     projection = table.column_names if columns is None else columns
     schema = []
     for i, field in enumerate(table.schema):

@@ -1,19 +1,24 @@
 // Decode the values of one column chunk on CPU (docs/DECODE.md, step 1).
 //
-// Vinyl reads required INT32, INT64, FLOAT, DOUBLE and BOOLEAN columns with PLAIN values in
-// uncompressed V1 data pages. A required column has no level bytes, so a page's data is its
-// values, back to back: 4-byte little-endian words for INT32 and FLOAT, 8-byte ones for INT64
-// and DOUBLE, and one bit for each BOOLEAN, least significant bit first, in whole bytes. The pages
-// of a chunk are decoded into one output array. A FLOAT or DOUBLE keeps its bits: it is never
-// converted to a float.
+// Vinyl reads flat INT32, INT64, FLOAT, DOUBLE and BOOLEAN columns, required or optional, with
+// PLAIN values in uncompressed V1 data pages. A required column has no level bytes, so a page's
+// data is its values, back to back: 4-byte little-endian words for INT32 and FLOAT, 8-byte ones
+// for INT64 and DOUBLE, and one bit for each BOOLEAN, least significant bit first, in whole
+// bytes. An optional column's page starts with its definition levels: a 4-byte little-endian
+// length, then that many bytes of RLE/bit-packed hybrid levels (src/values/hybrid.vx), one for
+// each row, 1 for a value and 0 for a null. Only the rows with a value have one among the values
+// that follow. The pages of a chunk are decoded into one output array, one entry for each row;
+// a null row holds 0. A FLOAT or DOUBLE keeps its bits: it is never converted to a float.
 //
 // The work is split as docs/ENGINES.md describes. `pages_of` (layer 1) walks the pages and checks
-// them, and decodes nothing: every page lies inside the chunk, each page holds exactly as many
-// bytes as its values need, and the pages hold exactly the chunk's values. An error inside the
+// them, and decodes no value: every page lies inside the chunk, each page holds exactly as many
+// bytes as its levels and values need, and the pages hold exactly the chunk's rows. To know how
+// many values an optional column's page holds, the walk reads its levels once and counts them. An error inside the
 // page walk names the column and the page. `decode_spans` then reads each value with the
 // element functions of src/values/plain.vx (layer 2), which every engine shares. `decode_chunk` does
 // both, for one chunk; the drivers walk the pages once, in the work list (src/file/work.vx).
 import core::ptr;
+import core::convert;
 import core::option;
 import core::result;
 import std::vec;
@@ -23,6 +28,7 @@ import vinyl::file::thrift;
 import vinyl::file::metadata;
 import vinyl::file::support;
 import vinyl::values::plain;
+import vinyl::values::hybrid;
 
 // The most values that one chunk may hold: a `Vec` has `i32` lengths (docs/FRICTION.md, F3).
 const DECODE_MAX_VALUES : u64 = 0x7FFF_FFFF;
@@ -67,24 +73,32 @@ fn page_error(kind : ErrorKind, offset : u64, reason : *const i8, column : i32, 
   return in_page(parse_error(kind, offset, reason), column, page);
 }
 
-// One page of a column chunk, checked: where its values are, and which values of the chunk they
-// are. Its body holds exactly `plain_bytes(t, num_values)` bytes, and lies inside the chunk's
-// bytes.
+// One page of a column chunk, checked: where its levels and values are, and which rows of the
+// chunk they are. Its values take exactly `plain_bytes(t, present)` bytes, its levels hold
+// `num_values` levels, and both lie inside the chunk's bytes.
 struct PageSpan {
   // The file offset of the first byte of the page's values. A driver that reads a view of part
   // of the file subtracts the view's first file offset.
   body_offset : u64,
   byte_len : u64,
+  // The rows of the page: its levels, or its values in a required column.
   num_values : i32,
-  // The index, in the chunk, of the page's first value.
+  // The index, in the chunk, of the page's first row.
   first_value : i32,
+  // The definition levels of an optional column's page: the file offset of the hybrid stream
+  // (after its length) and its bytes. 0 bytes in a required column.
+  levels_offset : u64,
+  levels_len : u64,
+  // The rows that have a value: `num_values` in a required column.
+  present : i32,
 }
 
-// Walk the pages of a column chunk of `num_values` values of physical type `t`, and check each
-// one. `chunk` holds the chunk's bytes, from its first page header to its end, at their file
-// offsets. `column` is the file column, for errors. Returns one span for each page, in order.
-// Decodes no value.
-pub fn pages_of(chunk : ByteReader, num_values : i64, t : i32, column : i32) -> Result<Vec<PageSpan>, ParseError> {
+// Walk the pages of a column chunk of `num_values` rows of physical type `t`, optional when
+// `nullable` (maximum definition level 1), and check each one. `chunk` holds the chunk's bytes,
+// from its first page header to its end, at their file offsets. `column` is the file column, for
+// errors. Returns one span for each page, in order. Decodes no value; reads the levels of an
+// optional column to count its values.
+pub fn pages_of(chunk : ByteReader, num_values : i64, t : i32, nullable : bool, column : i32) -> Result<Vec<PageSpan>, ParseError> {
   let start = chunk.file_offset();
   if num_values < 0 {
     return Result<Vec<PageSpan>, ParseError>::Err(in_column(
@@ -95,10 +109,17 @@ pub fn pages_of(chunk : ByteReader, num_values : i64, t : i32, column : i32) -> 
     return Result<Vec<PageSpan>, ParseError>::Err(in_column(
     parse_error(ErrorKind::Unsupported, start, "a column chunk of 2^31 values or more"), column));
   }
-  if plain_bytes(t, total) > chunk.remaining() {
+  // A required chunk holds a value for each row; an optional one may hold fewer.
+  if !nullable && plain_bytes(t, total) > chunk.remaining() {
     return Result<Vec<PageSpan>, ParseError>::Err(in_column(
     parse_error(ErrorKind::BadLength, start, "a column chunk is shorter than its values"), column));
   }
+  // `chunk` keeps its bytes valid while this function runs, and nothing writes them. The levels
+  // are read through this view.
+  let view = unsafe {
+    tensor_view_1d(chunk.as_ptr(), chunk.remaining() as i64)
+  };
+  let mut none = Vec<u8>::new();
   let mut spans = Vec<PageSpan>::new();
   let mut r = chunk;
   let mut filled : u64 = 0;
@@ -131,9 +152,9 @@ pub fn pages_of(chunk : ByteReader, num_values : i64, t : i32, column : i32) -> 
       page_error(ErrorKind::Malformed, at, "an uncompressed page has two different sizes", column, page)
       );
     }
-    let n = match h.data_page_header {
+    let d = match h.data_page_header {
       Option<DataPageHeader>::Some(d) => {
-        d.num_values
+        d
       }
       Option<DataPageHeader>::None() => {
         return Result<Vec<PageSpan>, ParseError>::Err(
@@ -141,16 +162,21 @@ pub fn pages_of(chunk : ByteReader, num_values : i64, t : i32, column : i32) -> 
         );
       }
     };
+    let n = d.num_values;
     if n < 0 || (n as u64) > total - filled {
       return Result<Vec<PageSpan>, ParseError>::Err(
       page_error(ErrorKind::Malformed, at, "a page holds more values than its column chunk", column, page)
       );
     }
     let size = h.compressed_page_size as u64;
-    if size != plain_bytes(t, n as u64) {
+    if !nullable && size != plain_bytes(t, n as u64) {
       return Result<Vec<PageSpan>, ParseError>::Err(
       page_error(ErrorKind::Malformed, at, "a page's size is not the size of its values", column, page)
       );
+    }
+    if nullable && d.definition_level_encoding != ENCODING_RLE {
+      return Result<Vec<PageSpan>, ParseError>::Err(page_error(ErrorKind::Unsupported, at,
+      "definition levels in an encoding other than RLE are not supported", column, page));
     }
     // `decode_page_header` read `header_len` bytes of the copy, so `r` has them.
     let mut skipped : u32 = 0u32;
@@ -160,11 +186,56 @@ pub fn pages_of(chunk : ByteReader, num_values : i64, t : i32, column : i32) -> 
       page_error(ErrorKind::Truncated, r.file_offset(), "a page runs past the end of its column chunk", column, page)
       );
     }
+    let body_at = r.file_offset();
+    let mut levels_offset = body_at;
+    let mut levels_len : u64 = 0u64;
+    let mut values_at = body_at;
+    let mut present = n;
+    // An optional page of no rows may have no bytes at all, not even the levels' length.
+    if nullable && (n > 0 || size > 0u64) {
+      if size < 4u64 {
+        return Result<Vec<PageSpan>, ParseError>::Err(page_error(ErrorKind::Truncated, body_at,
+        "a page is shorter than the length of its definition levels", column, page));
+      }
+      let mut lr = r;
+      levels_len = match lr.read_u32_le() {
+        Result<u32, ParseError>::Ok(len) => {
+          len as u64
+        }
+        Result<u32, ParseError>::Err(e) => {
+          return Result<Vec<PageSpan>, ParseError>::Err(in_page(e, column, page));
+        }
+      };
+      if levels_len > size - 4u64 {
+        return Result<Vec<PageSpan>, ParseError>::Err(page_error(ErrorKind::BadLength, body_at,
+        "a page's definition levels run past the page", column, page));
+      }
+      levels_offset = body_at + 4u64;
+      values_at = levels_offset + levels_len;
+      let counted = read_levels(&view, start, (levels_offset - start) as i64, levels_len as i64, n as i64, 1u32,
+      false, &mut none, 0);
+      present = match counted {
+        Result<i64, ParseError>::Ok(p) => {
+          p as i32
+        }
+        Result<i64, ParseError>::Err(e) => {
+          return Result<Vec<PageSpan>, ParseError>::Err(in_page(e, column, page));
+        }
+      };
+      if size - 4u64 - levels_len != plain_bytes(t, present as u64) {
+        return Result<Vec<PageSpan>, ParseError>::Err(
+        page_error(ErrorKind::Malformed, at, "a page's size is not the size of its values", column, page)
+        );
+      }
+    }
     let _pushed = spans.push(PageSpan {
-      body_offset: r.file_offset(),
-      byte_len: size,
+      body_offset: values_at,
+      byte_len: plain_bytes(t, present as u64),
       num_values: n,
-      first_value: filled as i32
+      first_value: filled as i32,
+      levels_offset: levels_offset,
+      levels_len: levels_len,
+      present: present
     });
     let _body = r.take_or_empty(size);
     filled += n as u64;
@@ -179,20 +250,81 @@ pub fn pages_of(chunk : ByteReader, num_values : i64, t : i32, column : i32) -> 
   return Result<Vec<PageSpan>, ParseError>::Ok(spans);
 }
 
-// The values of the pages `spans` of one column chunk of `num_values` values of physical type
-// `t`. `bytes` is a view of the file from file offset `base`, and holds every span. The spans come
-// from `pages_of`, so they hold exactly `num_values` values and lie inside the chunk; this
-// function checks nothing more. A tensor index outside `bytes` still stops the program.
-pub fn decode_spans(bytes : &Tensor<u8, [?]>, base : u64, spans : &Vec<PageSpan>, num_values : i64, t : i32) -> ColumnValues {
+// The values of one column chunk, one for each row, and which rows have one.
+struct Decoded {
+  values : ColumnValues,
+  // One byte for each row of an optional column: 1 when the row has a value, 0 when it is null.
+  // Empty for a required column, whose rows all have one.
+  valid : Vec<u8>,
+  nulls : i32,
+}
+
+// Move the `present` values at `out[first ..]` to the rows of `valid[first .. first + n)` that
+// have a value, in order, and set the null rows to `zero`. It works from the last row back, so
+// no value is overwritten before it moves: the value of the `k`th present row is at
+// `first + k`, never after the row.
+fn spread<T : Copy>(out : &mut Vec<T>, valid : &Vec<u8>, first : i32, n : i32, present : i32, zero : T) -> void {
+  let mut j = present - 1;
+  let mut i = n - 1;
+  while i >= 0 {
+    if valid.get(first + i) != 0u8 {
+      out[first + i] = out.get(first + j);
+      j -= 1;
+    } else {
+      out[first + i] = zero;
+    }
+    i -= 1;
+  }
+}
+
+// The values of the pages `spans` of one column chunk of `num_values` rows of physical type `t`,
+// optional when `nullable`. `bytes` is a view of the file from file offset `base`, and holds
+// every span. The spans come from `pages_of`, so they hold exactly `num_values` rows, their
+// levels decode, and they lie inside the chunk; this function checks nothing more. A tensor
+// index outside `bytes` still stops the program.
+pub fn decode_spans(bytes : &Tensor<u8, [?]>, base : u64, spans : &Vec<PageSpan>, num_values : i64, t : i32, nullable : bool) -> Decoded {
   let n = num_values as i32;
+  let mut valid = Vec<u8>::new();
+  let mut nulls : i32 = 0;
+  if nullable {
+    valid = unsafe { Vec<u8>::zeroed(n) };
+    let mut p : i32 = 0;
+    while p < spans.len() {
+      let s = spans.get_ref(p);
+      if s.num_values > 0 {
+        let read = read_levels(bytes, base, (s.levels_offset - base) as i64, s.levels_len as i64,
+        i64::from(s.num_values), 1u32, true, &mut valid, s.first_value);
+        match read {
+          Result<i64, ParseError>::Ok(_present) => {}
+          Result<i64, ParseError>::Err(_e) => {
+            panic("decode_spans: levels that the page walk read do not decode");
+          }
+        }
+      }
+      nulls += s.num_values - s.present;
+      p += 1;
+    }
+  }
+  let values = values_of(bytes, base, spans, n, t, &valid);
+  return Decoded {
+    values: values, valid: valid, nulls: nulls
+  };
+}
+
+// The values of `decode_spans`. `valid` is empty for a required column.
+fn values_of(bytes : &Tensor<u8, [?]>, base : u64, spans : &Vec<PageSpan>, n : i32, t : i32, valid : &Vec<u8>) -> ColumnValues {
+  let nullable = valid.len() > 0;
   if t == TYPE_INT32 {
     let mut out = unsafe { Vec<i32>::zeroed(n) };
     let mut p : i32 = 0;
     while p < spans.len() {
       let s = spans.get_ref(p);
       let at = (s.body_offset - base) as i64;
-      for i in 0..s.num_values {
+      for i in 0..s.present {
         out[s.first_value + i] = plain_i32_at(bytes, at, i as i64);
+      }
+      if nullable {
+        spread(&mut out, valid, s.first_value, s.num_values, s.present, 0);
       }
       p += 1;
     }
@@ -204,8 +336,11 @@ pub fn decode_spans(bytes : &Tensor<u8, [?]>, base : u64, spans : &Vec<PageSpan>
     while p < spans.len() {
       let s = spans.get_ref(p);
       let at = (s.body_offset - base) as i64;
-      for i in 0..s.num_values {
+      for i in 0..s.present {
         out[s.first_value + i] = plain_i64_at(bytes, at, i as i64);
+      }
+      if nullable {
+        spread(&mut out, valid, s.first_value, s.num_values, s.present, 0i64);
       }
       p += 1;
     }
@@ -217,8 +352,11 @@ pub fn decode_spans(bytes : &Tensor<u8, [?]>, base : u64, spans : &Vec<PageSpan>
     while p < spans.len() {
       let s = spans.get_ref(p);
       let at = (s.body_offset - base) as i64;
-      for i in 0..s.num_values {
+      for i in 0..s.present {
         out[s.first_value + i] = plain_u32_at(bytes, at, i as i64);
+      }
+      if nullable {
+        spread(&mut out, valid, s.first_value, s.num_values, s.present, 0u32);
       }
       p += 1;
     }
@@ -230,8 +368,11 @@ pub fn decode_spans(bytes : &Tensor<u8, [?]>, base : u64, spans : &Vec<PageSpan>
     while p < spans.len() {
       let s = spans.get_ref(p);
       let at = (s.body_offset - base) as i64;
-      for i in 0..s.num_values {
+      for i in 0..s.present {
         out[s.first_value + i] = plain_u64_at(bytes, at, i as i64);
+      }
+      if nullable {
+        spread(&mut out, valid, s.first_value, s.num_values, s.present, 0u64);
       }
       p += 1;
     }
@@ -243,22 +384,31 @@ pub fn decode_spans(bytes : &Tensor<u8, [?]>, base : u64, spans : &Vec<PageSpan>
   while p < spans.len() {
     let s = spans.get_ref(p);
     let at = (s.body_offset - base) as i64;
-    for i in 0..s.num_values {
+    for i in 0..s.present {
       out[s.first_value + i] = plain_bool_at(bytes, at, i as i64);
+    }
+    if nullable {
+      spread(&mut out, valid, s.first_value, s.num_values, s.present, 0u8);
     }
     p += 1;
   }
   return ColumnValues::Boolean(out);
 }
 
-// Decode a column chunk of `num_values` values of physical type `t`.
+// Decode a column chunk of `num_values` rows of physical type `t`, optional when `nullable`.
 // `chunk` holds the chunk's bytes, from its first page header to its end, at their file
 // offsets. `column` is the file column, for errors.
-pub fn decode_chunk(chunk : ByteReader, num_values : i64, t : i32, column : i32) -> Result<ColumnValues, ParseError> {
-  let spans = pages_of(chunk, num_values, t, column)?;
+pub fn decode_column_chunk(chunk : ByteReader, num_values : i64, t : i32, nullable : bool, column : i32) -> Result<Decoded, ParseError> {
+  let spans = pages_of(chunk, num_values, t, nullable, column)?;
   // `chunk` keeps its bytes valid while this function runs, and nothing writes them.
   let bytes = unsafe {
     tensor_view_1d(chunk.as_ptr(), chunk.remaining() as i64)
   };
-  return Result<ColumnValues, ParseError>::Ok(decode_spans(&bytes, chunk.file_offset(), &spans, num_values, t));
+  return Result<Decoded, ParseError>::Ok(decode_spans(&bytes, chunk.file_offset(), &spans, num_values, t, nullable));
+}
+
+// The values of a required column chunk: `decode_column_chunk` without levels.
+pub fn decode_chunk(chunk : ByteReader, num_values : i64, t : i32, column : i32) -> Result<ColumnValues, ParseError> {
+  let d = decode_column_chunk(chunk, num_values, t, false, column)?;
+  return Result<ColumnValues, ParseError>::Ok(d.values);
 }

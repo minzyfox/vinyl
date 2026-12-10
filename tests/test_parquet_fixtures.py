@@ -72,17 +72,14 @@ class FixtureTests(unittest.TestCase):
         manifest = json.loads((self.output / 'cases.manifest.json').read_text())
         cases = {Path(c['file']).stem: c for c in manifest['cases']
                  if c['classification'] == 'unsupported'}
-        self.assertEqual(set(cases), {'nullable', 'dictionary', 'snappy', 'page_v2',
+        self.assertEqual(set(cases), {'dictionary', 'snappy', 'page_v2',
                                       'byte_array', 'nested_list', 'mixed'})
         for name, case in cases.items():
             file = pq.ParquetFile(self.output / case['file'])
             self.assertGreater(file.read().num_rows, 0, name)
             self.assertEqual(case['expected']['category'], 'unsupported')
             self.assertTrue(case['expected']['reason_code'])
-            if name == 'nullable':
-                self.assertGreater(file.read().column(0).null_count, 0)
-                self.assertGreater(file.schema.column(0).max_definition_level, 0)
-            elif name == 'dictionary':
+            if name == 'dictionary':
                 self.assertTrue(file.metadata.row_group(0).column(0).has_dictionary_page)
             elif name == 'snappy':
                 self.assertEqual(file.metadata.row_group(0).column(0).compression, 'SNAPPY')
@@ -121,6 +118,32 @@ class FixtureTests(unittest.TestCase):
         self.assertNotIn('8000000000000000', ne_zero['columns']['real'])
         below_true = dump_reference(self.output / 'types.parquet', ['flag'], filter=('flag', 'Lt', True))
         self.assertEqual(set(below_true['columns']['flag']), {False})
+
+    def test_nullable_fixture_has_levels_and_null_references(self):
+        path = self.output / 'nullable.parquet'
+        file = pq.ParquetFile(path)
+        self.assertEqual([file.schema.column(c).max_definition_level for c in range(7)], [0, 1, 1, 1, 1, 1, 1])
+        table = file.read()
+        self.assertEqual([table.column(c).null_count for c in range(7)], [0, 256, 342, 367, 0, 285, 1025])
+        groups = inspect_pages(path)
+        # Optional pages record the values their levels count; row group 1 of `value` has none.
+        self.assertEqual(sum(p['present'] for p in groups[1][3]['pages']), 0)
+        self.assertTrue(all('present' not in p for g in groups for p in g[0]['pages']))
+        full = dump_reference(path)
+        self.assertEqual(full['columns']['note'][:3], [0, None, 2147483647])
+        self.assertEqual(full['columns']['flag'][:3], [True, False, None])
+        self.assertEqual(set(full['columns']['gone']), {None})
+        # A null never matches, not even `!=`.
+        ne = dump_reference(path, ['big'], filter=('big', 'Ne', 0))
+        self.assertNotIn(None, ne['columns']['big'])
+        self.assertEqual(dump_reference(path, filter=('gone', 'Eq', 0))['row_ids'], [])
+
+    def test_hybrid_levels_reads_both_run_kinds(self):
+        from parquet_fixture_tools import hybrid_levels
+        # An RLE run of three 1s, then one bit-packed group of 1 0 1 1 0 0 0 0.
+        self.assertEqual(hybrid_levels(bytes([0x06, 0x01, 0x03, 0x0D]), 8, 1), [1, 1, 1, 1, 0, 1, 1, 0])
+        with self.assertRaisesRegex(ValueError, 'no values'):
+            hybrid_levels(bytes([0x00]), 1, 1)
 
     def test_malformed_cases_are_distinct_from_unsupported(self):
         manifest = json.loads((self.output / 'cases.manifest.json').read_text())

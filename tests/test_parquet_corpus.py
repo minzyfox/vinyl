@@ -23,6 +23,7 @@ class CorpusTests(unittest.TestCase):
         supported = [e['file'] for e in actual['parquet_files'] if e['classification'] == 'supported']
         self.assertEqual(supported, ['data/datapage_v1-uncompressed-checksum.parquet',
                                      'data/empty_data_pages_v1.parquet',
+                                     'data/int32_with_null_pages.parquet',
                                      'data/overflow_i16_page_cnt.parquet'])
         self.assertEqual(actual['reader_results'], 'not_run_reader_not_implemented')
 
@@ -42,8 +43,8 @@ class CorpusTests(unittest.TestCase):
         result = module.classify(ROOT / 'fixtures/generated/unsupported/snappy.parquet')
         self.assertEqual(result['classification'], 'unsupported')
         self.assertIn('codec_snappy', result['reason_codes'])
-        result = module.classify(ROOT / 'fixtures/generated/unsupported/nullable.parquet')
-        self.assertIn('nullable_columns', result['reason_codes'])
+        result = module.classify(ROOT / 'fixtures/generated/nullable.parquet')
+        self.assertEqual(result['classification'], 'supported')
         result = module.classify(ROOT / 'fixtures/generated/unsupported/byte_array.parquet')
         self.assertIn('physical_type_byte_array', result['reason_codes'])
         result = module.classify(ROOT / 'fixtures/generated/types.parquet')

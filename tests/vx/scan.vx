@@ -356,7 +356,7 @@ fn unsupported_files(files : &Files) -> void {
     }
   }
 
-  let nullable = open(files, "fixtures/generated/unsupported/nullable.parquet");
+  let nullable = open(files, "fixtures/generated/nullable.parquet");
   match nullable.schema() {
     Result<Schema, ParseError>::Ok(schema) => {
       let mut found = false;
@@ -432,8 +432,9 @@ fn chunk_of(s : &Scan, c : i32) -> ColumnMetaData {
 }
 
 // The mixed fixture has columns id (INT32), big (INT64), value (FLOAT), note (optional INT32) and
-// packed (Snappy INT32). A scan that reads only id, big and value plans. A scan that reads note
-// or packed is refused for that column's feature.
+// packed (Snappy INT32). A scan that skips packed plans on the CPU; one that reads note is refused
+// on the Apple GPU, which does not decode definition levels yet. A scan that reads packed is
+// refused for Snappy.
 fn mixed_file(files : &Files) -> void {
   let path = "fixtures/generated/unsupported/mixed.parquet";
   let mut s = open(files, path);
@@ -454,9 +455,9 @@ fn mixed_file(files : &Files) -> void {
   check(p.read_bytes == (value.total_compressed_size + id.total_compressed_size) as u64,
   "the mixed scan reads only the bytes of id and value");
 
-  // Every column, as when nothing is selected: note is the first one Vinyl does not read.
+  // Every column, as when nothing is selected: packed is the one Vinyl does not read.
   let all = open(files, path);
-  plan_fails(&all, UNSUPPORTED, "optional columns need definition levels (milestone 2)");
+  plan_fails(&all, UNSUPPORTED, "SNAPPY compression needs milestone 3");
   // big (INT64) plans on both engines, and an INT64 filter on it too.
   let mut big = open(files, path);
   big.select(names1("big"));
@@ -467,16 +468,34 @@ fn mixed_file(files : &Files) -> void {
   let mut packed = open(files, path);
   packed.select(names2("id", "packed"));
   plan_fails(&packed, UNSUPPORTED, "SNAPPY compression needs milestone 3");
-  // A filter column is checked too, also when it is not output.
+  // An optional filter column plans on the CPU, marked nullable, and is refused on the GPU.
   let mut note = open(files, path);
   note.select(names1("id"));
   note.filter(compare(text("note"), CompareOp::Gt, int32(1)));
-  plan_fails(&note, UNSUPPORTED, "optional columns need definition levels (milestone 2)");
-  // An unsupported filter column is refused as such, before its constant's type is compared.
+  let pn = planned(&note, Engine::Cpu);
+  check_column(&pn, 0, "note", 3, TYPE_INT32, 1);
+  check(pn.columns.get_ref(0).nullable && !pn.columns.get_ref(1).nullable, "only note is nullable");
+  match note.plan(Engine::AppleGpu) {
+    Result<ScanPlan, ParseError>::Ok(_p) => {
+      panic("the Apple GPU planned an optional column");
+    }
+    Result<ScanPlan, ParseError>::Err(e) => {
+      check(error_kind_code(e.kind) == UNSUPPORTED &&
+      same_text(e.reason, "the Apple GPU does not read optional columns yet") &&
+      e.offset == s.meta.schema.get_ref(4).offset, "the Apple GPU refuses note with the wrong error");
+    }
+  }
+  // A filter column is checked, also when it is not output, and an unsupported one is refused
+  // as such, before its constant's type is compared.
+  let mut packed_float = open(files, path);
+  packed_float.select(names1("id"));
+  packed_float.filter(compare(text("packed"), CompareOp::Gt, float32(1.0f32)));
+  plan_fails(&packed_float, UNSUPPORTED, "SNAPPY compression needs milestone 3");
+  // A readable optional column takes only a constant of its type.
   let mut note_float = open(files, path);
   note_float.select(names1("id"));
   note_float.filter(compare(text("note"), CompareOp::Gt, float32(1.0f32)));
-  plan_fails(&note_float, UNSUPPORTED, "optional columns need definition levels (milestone 2)");
+  plan_fails(&note_float, INVALID_REQUEST, "the filter constant's type is not the column's type");
   // A readable INT64 column takes only an INT64 constant.
   let mut big_int32 = open(files, path);
   big_int32.select(names1("id"));

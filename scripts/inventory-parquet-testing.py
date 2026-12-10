@@ -84,8 +84,6 @@ def classify(path):
                         'repetition_level': col.max_repetition_level})
         if col.max_repetition_level or '.' in col.path:
             reasons.add('nested_schema')
-        if col.max_definition_level:
-            reasons.add('nullable_columns')
         if col.physical_type not in ('INT32', 'INT64', 'FLOAT', 'DOUBLE', 'BOOLEAN'):
             reasons.add('physical_type_' + col.physical_type.lower())
         if str(col.logical_type) != 'None':
@@ -125,7 +123,7 @@ def inventory(corpus):
     cases = json.loads((corpus / 'shredded_variant/cases.json').read_text())
     cases = {'shredded_variant/' + c['parquet_file']: c for c in cases if 'parquet_file' in c}
     result = {'format': 1, 'repository': REPOSITORY, 'revision': revision,
-              'pyarrow': PYARROW_VERSION, 'scope': 'required_flat_INT32_INT64_FLOAT_DOUBLE_BOOLEAN_plain_uncompressed_V1',
+              'pyarrow': PYARROW_VERSION, 'scope': 'flat_required_or_optional_INT32_INT64_FLOAT_DOUBLE_BOOLEAN_plain_uncompressed_V1',
               'reader_results': 'not_run_reader_not_implemented', 'parquet_files': [], 'auxiliary_files': []}
     for relative in sorted(git(corpus, 'ls-files').splitlines()):
         path = corpus / relative

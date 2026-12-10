@@ -1,0 +1,11 @@
+$ vinyl schema fixtures/generated/nullable.parquet
+column  type
+id      INT32 required
+note    INT32 optional
+big     INT64 optional
+value   FLOAT optional
+real    DOUBLE optional
+flag    BOOLEAN optional
+gone    INT32 optional
+1025 rows, 7 columns
+-- exit 0

@@ -1173,8 +1173,8 @@
   ],
   "counts": {
     "malformed": 35,
-    "supported": 3,
-    "unsupported": 219
+    "supported": 4,
+    "unsupported": 218
   },
   "format": 1,
   "parquet_files": [
@@ -1601,7 +1601,6 @@
       "reason_codes": [
         "dictionary_encoding",
         "encoding_plain_dictionary",
-        "nullable_columns",
         "physical_type_byte_array",
         "physical_type_int96"
       ],
@@ -1696,7 +1695,6 @@
       "reason_codes": [
         "dictionary_encoding",
         "encoding_plain_dictionary",
-        "nullable_columns",
         "physical_type_byte_array",
         "physical_type_int96"
       ],
@@ -1792,7 +1790,6 @@
         "codec_snappy",
         "dictionary_encoding",
         "encoding_plain_dictionary",
-        "nullable_columns",
         "physical_type_byte_array",
         "physical_type_int96"
       ],
@@ -1901,7 +1898,6 @@
       "reason_codes": [
         "encoding_plain_dictionary",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array",
         "physical_type_int96"
       ],
@@ -2009,7 +2005,6 @@
       "file": "data/alltypes_tiny_pages_plain.parquet",
       "reason_codes": [
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array",
         "physical_type_int96"
       ],
@@ -2082,8 +2077,7 @@
       "file": "data/alp_extended.zstd.parquet",
       "reason_codes": [
         "codec_zstd",
-        "encoding_unknown",
-        "nullable_columns"
+        "encoding_unknown"
       ],
       "row_groups": 5,
       "rows": 9032,
@@ -2104,7 +2098,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/binary.parquet",
       "reason_codes": [
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -2184,7 +2177,6 @@
       "file": "data/bson.parquet",
       "reason_codes": [
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -2207,7 +2199,6 @@
       "file": "data/byte_array_decimal.parquet",
       "reason_codes": [
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -2237,8 +2228,7 @@
       "file": "data/byte_stream_split.zstd.parquet",
       "reason_codes": [
         "codec_zstd",
-        "encoding_byte_stream_split",
-        "nullable_columns"
+        "encoding_byte_stream_split"
       ],
       "row_groups": 1,
       "rows": 300,
@@ -2353,7 +2343,6 @@
         "codec_gzip",
         "encoding_byte_stream_split",
         "logical_type",
-        "nullable_columns",
         "physical_type_fixed_len_byte_array"
       ],
       "row_groups": 1,
@@ -2382,8 +2371,7 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/column_chunk_key_value_metadata.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "nullable_columns"
+        "dictionary_encoding"
       ],
       "row_groups": 1,
       "rows": 0,
@@ -2405,8 +2393,7 @@
       "file": "data/concatenated_gzip_members.parquet",
       "reason_codes": [
         "codec_gzip",
-        "logical_type",
-        "nullable_columns"
+        "logical_type"
       ],
       "row_groups": 1,
       "rows": 513,
@@ -2429,7 +2416,6 @@
       "reason_codes": [
         "codec_gzip",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -2454,7 +2440,6 @@
         "dictionary_encoding",
         "encoding_rle_dictionary",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -2577,7 +2562,6 @@
         "encoding_rle_dictionary",
         "logical_type",
         "nested_schema",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -2599,8 +2583,7 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/datapage_v2_empty_datapage.snappy.parquet",
       "reason_codes": [
-        "codec_snappy",
-        "nullable_columns"
+        "codec_snappy"
       ],
       "row_groups": 1,
       "rows": 1,
@@ -3076,8 +3059,7 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/delta_binary_packed.parquet",
       "reason_codes": [
-        "encoding_delta_binary_packed",
-        "nullable_columns"
+        "encoding_delta_binary_packed"
       ],
       "row_groups": 1,
       "rows": 200,
@@ -3156,7 +3138,6 @@
       "reason_codes": [
         "encoding_delta_byte_array",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -3293,7 +3274,6 @@
         "encoding_delta_binary_packed",
         "encoding_delta_byte_array",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -3454,7 +3434,6 @@
         "codec_zstd",
         "encoding_delta_length_byte_array",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -3477,8 +3456,7 @@
       "file": "data/dict-page-offset-zero.parquet",
       "reason_codes": [
         "codec_snappy",
-        "dictionary_encoding",
-        "nullable_columns"
+        "dictionary_encoding"
       ],
       "row_groups": 1,
       "rows": 39,
@@ -3637,7 +3615,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/fixed_length_byte_array.parquet",
       "reason_codes": [
-        "nullable_columns",
         "physical_type_fixed_len_byte_array"
       ],
       "row_groups": 1,
@@ -3660,7 +3637,6 @@
       "file": "data/fixed_length_decimal.parquet",
       "reason_codes": [
         "logical_type",
-        "nullable_columns",
         "physical_type_fixed_len_byte_array"
       ],
       "row_groups": 1,
@@ -3683,7 +3659,6 @@
       "file": "data/fixed_length_decimal_legacy.parquet",
       "reason_codes": [
         "logical_type",
-        "nullable_columns",
         "physical_type_fixed_len_byte_array"
       ],
       "row_groups": 1,
@@ -3720,7 +3695,6 @@
       "file": "data/flba12_timestamp.parquet",
       "reason_codes": [
         "logical_type",
-        "nullable_columns",
         "physical_type_fixed_len_byte_array"
       ],
       "row_groups": 1,
@@ -3745,7 +3719,6 @@
         "dictionary_encoding",
         "encoding_rle_dictionary",
         "logical_type",
-        "nullable_columns",
         "physical_type_fixed_len_byte_array"
       ],
       "row_groups": 1,
@@ -3770,7 +3743,6 @@
         "dictionary_encoding",
         "encoding_rle_dictionary",
         "logical_type",
-        "nullable_columns",
         "physical_type_fixed_len_byte_array"
       ],
       "row_groups": 1,
@@ -3859,7 +3831,6 @@
         "dictionary_encoding",
         "encoding_rle_dictionary",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -3891,7 +3862,6 @@
         "dictionary_encoding",
         "encoding_rle_dictionary",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -3923,7 +3893,6 @@
         "dictionary_encoding",
         "encoding_rle_dictionary",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -3955,7 +3924,6 @@
         "dictionary_encoding",
         "encoding_rle_dictionary",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -3987,7 +3955,6 @@
         "dictionary_encoding",
         "encoding_rle_dictionary",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -4020,7 +3987,6 @@
         "dictionary_encoding",
         "encoding_rle_dictionary",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 50,
@@ -4053,7 +4019,6 @@
         "dictionary_encoding",
         "encoding_rle_dictionary",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 50,
@@ -4086,7 +4051,6 @@
         "dictionary_encoding",
         "encoding_rle_dictionary",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 50,
@@ -4125,7 +4089,6 @@
         "dictionary_encoding",
         "encoding_rle_dictionary",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -4164,7 +4127,6 @@
         "dictionary_encoding",
         "encoding_rle_dictionary",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 31,
@@ -4202,7 +4164,6 @@
       "reason_codes": [
         "codec_unknown",
         "encoding_plain_dictionary",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -4259,8 +4220,7 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/int32_decimal.parquet",
       "reason_codes": [
-        "logical_type",
-        "nullable_columns"
+        "logical_type"
       ],
       "row_groups": 1,
       "rows": 24,
@@ -4268,7 +4228,7 @@
     },
     {
       "bytes": 3829,
-      "classification": "unsupported",
+      "classification": "supported",
       "columns": [
         {
           "definition_level": 1,
@@ -4278,10 +4238,10 @@
           "repetition_level": 0
         }
       ],
-      "evidence": "schema and column-chunk metadata",
+      "evidence": "V1 page inspection and checksum-verified pyarrow read",
       "file": "data/int32_with_null_pages.parquet",
       "reason_codes": [
-        "nullable_columns"
+        "initial_scope"
       ],
       "row_groups": 1,
       "rows": 1000,
@@ -4323,8 +4283,7 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/int64_decimal.parquet",
       "reason_codes": [
-        "logical_type",
-        "nullable_columns"
+        "logical_type"
       ],
       "row_groups": 1,
       "rows": 24,
@@ -4348,7 +4307,6 @@
         "codec_snappy",
         "dictionary_encoding",
         "encoding_plain_dictionary",
-        "nullable_columns",
         "physical_type_int96"
       ],
       "row_groups": 1,
@@ -4394,7 +4352,6 @@
       "file": "data/json.parquet",
       "reason_codes": [
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -4428,7 +4385,6 @@
         "encoding_rle_dictionary",
         "logical_type",
         "nested_schema",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -4462,7 +4418,6 @@
         "encoding_plain_dictionary",
         "logical_type",
         "nested_schema",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -4499,7 +4454,6 @@
       "file": "data/lz4_raw_compressed.parquet",
       "reason_codes": [
         "codec_lz4",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -4567,8 +4521,7 @@
       "reason_codes": [
         "dictionary_encoding",
         "encoding_rle_dictionary",
-        "nested_schema",
-        "nullable_columns"
+        "nested_schema"
       ],
       "row_groups": 1,
       "rows": 3,
@@ -4591,8 +4544,7 @@
       "reason_codes": [
         "codec_snappy",
         "dictionary_encoding",
-        "encoding_plain_dictionary",
-        "nullable_columns"
+        "encoding_plain_dictionary"
       ],
       "row_groups": 1,
       "rows": 2,
@@ -4634,7 +4586,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/nation.dict-malformed.parquet",
       "reason_codes": [
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -4667,7 +4618,6 @@
         "encoding_plain_dictionary",
         "logical_type",
         "nested_schema",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -4721,7 +4671,6 @@
         "encoding_plain_dictionary",
         "logical_type",
         "nested_schema",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -6290,7 +6239,6 @@
         "codec_unknown",
         "dictionary_encoding",
         "encoding_plain_dictionary",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -6398,7 +6346,6 @@
       "reason_codes": [
         "logical_type",
         "nested_schema",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -6421,8 +6368,7 @@
       "file": "data/null_list.parquet",
       "reason_codes": [
         "logical_type",
-        "nested_schema",
-        "nullable_columns"
+        "nested_schema"
       ],
       "row_groups": 1,
       "rows": 1,
@@ -6530,7 +6476,6 @@
         "encoding_plain_dictionary",
         "logical_type",
         "nested_schema",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -6553,8 +6498,7 @@
       "file": "data/nulls.snappy.parquet",
       "reason_codes": [
         "codec_snappy",
-        "nested_schema",
-        "nullable_columns"
+        "nested_schema"
       ],
       "row_groups": 1,
       "rows": 8,
@@ -6575,8 +6519,7 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/old_list_structure.parquet",
       "reason_codes": [
-        "nested_schema",
-        "nullable_columns"
+        "nested_schema"
       ],
       "row_groups": 1,
       "rows": 1,
@@ -6620,8 +6563,7 @@
       "reason_codes": [
         "codec_zstd",
         "dictionary_encoding",
-        "encoding_rle_dictionary",
-        "nullable_columns"
+        "encoding_rle_dictionary"
       ],
       "row_groups": 1,
       "rows": 10,
@@ -6690,7 +6632,6 @@
         "encoding_rle_dictionary",
         "logical_type",
         "nested_schema",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -6737,7 +6678,6 @@
         "encoding_rle_dictionary",
         "logical_type",
         "nested_schema",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -6802,8 +6742,7 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/rle_boolean_encoding.parquet",
       "reason_codes": [
-        "codec_gzip",
-        "nullable_columns"
+        "codec_gzip"
       ],
       "row_groups": 1,
       "rows": 68,
@@ -6826,8 +6765,7 @@
       "reason_codes": [
         "codec_snappy",
         "dictionary_encoding",
-        "encoding_plain_dictionary",
-        "nullable_columns"
+        "encoding_plain_dictionary"
       ],
       "row_groups": 1,
       "rows": 1,
@@ -6859,7 +6797,6 @@
         "dictionary_encoding",
         "encoding_rle_dictionary",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 2,
@@ -6904,7 +6841,6 @@
         "dictionary_encoding",
         "encoding_rle_dictionary",
         "logical_type",
-        "nullable_columns",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -8560,5 +8496,5 @@
   "reader_results": "not_run_reader_not_implemented",
   "repository": "https://github.com/apache/parquet-testing",
   "revision": "0e00127a431f83388d38eebb22cf644d06e86a15",
-  "scope": "required_flat_INT32_INT64_FLOAT_DOUBLE_BOOLEAN_plain_uncompressed_V1"
+  "scope": "flat_required_or_optional_INT32_INT64_FLOAT_DOUBLE_BOOLEAN_plain_uncompressed_V1"
 }
