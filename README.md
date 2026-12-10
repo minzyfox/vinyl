@@ -7,7 +7,8 @@ Parquet files. Reads are meant to run the same scan on the CPU and the Apple GPU
 > columns, uncompressed and `PLAIN`-encoded: it selects columns, filters on one comparison, and
 > collects a table or streams batches, on the CPU or the Apple GPU. Most real files use more
 > than that, and Vinyl refuses them with a reason. The plan toward an alpha that reads the
-> numeric files pyarrow and Polars write by default is in [docs/TODO.md](docs/TODO.md).
+> numeric files pyarrow and Polars write by default is in [docs/TODO.md](docs/TODO.md), and its
+> status in the [alpha's tracking issue](https://github.com/minzyfox/vinyl/issues/41).
 
 ## What Vinyl is meant to be
 
@@ -56,7 +57,10 @@ selection and one numeric comparison filter.
 
 Later milestones add more types, nullable columns, dictionaries and V2 pages; then compression;
 then strings, more encodings and logical types; then statistics, page pruning and parallel
-scheduling. Writing follows reading. [docs/TODO.md](docs/TODO.md) tracks every item.
+scheduling. Writing follows reading. [docs/TODO.md](docs/TODO.md) holds the plan of every item, and a GitHub
+issue tracks each one's status: each milestone has a
+[tracking issue](https://github.com/minzyfox/vinyl/issues?q=is%3Aissue+label%3Atracking) whose
+sub-issues are its items.
 
 ## Building
 
