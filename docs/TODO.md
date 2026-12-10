@@ -468,10 +468,27 @@ never run on the CPU. Each step is one PR, in this order, and the CLI shows each
       its own cost). Exit 1 for a file Vinyl cannot read, 2 for a wrong command line or
       request. A FLOAT prints as numpy prints it (`3.4028235e+38`). Left for A7: an unsupported
       column's error names the column, not only its byte offset.
-- [#70][70] **A2. `INT64`, `DOUBLE` and `BOOLEAN`, required, `PLAIN`.** Host arrays, filter constants
+- Done: **A2. `INT64`, `DOUBLE` and `BOOLEAN`, required, `PLAIN`.** Host arrays, filter constants
       and comparisons for each (DOUBLE by its bits, as FLOAT). On the GPU: `INT64` and `DOUBLE`
       as 64-bit integers and bits (Metal has no `double`), with the DOUBLE comparisons checked
       as F6 checks FLOAT's; `BOOLEAN` is bit-packed, decoded on the GPU or refused there.
+      ([#70][70].) `plain_i64_at`, `plain_u64_at`, `plain_bool_at` (src/values/plain.vx);
+      `i64_matches`, `f64_bits_matches` and 64-bit key ranges (src/values/compare.vx,
+      float_compare.vx), checked against `i64` and `f64` operators in `tests/vx/compare.vx`; a
+      BOOLEAN compares as 0 or 1, so false < true. `HostInt64Array`, `HostFloat64Array` and
+      `HostBooleanArray`, an Arrow bitmap. The GPU decodes all three: a BOOLEAN lane builds one
+      byte of the bitmap. `fixtures/generated/types.parquet` (pinned pyarrow: one column of each
+      type, edge values, pages of 10 values, row groups of 257) has 8 reference queries in
+      `tests/vx/collect_reference.vx`; `tests/gpu/types_gpu.vx` compares 98 GPU scans of it with
+      the CPU's, bit for bit; `scripts/probe-apple-gpu.sh` checks the DOUBLE predicates on 2320
+      pairs against Python's binary64, as F6's probe does FLOAT's. The CLI parses INT64, DOUBLE
+      and `true`/`false` constants and prints each type. The corpus manifest now counts 3
+      supported files: `empty_data_pages_v1.parquet` reads its 3 rows, as upstream says, and
+      `overflow_i16_page_cnt.parquet` its 40000. Pinned pyarrow 26.0.1 reads none of the first
+      one's rows: Arrow C++ takes a data page without values as the end of its column chunk, a
+      confirmed bug ([apache/arrow#55342](https://github.com/apache/arrow/issues/55342), with
+      a fix in review in apache/arrow#54582). The
+      AST code generator's F24 is worked around in `room` (src/exec/cpu.vx).
 - [#71][71] **A3. Nullable flat columns.** The RLE/bit-packed hybrid decoder, definition levels
       (maximum level 1), and Arrow validity bitmaps in the host arrays. A null never matches a
       comparison. The CLI prints nulls. The GPU refuses nullable columns until it decodes the

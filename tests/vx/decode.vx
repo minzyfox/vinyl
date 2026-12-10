@@ -1,6 +1,7 @@
 // Checks the chunk decoder (src/file/pages.vx, docs/DECODE.md step 1). Hand-built chunks, with page
-// headers written in Thrift's compact protocol, cover one page, many pages, an empty chunk, and
-// each refusal with its kind, file offset, column and page. Then every planned chunk of the four
+// headers written in Thrift's compact protocol, cover one page, many pages, an empty chunk, the
+// 8-byte INT64 and DOUBLE values and the bit-packed BOOLEAN values of alpha step A2, and each
+// refusal with its kind, file offset, column and page. Then every planned chunk of the four
 // fixtures in scope decodes to the values that scripts/generate-parquet-fixtures.py wrote, with
 // exact FLOAT bits. Run with scripts/test-vx.sh. It prints "decode: ok".
 import core::ptr;
@@ -114,6 +115,16 @@ fn words2(a : u32, b : u32) -> Vec<u32> {
   return v;
 }
 
+// A V1 PLAIN data page of `num_values` values whose body is `body`, with correct sizes.
+fn push_body(v : &mut Vec<u8>, num_values : i32, body : &Vec<u8>) -> void {
+  push_header(v, 0, body.len(), body.len(), num_values, 0);
+  let mut i : i32 = 0;
+  while i < body.len() {
+    let _pushed = v.push(body.get(i));
+    i += 1;
+  }
+}
+
 fn decode(v : &Vec<u8>, num_values : i64, t : i32) -> Result<ColumnValues, ParseError> {
   return decode_chunk(unsafe { vec_reader(v, CHUNK_BASE) }, num_values, t, CHUNK_COLUMN);
 }
@@ -128,6 +139,9 @@ fn ints(r : Result<ColumnValues, ParseError>) -> Vec<i32> {
         }
         ColumnValues::Float32Bits(_v) => {
           panic("an INT32 chunk decoded as FLOAT");
+        }
+        _ => {
+          panic("another type than the test expects");
         }
       }
     }
@@ -147,6 +161,66 @@ fn floats(r : Result<ColumnValues, ParseError>) -> Vec<u32> {
         }
         ColumnValues::Int32(_v) => {
           panic("a FLOAT chunk decoded as INT32");
+        }
+        _ => {
+          panic("another type than the test expects");
+        }
+      }
+    }
+    Result<ColumnValues, ParseError>::Err(e) => {
+      println!("kind {} at {}: {}", error_kind_code(e.kind), e.offset, text(e.reason));
+      panic("a chunk that should decode does not");
+    }
+  }
+}
+
+fn longs(r : Result<ColumnValues, ParseError>) -> Vec<i64> {
+  match r {
+    Result<ColumnValues, ParseError>::Ok(c) => {
+      match c {
+        ColumnValues::Int64(v) => {
+          return v;
+        }
+        _ => {
+          panic("an INT64 chunk decoded as another type");
+        }
+      }
+    }
+    Result<ColumnValues, ParseError>::Err(e) => {
+      println!("kind {} at {}: {}", error_kind_code(e.kind), e.offset, text(e.reason));
+      panic("a chunk that should decode does not");
+    }
+  }
+}
+
+fn doubles(r : Result<ColumnValues, ParseError>) -> Vec<u64> {
+  match r {
+    Result<ColumnValues, ParseError>::Ok(c) => {
+      match c {
+        ColumnValues::Float64Bits(v) => {
+          return v;
+        }
+        _ => {
+          panic("a DOUBLE chunk decoded as another type");
+        }
+      }
+    }
+    Result<ColumnValues, ParseError>::Err(e) => {
+      println!("kind {} at {}: {}", error_kind_code(e.kind), e.offset, text(e.reason));
+      panic("a chunk that should decode does not");
+    }
+  }
+}
+
+fn flags(r : Result<ColumnValues, ParseError>) -> Vec<u8> {
+  match r {
+    Result<ColumnValues, ParseError>::Ok(c) => {
+      match c {
+        ColumnValues::Boolean(v) => {
+          return v;
+        }
+        _ => {
+          panic("a BOOLEAN chunk decoded as another type");
         }
       }
     }
@@ -212,6 +286,78 @@ fn decodes_hand_built_chunks() -> void {
   check(f.get(0) == 0x8000_0000u32 && f.get(1) == 0x7FC0_0001u32 && f.get(2) == 1u32, "two pages: the FLOAT bits");
 }
 
+// The 64-bit and BOOLEAN values of alpha step A2.
+fn decodes_wide_and_bit_chunks() -> void {
+  // One INT64 page: the least value and -2, each as two words, the low one first.
+  let mut big = Vec<u8>::new();
+  let mut w = words2(0u32, 0x8000_0000u32);
+  let _lo = w.push(0xFFFF_FFFEu32);
+  let _hi = w.push(0xFFFF_FFFFu32);
+  push_header(&mut big, 0, 16, 16, 2, 0);
+  let mut i : i32 = 0;
+  while i < w.len() {
+    push_word(&mut big, w.get(i));
+    i += 1;
+  }
+  let l = longs(decode(&big, 2, TYPE_INT64));
+  check(l.len() == 2, "INT64: 2 values");
+  check(l.get(0) == -9223372036854775807i64 - 1i64 && l.get(1) == -2i64, "INT64: the values");
+
+  // Two DOUBLE pages: -0.0 and a NaN payload, then the smallest subnormal. The bits stay exact.
+  let mut real = Vec<u8>::new();
+  push_header(&mut real, 0, 16, 16, 2, 0);
+  push_word(&mut real, 0u32);
+  push_word(&mut real, 0x8000_0000u32);
+  push_word(&mut real, 1u32);
+  push_word(&mut real, 0x7FF8_0000u32);
+  push_header(&mut real, 0, 8, 8, 1, 0);
+  push_word(&mut real, 1u32);
+  push_word(&mut real, 0u32);
+  let d = doubles(decode(&real, 3, TYPE_DOUBLE));
+  check(d.len() == 3, "DOUBLE: 3 values");
+  check(d.get(0) == 0x8000_0000_0000_0000u64 && d.get(1) == 0x7FF8_0000_0000_0001u64 && d.get(2) == 1u64,
+  "DOUBLE: the bits");
+
+  // Two BOOLEAN pages: 10 values in 2 bytes, least significant bit first, then 3 values in a byte
+  // whose unused high bits are set, which the decoder ignores.
+  let mut flag = Vec<u8>::new();
+  let mut b = Vec<u8>::new();
+  let _b0 = b.push(0xA5u8);
+  let _b1 = b.push(0x02u8);
+  push_body(&mut flag, 10, &b);
+  let mut c = Vec<u8>::new();
+  let _c0 = c.push(0xFDu8);
+  push_body(&mut flag, 3, &c);
+  let f = flags(decode(&flag, 13, TYPE_BOOLEAN));
+  check(f.len() == 13, "BOOLEAN: 13 values");
+  let want = [1u8, 0u8, 1u8, 0u8, 0u8, 1u8, 0u8, 1u8, 0u8, 1u8, 1u8, 0u8, 1u8];
+  let mut k : i32 = 0;
+  while k < 13 {
+    check(f.get(k) == want[k], "BOOLEAN: a value");
+    k += 1;
+  }
+
+  // Sizes: 12 bytes for 2 INT64 values, 2 bytes for 3 BOOLEAN values, and a BOOLEAN chunk
+  // shorter than its values.
+  let mut wide = Vec<u8>::new();
+  push_header(&mut wide, 0, 12, 12, 2, 0);
+  push_word(&mut wide, 1u32);
+  push_word(&mut wide, 2u32);
+  push_word(&mut wide, 3u32);
+  check(fails(decode(&wide, 2, TYPE_INT64), MALFORMED, CHUNK_BASE, 0,
+  "a page's size is not the size of its values"), "12 bytes for 2 INT64 values");
+  let mut two = Vec<u8>::new();
+  let _t0 = two.push(1u8);
+  let _t1 = two.push(0u8);
+  let mut loose = Vec<u8>::new();
+  push_body(&mut loose, 3, &two);
+  check(fails(decode(&loose, 3, TYPE_BOOLEAN), MALFORMED, CHUNK_BASE, 0,
+  "a page's size is not the size of its values"), "2 bytes for 3 BOOLEAN values");
+  let one_byte = Vec<u8>::new();
+  check(fails(decode(&one_byte, 9, TYPE_BOOLEAN), BAD_LENGTH, CHUNK_BASE, -1,
+  "a column chunk is shorter than its values"), "a BOOLEAN chunk shorter than its values");
+}
+
 fn refuses_bad_chunks() -> void {
   let mut page = Vec<u8>::new();
   push_page(&mut page, &words2(1u32, 2u32));
@@ -251,7 +397,7 @@ fn refuses_bad_chunks() -> void {
   push_word(&mut wide, 2u32);
   push_word(&mut wide, 3u32);
   check(fails(decode(&wide, 2, TYPE_INT32), MALFORMED, CHUNK_BASE, 0,
-  "a page's size is not 4 bytes for each of its values"), "12 bytes for 2 values");
+  "a page's size is not the size of its values"), "12 bytes for 2 values");
 
   // The page declares 8 bytes, and the chunk ends 4 bytes into them.
   let mut cut = Vec<u8>::new();
@@ -389,6 +535,7 @@ fn decodes_fixture(files : &Files, path : *const i8, rows : i64) -> i64 {
 
 fn main(root : Root) -> i32 {
   decodes_hand_built_chunks();
+  decodes_wide_and_bit_chunks();
   refuses_bad_chunks();
   let files = &root.files;
   check(decodes_fixture(files, "fixtures/generated/empty.parquet", 0) == 0, "empty");

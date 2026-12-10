@@ -1,0 +1,9 @@
+$ vinyl explain fixtures/generated/types.parquet --select id,real --filter real>20
+engine: cpu
+rows: 1025 in 4 row groups
+decode real DOUBLE: output and filter
+decode id INT32: output
+filter: real > double bits 4034000000000000
+output: id real
+read: 23940 bytes in 8 column chunks
+-- exit 0

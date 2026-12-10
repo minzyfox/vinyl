@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 
 import pyarrow.parquet as pq
-from parquet_fixture_tools import PYARROW_VERSION, inspect_pages, write_json
+from parquet_fixture_tools import PYARROW_VERSION, PageHeader, inspect_pages, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'https://github.com/apache/parquet-testing'
@@ -53,6 +53,25 @@ def upstream_issue(relative, case):
     return None
 
 
+def page_types(path):
+    """The PageHeader.type of every page of every column chunk, from the page headers: a data
+    page V2 is visible only there, not in the column-chunk metadata."""
+    data = path.read_bytes()
+    metadata = pq.ParquetFile(path).metadata
+    types = set()
+    for r in range(metadata.num_row_groups):
+        group = metadata.row_group(r)
+        for c in range(group.num_columns):
+            column = group.column(c)
+            start = column.data_page_offset
+            reader = PageHeader(data[start:start + column.total_compressed_size])
+            while reader.pos < len(reader.data):
+                header = reader.fields()
+                types.add(header.get(1))
+                reader.take(header[3])
+    return types
+
+
 def classify(path):
     file = pq.ParquetFile(path)
     reasons = set()
@@ -67,7 +86,7 @@ def classify(path):
             reasons.add('nested_schema')
         if col.max_definition_level:
             reasons.add('nullable_columns')
-        if col.physical_type not in ('INT32', 'FLOAT'):
+        if col.physical_type not in ('INT32', 'INT64', 'FLOAT', 'DOUBLE', 'BOOLEAN'):
             reasons.add('physical_type_' + col.physical_type.lower())
         if str(col.logical_type) != 'None':
             reasons.add('logical_type')
@@ -81,6 +100,9 @@ def classify(path):
                 reasons.add('dictionary_encoding')
             for encoding in set(col.encodings) - {'PLAIN', 'RLE', 'BIT_PACKED'}:
                 reasons.add('encoding_' + encoding.lower())
+    if not reasons and 3 in page_types(path):
+        # PageType.DATA_PAGE_V2 = 3.
+        reasons.add('data_page_v2')
     if not reasons:
         # Only the strict initial-scope candidates are decoded. Known corrupt files
         # never reach this branch. Verify V1 headers, plain payloads and page CRCs.
@@ -103,7 +125,7 @@ def inventory(corpus):
     cases = json.loads((corpus / 'shredded_variant/cases.json').read_text())
     cases = {'shredded_variant/' + c['parquet_file']: c for c in cases if 'parquet_file' in c}
     result = {'format': 1, 'repository': REPOSITORY, 'revision': revision,
-              'pyarrow': PYARROW_VERSION, 'scope': 'milestone_1_required_flat_INT32_FLOAT_plain_uncompressed_V1',
+              'pyarrow': PYARROW_VERSION, 'scope': 'required_flat_INT32_INT64_FLOAT_DOUBLE_BOOLEAN_plain_uncompressed_V1',
               'reader_results': 'not_run_reader_not_implemented', 'parquet_files': [], 'auxiliary_files': []}
     for relative in sorted(git(corpus, 'ls-files').splitlines()):
         path = corpus / relative

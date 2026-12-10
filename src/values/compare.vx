@@ -41,12 +41,40 @@ ensures writes_only()
   return false;
 }
 
+// `v op c`, as signed 64-bit integers. An unknown code matches nothing.
+pub fn i64_matches(v : i64, op : i32, c : i64) on Topology::Any -> bool
+ensures writes_only()
+{
+  if op == OP_EQ { return v == c; }
+  if op == OP_NE { return v != c; }
+  if op == OP_LT { return v < c; }
+  if op == OP_LE { return v <= c; }
+  if op == OP_GT { return v > c; }
+  if op == OP_GE { return v >= c; }
+  return false;
+}
+
+// `bits op c` under IEEE rules, on the encoded bits of two DOUBLE values, as `f32_bits_matches`
+// does for FLOAT.
+pub fn f64_bits_matches(bits : u64, op : i32, c : u64) on Topology::Any -> bool
+ensures writes_only()
+{
+  if op == OP_EQ { return f64_bits_eq(bits, c); }
+  if op == OP_NE { return f64_bits_ne(bits, c); }
+  if op == OP_LT { return f64_bits_lt(bits, c); }
+  if op == OP_LE { return f64_bits_le(bits, c); }
+  if op == OP_GT { return f64_bits_gt(bits, c); }
+  if op == OP_GE { return f64_bits_ge(bits, c); }
+  return false;
+}
+
 // The same comparisons, for a loop over many values with one constant: `value op c` as a range
 // of keys, prepared once by `i32_range` or `f32_bits_range`, and then `key_in` at each value. A
 // value's key is unsigned and ordered as the values are, so every operator becomes one range
 // (`!=` the complement of one), and a value is checked with a subtraction and one unsigned
 // comparison, without a branch. `i32_matches` and `f32_bits_matches` remain the definitions:
-// tests/vx/compare.vx checks that both forms agree on every operator and edge value.
+// tests/vx/compare.vx checks that both forms agree on every operator and edge value. A BOOLEAN
+// value is compared as the INT32 0 or 1, so false < true, as Arrow and Polars order them.
 // probes/filter_select.vx measured the CPU filter 3.9 times faster this way. The GPU's kernels
 // keep the definitions: the operator is the same in every lane, so its branches cost nothing.
 //
@@ -135,4 +163,80 @@ pub fn f32_bits_range(op : i32, c : u32) -> KeyRange {
   }
   let k = f32_key(c);
   return range_around(op, k, k, F32_KEY_NEG_INF, F32_KEY_POS_INF);
+}
+
+// The 64-bit keys of INT64 and DOUBLE values, as `KeyRange` for 32-bit ones.
+struct KeyRange64 {
+  lo : u64,
+  span : u64,
+  invert : bool,
+}
+
+pub fn i64_key(v : i64) on Topology::Any -> u64
+ensures writes_only()
+{
+  return (v as u64) ^ 0x8000_0000_0000_0000u64;
+}
+
+pub fn f64_key(bits : u64) on Topology::Any -> u64
+ensures writes_only()
+{
+  return bits ^ ((((bits as i64) >> 63i64) as u64) | 0x8000_0000_0000_0000u64);
+}
+
+const F64_KEY_NEG_INF : u64 = 0x000F_FFFF_FFFF_FFFFu64;
+const F64_KEY_POS_INF : u64 = 0xFFF0_0000_0000_0000u64;
+const F64_KEY_NEG_ZERO : u64 = 0x7FFF_FFFF_FFFF_FFFFu64;
+const F64_KEY_POS_ZERO : u64 = 0x8000_0000_0000_0000u64;
+
+pub fn key_in64(key : u64, lo : u64, span : u64, invert : bool) on Topology::Any -> bool
+ensures writes_only()
+{
+  return (key - lo <= span) != invert;
+}
+
+fn key_range64(lo : u64, hi : u64, invert : bool) -> KeyRange64 {
+  if lo > hi {
+    return KeyRange64 {
+      lo: 0u64, span: 0xFFFF_FFFF_FFFF_FFFFu64, invert: !invert
+    };
+  }
+  return KeyRange64 {
+    lo: lo, span: hi - lo, invert: invert
+  };
+}
+
+fn range_around64(op : i32, eq_lo : u64, eq_hi : u64, min : u64, max : u64) -> KeyRange64 {
+  if op == OP_EQ { return key_range64(eq_lo, eq_hi, false); }
+  if op == OP_NE { return key_range64(eq_lo, eq_hi, true); }
+  if op == OP_LT {
+    if eq_lo == min { return key_range64(1u64, 0u64, false); }
+    return key_range64(min, eq_lo - 1u64, false);
+  }
+  if op == OP_LE { return key_range64(min, eq_hi, false); }
+  if op == OP_GT {
+    if eq_hi == max { return key_range64(1u64, 0u64, false); }
+    return key_range64(eq_hi + 1u64, max, false);
+  }
+  if op == OP_GE { return key_range64(eq_lo, max, false); }
+  return key_range64(1u64, 0u64, false);
+}
+
+// `i64_matches(v, op, c)` as a range of `i64_key(v)`.
+pub fn i64_range(op : i32, c : i64) -> KeyRange64 {
+  let k = i64_key(c);
+  return range_around64(op, k, k, 0u64, 0xFFFF_FFFF_FFFF_FFFFu64);
+}
+
+// `f64_bits_matches(bits, op, c)` as a range of `f64_key(bits)`, as `f32_bits_range`.
+pub fn f64_bits_range(op : i32, c : u64) -> KeyRange64 {
+  let cm = c & 0x7FFF_FFFF_FFFF_FFFFu64;
+  if cm > 0x7FF0_0000_0000_0000u64 {
+    return key_range64(1u64, 0u64, op == OP_NE);
+  }
+  if cm == 0u64 {
+    return range_around64(op, F64_KEY_NEG_ZERO, F64_KEY_POS_ZERO, F64_KEY_NEG_INF, F64_KEY_POS_INF);
+  }
+  let k = f64_key(c);
+  return range_around64(op, k, k, F64_KEY_NEG_INF, F64_KEY_POS_INF);
 }

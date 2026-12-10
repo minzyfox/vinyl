@@ -1,8 +1,10 @@
 // Columns in the Arrow layout, in CPU memory (docs/ENGINES.md, layer 4).
 //
-// A required INT32 or FLOAT column is one buffer of little-endian values, back to back, and its
-// length. A FLOAT column keeps the bits of each value, so a `u32` buffer has the same bytes as
-// Arrow's float32 buffer. Validity bitmaps come with nullable columns (milestone 2), and offsets
+// A required INT32, INT64, FLOAT or DOUBLE column is one buffer of little-endian values, back to
+// back, and its length. A FLOAT or DOUBLE column keeps the bits of each value, so a `u32` or `u64`
+// buffer has the same bytes as Arrow's float32 or float64 buffer. A BOOLEAN column is Arrow's
+// bitmap: one bit for each value, value `i` in bit `i % 8` of byte `i / 8`, and the bits after
+// the last value 0. Validity bitmaps come with nullable columns (milestone 2), and offsets
 // with strings (milestone 4). Their layout functions will be written here once, generic over the
 // memory of the tensor.
 //
@@ -22,9 +24,29 @@ struct HostFloat32Array {
   len : i32,
 }
 
+struct HostInt64Array {
+  values : Tensor<i64, [?]>,
+  len : i32,
+}
+
+// The bits of each DOUBLE value.
+struct HostFloat64Array {
+  values : Tensor<u64, [?]>,
+  len : i32,
+}
+
+// `len` values in a bitmap of `(len + 7) / 8` bytes.
+struct HostBooleanArray {
+  bits : Tensor<u8, [?]>,
+  len : i32,
+}
+
 enum HostArray {
   Int32(HostInt32Array),
+  Int64(HostInt64Array),
   Float32(HostFloat32Array),
+  Float64(HostFloat64Array),
+  Boolean(HostBooleanArray),
 }
 
 // The output of a scan in CPU memory: one array for each output column, in output order, all of
@@ -62,13 +84,83 @@ pub fn host_float32_array(v : &Vec<u32>) -> HostFloat32Array {
   };
 }
 
+pub fn host_int64_array(v : &Vec<i64>) -> HostInt64Array {
+  let n = v.len();
+  let mut values = Tensor<i64, [?]>::new([n]);
+  let mut i : i32 = 0;
+  while i < n {
+    values[i] = v.get(i);
+    i += 1;
+  }
+  return HostInt64Array {
+    values: values, len: n
+  };
+}
+
+pub fn host_float64_array(v : &Vec<u64>) -> HostFloat64Array {
+  let n = v.len();
+  let mut values = Tensor<u64, [?]>::new([n]);
+  let mut i : i32 = 0;
+  while i < n {
+    values[i] = v.get(i);
+    i += 1;
+  }
+  return HostFloat64Array {
+    values: values, len: n
+  };
+}
+
+// The bytes of a bitmap of `n` values.
+pub fn bitmap_bytes(n : i32) -> i32 {
+  return n / 8 + if n % 8 == 0 { 0 } else { 1 };
+}
+
+// A bitmap of the values of `v`, one byte each, 0 for false and anything else for true.
+pub fn host_boolean_array(v : &Vec<u8>) -> HostBooleanArray {
+  let n = v.len();
+  let mut bits = Tensor<u8, [?]>::new([bitmap_bytes(n)]);
+  let mut b : i32 = 0;
+  while b < bitmap_bytes(n) {
+    let mut byte : u8 = 0u8;
+    let mut k : i32 = 0;
+    while k < 8 && b * 8 + k < n {
+      if v.get(b * 8 + k) != 0u8 {
+        byte = byte | (1u8 << (k as u8));
+      }
+      k += 1;
+    }
+    bits[b] = byte;
+    b += 1;
+  }
+  return HostBooleanArray {
+    bits: bits, len: n
+  };
+}
+
+impl HostBooleanArray {
+  // Value `i`, which is below `len`.
+  pub fn get(self : &HostBooleanArray, i : i32) -> bool {
+    assert(i >= 0 && i < self.len, "HostBooleanArray::get: no such value");
+    return ((self.bits[i / 8] >> ((i % 8) as u8)) & 1u8) != 0u8;
+  }
+}
+
 impl HostArray {
   pub fn len(self : &HostArray) -> i32 {
     match self {
       HostArray::Int32(a) => {
         return a.len;
       }
+      HostArray::Int64(a) => {
+        return a.len;
+      }
       HostArray::Float32(a) => {
+        return a.len;
+      }
+      HostArray::Float64(a) => {
+        return a.len;
+      }
+      HostArray::Boolean(a) => {
         return a.len;
       }
     }

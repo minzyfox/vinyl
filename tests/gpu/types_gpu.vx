@@ -1,0 +1,258 @@
+// Checks the Apple GPU driver on the INT64, DOUBLE and BOOLEAN columns of alpha step A2
+// (src/exec/gpu.vx): on fixtures/generated/types.parquet, `collect` through `GpuExecutor` gives the
+// CPU driver's batch, with the same names, rows and exact bits, for seven projections and for
+// every comparison operator with edge constants: INT64 filters on `big` (both extremes, 0, -1 and
+// 2^32) that output only `id`, DOUBLE filters on `real` (zeros of both signs, a subnormal, 20.0,
+// both infinities and a NaN) that output every column, and BOOLEAN filters on `flag` (false and
+// true) that output `flag` and `id`. A BOOLEAN array is compared byte by byte as a bitmap, so the
+// bits after its last value must match as well. The fixture's pages hold 10 values and its row
+// groups 257 rows, so a page and a row group start inside a byte of the bitmap. The CPU batches
+// match the pyarrow references (tests/vx/collect_reference.vx), so the GPU's do as well.
+//
+// It needs the machine file, so scripts/test-gpu.sh runs it, on Metal and with VX_METAL=0.
+// It prints the Metal launches it expects, then "types_gpu: ok".
+import core::ptr;
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::scan;
+import vinyl::arrow;
+import vinyl::exec::executor;
+import vinyl::exec::cpu;
+import vinyl::exec::gpu;
+
+fn path() -> *const i8 {
+  return "fixtures/generated/types.parquet";
+}
+
+const NO_FILTER : i32 = 0;
+const ON_BIG : i32 = 1;
+const ON_REAL : i32 = 2;
+const ON_FLAG : i32 = 3;
+
+fn check(ok : bool, what : *const i8) -> void {
+  if !ok {
+    panic(what);
+  }
+}
+
+fn text(s : *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+fn same_text(a : *const i8, b : *const i8) -> bool {
+  let mut i : u64 = 0u64;
+  loop {
+    let x = unsafe { *add(a, i as usize) } as u8;
+    let y = unsafe { *add(b, i as usize) } as u8;
+    if x != y {
+      return false;
+    }
+    if x == 0u8 {
+      return true;
+    }
+    i += 1u64;
+  }
+}
+
+fn op_of(op : i32) -> CompareOp {
+  if op == 0 {
+    return CompareOp::Eq;
+  }
+  if op == 1 {
+    return CompareOp::Ne;
+  }
+  if op == 2 {
+    return CompareOp::Lt;
+  }
+  if op == 3 {
+    return CompareOp::Le;
+  }
+  if op == 4 {
+    return CompareOp::Gt;
+  }
+  return CompareOp::Ge;
+}
+
+// The projection `a`, `b` (every column when `a` is "", one when `b` is ""), and the filter, with
+// its constant's bits in `c`.
+fn scan_of(files : &Files, a : *const i8, b : *const i8, filter : i32, op : i32, c : u64) -> Scan {
+  let mut s = match scan(files, &text(path())) {
+    Result<Scan, ParseError>::Ok(s) => {
+      s
+    }
+    Result<Scan, ParseError>::Err(_e) => {
+      panic("the types fixture does not open");
+    }
+  };
+  if !same_text(a, "") {
+    let mut v = Vec<String>::new();
+    let _a = v.push(text(a));
+    if !same_text(b, "") {
+      let _b = v.push(text(b));
+    }
+    s.select(v);
+  }
+  if filter == ON_BIG {
+    s.filter(compare(text("big"), op_of(op), int64(c as i64)));
+  }
+  if filter == ON_REAL {
+    s.filter(compare(text("real"), op_of(op), float64_bits(c)));
+  }
+  if filter == ON_FLAG {
+    s.filter(compare(text("flag"), op_of(op), boolean(c != 0u64)));
+  }
+  return s;
+}
+
+// The type of an array, and its contents as 64-bit words: each value's bits, or each byte of a
+// BOOLEAN bitmap.
+struct Words {
+  kind : i32,
+  len : i32,
+  words : Vec<u64>,
+}
+
+fn words_of(a : &HostArray) -> Words {
+  let mut w = Vec<u64>::new();
+  let mut kind : i32 = 0;
+  let n = a.len();
+  match a {
+    HostArray::Int32(x) => {
+      let mut i : i32 = 0;
+      while i < n {
+        let _p = w.push((x.values[i] as u32) as u64);
+        i += 1;
+      }
+    }
+    HostArray::Int64(x) => {
+      kind = 1;
+      let mut i : i32 = 0;
+      while i < n {
+        let _p = w.push(x.values[i] as u64);
+        i += 1;
+      }
+    }
+    HostArray::Float32(x) => {
+      kind = 2;
+      let mut i : i32 = 0;
+      while i < n {
+        let _p = w.push(x.values[i] as u64);
+        i += 1;
+      }
+    }
+    HostArray::Float64(x) => {
+      kind = 3;
+      let mut i : i32 = 0;
+      while i < n {
+        let _p = w.push(x.values[i]);
+        i += 1;
+      }
+    }
+    HostArray::Boolean(x) => {
+      kind = 4;
+      let mut b : i32 = 0;
+      while b < bitmap_bytes(n) {
+        let _p = w.push(x.bits[b] as u64);
+        b += 1;
+      }
+    }
+  }
+  return Words {
+    kind: kind, len: n, words: w
+  };
+}
+
+fn same_array(a : &HostArray, b : &HostArray) -> bool {
+  let x = words_of(a);
+  let y = words_of(b);
+  if x.kind != y.kind || x.len != y.len || x.words.len() != y.words.len() {
+    return false;
+  }
+  let mut i : i32 = 0;
+  while i < x.words.len() {
+    if x.words.get(i) != y.words.get(i) {
+      return false;
+    }
+    i += 1;
+  }
+  return true;
+}
+
+// The GPU's batch of this scan is the CPU's. Returns the Metal launches the GPU's scan makes:
+// one for each output column, and three more with a filter (mask, rank and select).
+fn agrees(files : &Files, a : *const i8, b : *const i8, filter : i32, op : i32, c : u64) -> i32 {
+  let mut cs = scan_of(files, a, b, filter, op, c);
+  let mut cpu = CpuExecutor {};
+  let cb = match collect(&mut cs, &mut cpu) {
+    Result<HostBatch, ParseError>::Ok(b) => {
+      b
+    }
+    Result<HostBatch, ParseError>::Err(_e) => {
+      panic("the CPU does not collect a scan in scope");
+    }
+  };
+  let mut gs = scan_of(files, a, b, filter, op, c);
+  let mut gpu = GpuExecutor {};
+  let g = match collect(&mut gs, &mut gpu) {
+    Result<DeviceBatch, ParseError>::Ok(d) => {
+      d.to_host()
+    }
+    Result<DeviceBatch, ParseError>::Err(e) => {
+      println!("kind {} at {}", error_kind_code(e.kind), e.offset);
+      panic("the GPU does not collect a scan in scope");
+    }
+  };
+  check(g.num_rows == cb.num_rows, "the GPU gives another number of rows");
+  check(g.num_columns() == cb.num_columns(), "the GPU gives another number of columns");
+  let mut k : i32 = 0;
+  while k < cb.num_columns() {
+    check(g.names.get_ref(k).eq(cb.names.get_ref(k)), "the GPU names a column differently");
+    check(same_array(g.arrays.get_ref(k), cb.arrays.get_ref(k)), "the GPU gives other values");
+    k += 1;
+  }
+  if filter == NO_FILTER {
+    return cb.num_columns();
+  }
+  return cb.num_columns() + 3;
+}
+
+fn main(root : Root) -> i32 {
+  let files = &root.files;
+  // Every column, each new column alone, and two in the order opposite to the file's.
+  let mut launches = agrees(files, "", "", NO_FILTER, 0, 0u64);
+  launches += agrees(files, "big", "", NO_FILTER, 0, 0u64);
+  launches += agrees(files, "real", "", NO_FILTER, 0, 0u64);
+  launches += agrees(files, "flag", "", NO_FILTER, 0, 0u64);
+  launches += agrees(files, "flag", "big", NO_FILTER, 0, 0u64);
+  launches += agrees(files, "real", "value", NO_FILTER, 0, 0u64);
+  launches += agrees(files, "flag", "id", NO_FILTER, 0, 0u64);
+  let longs = [0x8000_0000_0000_0000u64, 0xFFFF_FFFF_FFFF_FFFFu64, 0u64, 0x1_0000_0000u64, 0x7FFF_FFFF_FFFF_FFFFu64];
+  let doubles = [0u64, 0x8000_0000_0000_0000u64, 1u64, 0x4034_0000_0000_0000u64, 0x7FF0_0000_0000_0000u64,
+    0xFFF0_0000_0000_0000u64, 0x7FF8_0000_0000_0001u64];
+  let mut op : i32 = 0;
+  while op < 6 {
+    let mut i : i32 = 0;
+    while i < 5 {
+      launches += agrees(files, "id", "", ON_BIG, op, longs[i]);
+      i += 1;
+    }
+    let mut j : i32 = 0;
+    while j < 7 {
+      launches += agrees(files, "", "", ON_REAL, op, doubles[j]);
+      j += 1;
+    }
+    launches += agrees(files, "flag", "id", ON_FLAG, op, 0u64);
+    launches += agrees(files, "flag", "id", ON_FLAG, op, 1u64);
+    op += 1;
+  }
+  // Unfiltered: 5 + 1 + 1 + 1 + 2 + 2 + 2. Filters: 30 INT64 of 1 + 3, 42 DOUBLE of 5 + 3,
+  // 12 BOOLEAN of 2 + 3.
+  check(launches == 14 + 30 * 4 + 42 * 8 + 12 * 5, "the scans make another number of launches");
+  println!("launches: {}", launches);
+  println!("types_gpu: ok");
+  return 0;
+}

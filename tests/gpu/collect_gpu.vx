@@ -126,6 +126,9 @@ fn same_array(a : &HostArray, b : &HostArray) -> bool {
         HostArray::Float32(_y) => {
           return false;
         }
+        _ => {
+          return false;
+        }
       }
     }
     HostArray::Float32(x) => {
@@ -146,7 +149,13 @@ fn same_array(a : &HostArray, b : &HostArray) -> bool {
           }
           return true;
         }
+        _ => {
+          return false;
+        }
       }
+    }
+    _ => {
+      return false;
     }
   }
 }

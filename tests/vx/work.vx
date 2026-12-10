@@ -113,6 +113,9 @@ fn same_values(a : &ColumnValues, b : &ColumnValues) -> bool {
         ColumnValues::Float32Bits(_y) => {
           return false;
         }
+        _ => {
+          return false;
+        }
       }
     }
     ColumnValues::Float32Bits(x) => {
@@ -123,7 +126,13 @@ fn same_values(a : &ColumnValues, b : &ColumnValues) -> bool {
         ColumnValues::Float32Bits(y) => {
           return x == y;
         }
+        _ => {
+          return false;
+        }
       }
+    }
+    _ => {
+      return false;
     }
   }
 }
@@ -157,7 +166,7 @@ fn walks_fixture(files : &Files, path : *const i8) -> i32 {
           panic("a fixture chunk does not read");
         }
       };
-      let want = spans_of(pages_of(unsafe { vec_reader(&bytes, range.offset) }, range.num_values,
+      let want = spans_of(pages_of(unsafe { vec_reader(&bytes, range.offset) }, range.num_values, pc.physical_type,
       pc.column));
       check(got.len() == want.len(), "the work list has another number of pages");
       let mut held : i64 = 0;

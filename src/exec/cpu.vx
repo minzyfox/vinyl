@@ -3,9 +3,10 @@
 // It loops and places, and decodes nothing by itself: values come from `decode_spans`, which
 // reads the work list's pages of each chunk with the element functions of src/values/plain.vx, through
 // a tensor view of the chunk in the mapped file (no copy). The filter compares each value's key
-// with a range prepared once for the scan (`i32_range` or `f32_bits_range`, then `key_in`, in
-// src/values/compare.vx), which give the answers of `i32_matches` and `f32_bits_matches`, the
-// definitions that the GPU's kernels call.
+// with a range prepared once for the scan (`i32_range`, `i64_range`, `f32_bits_range` or
+// `f64_bits_range`, then `key_in` or `key_in64`, in src/values/compare.vx), which give the
+// answers of `i32_matches`, `i64_matches`, `f32_bits_matches` and `f64_bits_matches`, the
+// definitions that the GPU's kernels call. A BOOLEAN value is compared as the INT32 0 or 1.
 //
 // The work goes one column at a time, so one decoded chunk is in memory at once, beside the
 // selections and the output:
@@ -53,7 +54,8 @@ fn decode_planned(work : &WorkList, file : &MappedFile, g : i32, c : i32) -> Res
 
 // The rows of `v` whose key lies in range `r`, ascending: the rows where `v[i] op c` holds.
 // The range's fields are read once, so the loop holds only scalars. The room is the row group's
-// rows, so the selection never grows: `cost` counts 4 bytes a row.
+// rows, so the selection never grows: `cost` counts 4 bytes a row. One function for each type,
+// as each computes its key with a different function.
 fn select_i32(v : &Vec<i32>, r : &KeyRange) -> Vec<i32> {
   let lo = r.lo;
   let span = r.span;
@@ -84,20 +86,57 @@ fn select_f32_bits(v : &Vec<u32>, r : &KeyRange) -> Vec<i32> {
   return sel;
 }
 
+fn select_i64(v : &Vec<i64>, r : &KeyRange64) -> Vec<i32> {
+  let lo = r.lo;
+  let span = r.span;
+  let invert = r.invert;
+  let mut sel = Vec<i32>::with_capacity(v.len());
+  let mut i : i32 = 0;
+  while i < v.len() {
+    if key_in64(i64_key(v.get(i)), lo, span, invert) {
+      let _pushed = sel.push(i);
+    }
+    i += 1;
+  }
+  return sel;
+}
+
+fn select_f64_bits(v : &Vec<u64>, r : &KeyRange64) -> Vec<i32> {
+  let lo = r.lo;
+  let span = r.span;
+  let invert = r.invert;
+  let mut sel = Vec<i32>::with_capacity(v.len());
+  let mut i : i32 = 0;
+  while i < v.len() {
+    if key_in64(f64_key(v.get(i)), lo, span, invert) {
+      let _pushed = sel.push(i);
+    }
+    i += 1;
+  }
+  return sel;
+}
+
+// A BOOLEAN value is compared as the INT32 0 or 1 (src/values/compare.vx).
+fn select_bool(v : &Vec<u8>, r : &KeyRange) -> Vec<i32> {
+  let lo = r.lo;
+  let span = r.span;
+  let invert = r.invert;
+  let mut sel = Vec<i32>::with_capacity(v.len());
+  let mut i : i32 = 0;
+  while i < v.len() {
+    if key_in(i32_key(v.get(i) as i32), lo, span, invert) {
+      let _pushed = sel.push(i);
+    }
+    i += 1;
+  }
+  return sel;
+}
+
 // Append `v` to `out` at the rows of `sel`. Step 1 uses this for an output filter column, whose
 // length is known only once every row group is filtered. `filter_rows` makes `out` with room for
 // every row of the work, so it never grows. The caller checks that the new length stays below
 // 2^31, or `reserve` panics.
-fn gather_i32(out : &mut Vec<i32>, v : &Vec<i32>, sel : &Vec<i32>) -> void {
-  out.reserve(sel.len());
-  let mut k : i32 = 0;
-  while k < sel.len() {
-    let _pushed = out.push(v.get(sel.get(k)));
-    k += 1;
-  }
-}
-
-fn gather_u32(out : &mut Vec<u32>, v : &Vec<u32>, sel : &Vec<i32>) -> void {
+fn gather<T : Copy>(out : &mut Vec<T>, v : &Vec<T>, sel : &Vec<i32>) -> void {
   out.reserve(sel.len());
   let mut k : i32 = 0;
   while k < sel.len() {
@@ -128,22 +167,41 @@ fn is_output(role : ColumnRole) -> bool {
   }
 }
 
-// The keys that pass predicate `p` on a column of INT32 values when `is_int`, else FLOAT.
-// `plan` checked that the constant fits the column.
-fn range_of(p : Predicate, is_int : bool) -> KeyRange {
+// The keys that pass predicate `p`, prepared once for the scan: a 32-bit range for an INT32,
+// FLOAT or BOOLEAN column, a 64-bit one for an INT64 or DOUBLE column. Only the range of the
+// column's type is read; `plan` checked that the constant fits the column.
+struct Ranges {
+  r32 : KeyRange,
+  r64 : KeyRange64,
+}
+
+fn ranges_of(p : Predicate) -> Ranges {
   let op = op_code(p.op);
   match p.value {
     Constant::Int32(k) => {
-      if !is_int {
-        panic("the plan admitted an INT32 constant for a FLOAT column");
-      }
-      return i32_range(op, k);
+      return Ranges {
+        r32: i32_range(op, k), r64: i64_range(op, 0i64)
+      };
+    }
+    Constant::Int64(k) => {
+      return Ranges {
+        r32: i32_range(op, 0), r64: i64_range(op, k)
+      };
     }
     Constant::Float32Bits(b) => {
-      if is_int {
-        panic("the plan admitted a FLOAT constant for an INT32 column");
-      }
-      return f32_bits_range(op, b);
+      return Ranges {
+        r32: f32_bits_range(op, b), r64: i64_range(op, 0i64)
+      };
+    }
+    Constant::Float64Bits(b) => {
+      return Ranges {
+        r32: i32_range(op, 0), r64: f64_bits_range(op, b)
+      };
+    }
+    Constant::Boolean(b) => {
+      return Ranges {
+        r32: i32_range(op, if b { 1 } else { 0 }), r64: i64_range(op, 0i64)
+      };
     }
   }
 }
@@ -156,40 +214,72 @@ struct Filtered {
   array : Option<HostArray>,
 }
 
+// The selected values of an output filter column, one `Vec` for each type, of which only the
+// column's type has room.
+struct Kept {
+  ints : Vec<i32>,
+  longs : Vec<i64>,
+  floats : Vec<u32>,
+  doubles : Vec<u64>,
+  flags : Vec<u8>,
+}
+
 // Step 1: decode the filter column, planned column 0, and choose the rows.
 fn filter_rows(work : &WorkList, file : &MappedFile, p : Predicate, output : bool) -> Result<Filtered, ParseError> {
   let plan = work.plan();
   let mut sels = Vec<Vec<i32>>::new();
   // An output filter column has room for every row of the work, so it never grows and `cost`
-  // can count it: 4 bytes a row. A work of 2^31 rows or more gets no room: it fails below, as
-  // soon as its selected rows pass 2^31, and its values grow until then.
+  // can count it. A work of 2^31 rows or more gets no room: it fails below, as soon as its
+  // selected rows pass 2^31, and its values grow until then.
   let room = if !output || plan.num_rows > CPU_MAX_VALUES {
     0
   } else {
     plan.num_rows as i32
   };
-  let is_int = plan.columns.get_ref(p.column).physical_type == TYPE_INT32;
-  let range = range_of(p, is_int);
-  let mut ints = Vec<i32>::with_capacity(if is_int { room } else { 0 });
-  let mut bits = Vec<u32>::with_capacity(if is_int { 0 } else { room });
+  let t = plan.columns.get_ref(p.column).physical_type;
+  let ranges = ranges_of(p);
+  let mut kept = Kept {
+    ints: Vec<i32>::with_capacity(if t == TYPE_INT32 { room } else { 0 }),
+    longs: Vec<i64>::with_capacity(if t == TYPE_INT64 { room } else { 0 }),
+    floats: Vec<u32>::with_capacity(if t == TYPE_FLOAT { room } else { 0 }),
+    doubles: Vec<u64>::with_capacity(if t == TYPE_DOUBLE { room } else { 0 }),
+    flags: Vec<u8>::with_capacity(if t == TYPE_BOOLEAN { room } else { 0 })
+  };
   let mut count : i64 = 0;
   let mut g : i32 = 0;
   while g < plan.row_groups.len() {
     let values = decode_planned(work, file, g, p.column)?;
     let mut sel = Vec<i32>::new();
+    // Past 2^31 values the check below fails the scan, so the gathers are skipped.
     match values {
       ColumnValues::Int32(v) => {
-        sel = select_i32(&v, &range);
-        // Past 2^31 values the check below fails the scan, so skip the gather.
+        sel = select_i32(&v, &ranges.r32);
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
-          gather_i32(&mut ints, &v, &sel);
+          gather(&mut kept.ints, &v, &sel);
+        }
+      }
+      ColumnValues::Int64(v) => {
+        sel = select_i64(&v, &ranges.r64);
+        if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
+          gather(&mut kept.longs, &v, &sel);
         }
       }
       ColumnValues::Float32Bits(v) => {
-        sel = select_f32_bits(&v, &range);
-        // Past 2^31 values the check below fails the scan, so skip the gather.
+        sel = select_f32_bits(&v, &ranges.r32);
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
-          gather_u32(&mut bits, &v, &sel);
+          gather(&mut kept.floats, &v, &sel);
+        }
+      }
+      ColumnValues::Float64Bits(v) => {
+        sel = select_f64_bits(&v, &ranges.r64);
+        if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
+          gather(&mut kept.doubles, &v, &sel);
+        }
+      }
+      ColumnValues::Boolean(v) => {
+        sel = select_bool(&v, &ranges.r32);
+        if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
+          gather(&mut kept.flags, &v, &sel);
         }
       }
     }
@@ -202,21 +292,34 @@ fn filter_rows(work : &WorkList, file : &MappedFile, p : Predicate, output : boo
   }
   let mut array = Option<HostArray>::None();
   if output {
-    if plan.columns.get_ref(p.column).physical_type == TYPE_INT32 {
-      array = Option<HostArray>::Some(HostArray::Int32(host_int32_array(&ints)));
-    } else {
-      array = Option<HostArray>::Some(HostArray::Float32(host_float32_array(&bits)));
-    }
+    array = Option<HostArray>::Some(kept_array(&kept, t));
   }
   return Result<Filtered, ParseError>::Ok(Filtered {
     sels: sels, count: count, array: array
   });
 }
 
+// The array of the kept values of type `t`.
+fn kept_array(kept : &Kept, t : i32) -> HostArray {
+  if t == TYPE_INT32 {
+    return HostArray::Int32(host_int32_array(&kept.ints));
+  }
+  if t == TYPE_INT64 {
+    return HostArray::Int64(host_int64_array(&kept.longs));
+  }
+  if t == TYPE_FLOAT {
+    return HostArray::Float32(host_float32_array(&kept.floats));
+  }
+  if t == TYPE_DOUBLE {
+    return HostArray::Float64(host_float64_array(&kept.doubles));
+  }
+  return HostArray::Boolean(host_boolean_array(&kept.flags));
+}
+
 // Write `v` into `out`, a tensor of `len` values, from row `at`, at the rows of `sel`, or every
 // row when `all`. Returns the row after the last one written. Tensor writes are not bounds-checked,
 // so the room is checked before any row is written.
-fn place_i32(out : &mut Tensor<i32, [?]>, len : i32, at : i32, v : &Vec<i32>, sel : &Vec<i32>, all : bool) -> i32 {
+fn place<T : Copy>(out : &mut Tensor<T, [?]>, len : i32, at : i32, v : &Vec<T>, sel : &Vec<i32>, all : bool) -> i32 {
   let rows = if all { v.len() } else { sel.len() };
   if rows > len - at {
     panic("place: more rows than the tensor holds");
@@ -240,28 +343,31 @@ fn place_i32(out : &mut Tensor<i32, [?]>, len : i32, at : i32, v : &Vec<i32>, se
   return o;
 }
 
-fn place_u32(out : &mut Tensor<u32, [?]>, len : i32, at : i32, v : &Vec<u32>, sel : &Vec<i32>, all : bool) -> i32 {
+// `place` for BOOLEAN values, one byte each in `v`, into a bitmap of `len` values whose bits from
+// row `at` on are still 0.
+fn place_bits(out : &mut Tensor<u8, [?]>, len : i32, at : i32, v : &Vec<u8>, sel : &Vec<i32>, all : bool) -> i32 {
   let rows = if all { v.len() } else { sel.len() };
   if rows > len - at {
     panic("place: more rows than the tensor holds");
   }
   let mut o = at;
-  if all {
-    let mut i : i32 = 0;
-    while i < v.len() {
-      out[o] = v.get(i);
-      o += 1;
-      i += 1;
-    }
-    return o;
-  }
   let mut k : i32 = 0;
-  while k < sel.len() {
-    out[o] = v.get(sel.get(k));
+  while k < rows {
+    let b = if all { v.get(k) } else { v.get(sel.get(k)) };
+    out[o / 8] = out[o / 8] | ((b & 1u8) << ((o % 8) as u8));
     o += 1;
     k += 1;
   }
   return o;
+}
+
+// A tensor of `n` values of type T, or of none when `want` is false: of the five tensors that
+// `gather_column` makes, only the column's type has room. The size is a `let`, not an `if` in the
+// shape: the AST code generator fails to verify that in a function generic over the element
+// type (docs/FRICTION.md, F24).
+fn room<T : Copy>(want : bool, n : i32) -> Tensor<T, [?]> {
+  let m = if want { n } else { 0 };
+  return Tensor<T, [?]>::new([m]);
 }
 
 // Step 2: decode planned column `c` of every row group, and write it at the rows of `sels`, or at
@@ -274,9 +380,19 @@ fn gather_column(work : &WorkList, file : &MappedFile, c : i32, sels : &Vec<Vec<
     return Result<HostArray, ParseError>::Err(too_many(plan, 0, c));
   }
   let len = n as i32;
-  let is_int = plan.columns.get_ref(c).physical_type == TYPE_INT32;
-  let mut ints = Tensor<i32, [?]>::new([if is_int { len } else { 0 }]);
-  let mut bits = Tensor<u32, [?]>::new([if is_int { 0 } else { len }]);
+  let t = plan.columns.get_ref(c).physical_type;
+  let mut ints = room<i32>(t == TYPE_INT32, len);
+  let mut longs = room<i64>(t == TYPE_INT64, len);
+  let mut floats = room<u32>(t == TYPE_FLOAT, len);
+  let mut doubles = room<u64>(t == TYPE_DOUBLE, len);
+  let mut bits = room<u8>(t == TYPE_BOOLEAN, bitmap_bytes(len));
+  if t == TYPE_BOOLEAN {
+    let mut b : i32 = 0;
+    while b < bitmap_bytes(len) {
+      bits[b] = 0u8;
+      b += 1;
+    }
+  }
   let none = Vec<i32>::new();
   let mut at : i32 = 0;
   let mut g : i32 = 0;
@@ -285,10 +401,19 @@ fn gather_column(work : &WorkList, file : &MappedFile, c : i32, sels : &Vec<Vec<
     let values = decode_planned(work, file, g, c)?;
     match values {
       ColumnValues::Int32(v) => {
-        at = place_i32(&mut ints, len, at, &v, sel, all);
+        at = place(&mut ints, len, at, &v, sel, all);
+      }
+      ColumnValues::Int64(v) => {
+        at = place(&mut longs, len, at, &v, sel, all);
       }
       ColumnValues::Float32Bits(v) => {
-        at = place_u32(&mut bits, len, at, &v, sel, all);
+        at = place(&mut floats, len, at, &v, sel, all);
+      }
+      ColumnValues::Float64Bits(v) => {
+        at = place(&mut doubles, len, at, &v, sel, all);
+      }
+      ColumnValues::Boolean(v) => {
+        at = place_bits(&mut bits, len, at, &v, sel, all);
       }
     }
     g += 1;
@@ -296,14 +421,49 @@ fn gather_column(work : &WorkList, file : &MappedFile, c : i32, sels : &Vec<Vec<
   if at != len {
     panic("gather_column: the rows written are not the rows counted");
   }
-  if is_int {
+  if t == TYPE_INT32 {
     return Result<HostArray, ParseError>::Ok(HostArray::Int32(HostInt32Array {
       values: ints, len: len
     }));
   }
-  return Result<HostArray, ParseError>::Ok(HostArray::Float32(HostFloat32Array {
-    values: bits, len: len
+  if t == TYPE_INT64 {
+    return Result<HostArray, ParseError>::Ok(HostArray::Int64(HostInt64Array {
+      values: longs, len: len
+    }));
+  }
+  if t == TYPE_FLOAT {
+    return Result<HostArray, ParseError>::Ok(HostArray::Float32(HostFloat32Array {
+      values: floats, len: len
+    }));
+  }
+  if t == TYPE_DOUBLE {
+    return Result<HostArray, ParseError>::Ok(HostArray::Float64(HostFloat64Array {
+      values: doubles, len: len
+    }));
+  }
+  return Result<HostArray, ParseError>::Ok(HostArray::Boolean(HostBooleanArray {
+    bits: bits, len: len
   }));
+}
+
+// The bytes of one decoded value of type `t` in a chunk: 4 or 8, or 1 for a BOOLEAN, which the
+// decoder keeps as one byte until it is placed in a bitmap.
+fn value_bytes(t : i32) -> u64 {
+  if t == TYPE_INT64 || t == TYPE_DOUBLE {
+    return 8u64;
+  }
+  if t == TYPE_BOOLEAN {
+    return 1u64;
+  }
+  return 4u64;
+}
+
+// The bytes of `r` values of type `t` in an output array: a BOOLEAN array is a bitmap.
+fn array_bytes(t : i32, r : u64) -> u64 {
+  if t == TYPE_BOOLEAN {
+    return (r + 7u64) / 8u64;
+  }
+  return value_bytes(t) * r;
 }
 
 fn copy_string(s : &String) -> String {
@@ -319,25 +479,44 @@ impl Executor for CpuExecutor {
     return Engine::Cpu;
   }
 
-  // With `r` rows in the run, `o` output columns and `m` rows in its largest row group, as if the
-  // filter kept every row (docs/BATCHES.md, "Counting a batch"):
+  // With `r` rows in the run and `m` rows in its largest row group, as if the filter kept every
+  // row (docs/BATCHES.md, "Counting a batch"). A value of a column of type `t` takes `w` bytes:
+  // 4 for INT32 and FLOAT, 8 for INT64 and DOUBLE, and 1 for BOOLEAN while it is decoded, but one
+  // bit in its output bitmap:
   //
-  // - each output column: a tensor of `4 r` bytes;
+  // - each output column: an array of `w r` bytes, or `(r + 7) / 8` for a BOOLEAN bitmap;
   // - with a filter, the selected rows of each row group: `4 r` (`select_*` gives each the room
   //   of its row group);
-  // - with a filter column that is also output, its values before they move into their tensor:
-  //   `4 r` more (`filter_rows` gives them room for every row);
-  // - one decoded chunk at a time: `4 m`.
+  // - with a filter column that is also output, its values before they move into their array:
+  //   `w r` more (`filter_rows` gives them room for every row);
+  // - one decoded chunk at a time: `w m`, with the widest `w` of the planned columns.
   fn cost(self : &CpuExecutor, plan : &ScanPlan, g0 : i32, g1 : i32) -> u64 {
     let r = plan.run_rows(g0, g1) as u64;
-    let mut bytes = 4u64 * (plan.output.len() as u64) * r;
-    if plan.predicate.is_some() {
-      bytes += 4u64 * r;
-      if plan.filter_is_output() {
-        bytes += 4u64 * r;
-      }
+    let mut bytes : u64 = 0u64;
+    let mut k : i32 = 0;
+    while k < plan.output.len() {
+      bytes += array_bytes(plan.columns.get_ref(plan.output.get(k)).physical_type, r);
+      k += 1;
     }
-    return bytes + 4u64 * (plan.largest_group(g0, g1) as u64);
+    match plan.predicate {
+      Option<Predicate>::Some(p) => {
+        bytes += 4u64 * r;
+        if plan.filter_is_output() {
+          bytes += value_bytes(plan.columns.get_ref(p.column).physical_type) * r;
+        }
+      }
+      Option<Predicate>::None() => {}
+    }
+    let mut widest : u64 = 0u64;
+    k = 0;
+    while k < plan.columns.len() {
+      let w = value_bytes(plan.columns.get_ref(k).physical_type);
+      if w > widest {
+        widest = w;
+      }
+      k += 1;
+    }
+    return bytes + widest * (plan.largest_group(g0, g1) as u64);
   }
 
   fn run(self : &mut CpuExecutor, work : &WorkList, file : &MappedFile) -> Result<HostBatch, ParseError> {

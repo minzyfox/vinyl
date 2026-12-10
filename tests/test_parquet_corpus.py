@@ -21,7 +21,9 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(sum(actual['counts'].values()), 257)
         self.assertEqual(len(actual['auxiliary_files']), 234)
         supported = [e['file'] for e in actual['parquet_files'] if e['classification'] == 'supported']
-        self.assertEqual(supported, ['data/datapage_v1-uncompressed-checksum.parquet'])
+        self.assertEqual(supported, ['data/datapage_v1-uncompressed-checksum.parquet',
+                                     'data/empty_data_pages_v1.parquet',
+                                     'data/overflow_i16_page_cnt.parquet'])
         self.assertEqual(actual['reader_results'], 'not_run_reader_not_implemented')
 
     def test_error_case_is_not_automatically_malformed(self):
@@ -42,8 +44,10 @@ class CorpusTests(unittest.TestCase):
         self.assertIn('codec_snappy', result['reason_codes'])
         result = module.classify(ROOT / 'fixtures/generated/unsupported/nullable.parquet')
         self.assertIn('nullable_columns', result['reason_codes'])
-        result = module.classify(ROOT / 'fixtures/generated/unsupported/int64.parquet')
-        self.assertIn('physical_type_int64', result['reason_codes'])
+        result = module.classify(ROOT / 'fixtures/generated/unsupported/byte_array.parquet')
+        self.assertIn('physical_type_byte_array', result['reason_codes'])
+        result = module.classify(ROOT / 'fixtures/generated/types.parquet')
+        self.assertEqual(result['classification'], 'supported')
 
     def test_metadata_failure_is_not_silently_classified(self):
         with patch.object(module.pq, 'ParquetFile', side_effect=ValueError('inspection failed')):

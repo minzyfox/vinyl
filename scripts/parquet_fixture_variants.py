@@ -22,8 +22,8 @@ def generate_variants(output, settings):
         ('snappy', 'compression_snappy', 'Snappy requires milestone 3.', basic, {'compression': 'SNAPPY'}),
         ('page_v2', 'data_page_v2', 'Data page V2 requires milestone 2.', basic, {'data_page_version': '2.0'}),
     ]
-    # Required INT32 and FLOAT columns that milestone 1 reads, between and before columns it
-    # does not: INT64, optional, and Snappy-compressed. A scan of only `id` and `value` reads it.
+    # Required columns that Vinyl reads (INT32, INT64 and FLOAT), between and before columns it
+    # does not: optional, and Snappy-compressed. A scan of only `id`, `big` and `value` reads it.
     mixed_schema = pa.schema([pa.field('id', pa.int32(), nullable=False),
                               pa.field('big', pa.int64(), nullable=False),
                               pa.field('value', pa.float32(), nullable=False),
@@ -34,22 +34,19 @@ def generate_variants(output, settings):
                                   pa.array([0, 1, 20, 21], type=pa.float32()),
                                   pa.array([1, None, 3, None], type=pa.int32()),
                                   pa.array([5, 6, 7, 8], type=pa.int32())], schema=mixed_schema)
-    variants.append(('mixed', 'type_int64',
-                     'Columns big (INT64), note (optional) and packed (Snappy) are outside the initial '
-                     'scope; id and value are inside it, so a scan of only those reads the file.',
+    variants.append(('mixed', 'mixed_columns',
+                     'Columns note (optional) and packed (Snappy) are outside the scope; id, big '
+                     'and value are inside it, so a scan of only those reads the file.',
                      mixed, {'compression': {'id': 'NONE', 'big': 'NONE', 'value': 'NONE',
                                              'note': 'NONE', 'packed': 'SNAPPY'}}))
     for name, dtype, values in [
-        ('int64', pa.int64(), [-9223372036854775808, 9223372036854775807]),
-        ('double', pa.float64(), [-1.5, 1.5]),
-        ('boolean', pa.bool_(), [False, True]),
         ('byte_array', pa.binary(), [b'', b'hello']),
         ('nested_list', pa.list_(pa.int32()), [[1, 2], []]),
     ]:
         schema = pa.schema([pa.field('unsupported', dtype, nullable=False)])
         table = pa.Table.from_arrays([pa.array(values, type=dtype)], schema=schema)
         variants.append((name, 'nested_schema' if name == 'nested_list' else f'type_{name}',
-                         f'{name} is outside required flat INT32/FLOAT scope.', table, {}))
+                         f'{name} is outside the scope of required flat numeric columns.', table, {}))
 
     for name, code, reason, table, overrides in variants:
         path = output / 'unsupported' / f'{name}.parquet'

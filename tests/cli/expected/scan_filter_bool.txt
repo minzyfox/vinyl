@@ -1,0 +1,11 @@
+$ vinyl scan fixtures/generated/types.parquet --filter flag==false --select flag,id --limit 5
+ flag  id
+-----  --
+false   1
+false   2
+false   4
+false   5
+false   7
+... 678 more rows (--limit all prints them)
+683 rows in X ms on cpu
+-- exit 0
