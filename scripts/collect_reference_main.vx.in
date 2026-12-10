@@ -63,14 +63,23 @@ fn push_hex32(s : &mut String, bits : u32) -> void {
 
 // The values of an array as the references write them, separated by single spaces: INT32 and
 // INT64 in decimal, FLOAT and DOUBLE as 8 and 16 lowercase hexadecimal digits of their bits,
-// BOOLEAN as `true` or `false`.
+// BOOLEAN as `true` or `false`, and a null as `null`. The nulls must add up to the array's
+// null count, and a null's slot must hold 0, as the CPU driver writes it.
 fn render(a : &HostArray) -> String {
   let mut s = String::new();
   let n = a.len();
+  let mut nulls : i32 = 0;
   let mut i : i32 = 0;
   while i < n {
     if i > 0 {
       s.push_ascii(32u8);
+    }
+    if !a.is_valid(i) {
+      nulls += 1;
+      s.push_str(&text("null"));
+      check(is_zero(a, i), "a null's slot does not hold 0");
+      i += 1;
+      continue;
     }
     match a {
       HostArray::Int32(x) => {
@@ -92,7 +101,29 @@ fn render(a : &HostArray) -> String {
     }
     i += 1;
   }
+  check(nulls == a.null_count(), "an array's null count is not its nulls");
   return s;
+}
+
+// True when slot `i` of `a` holds 0, or false for a BOOLEAN.
+fn is_zero(a : &HostArray, i : i32) -> bool {
+  match a {
+    HostArray::Int32(x) => {
+      return x.values[i] == 0;
+    }
+    HostArray::Int64(x) => {
+      return x.values[i] == 0i64;
+    }
+    HostArray::Float32(x) => {
+      return x.values[i] == 0u32;
+    }
+    HostArray::Float64(x) => {
+      return x.values[i] == 0u64;
+    }
+    HostArray::Boolean(x) => {
+      return !x.get(i);
+    }
+  }
 }
 
 fn batch_is(b : &HostBatch, rows : i64, columns : i32, what : *const i8) -> void {

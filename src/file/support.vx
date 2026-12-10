@@ -2,7 +2,8 @@
 //
 // Milestone 1 reads flat files of required INT32 and FLOAT columns, written with PLAIN values in
 // uncompressed V1 data pages, with no dictionary (docs/TODO.md). The alpha's A2 adds INT64,
-// DOUBLE and BOOLEAN columns of the same kind. Everything else in a valid file
+// DOUBLE and BOOLEAN columns of the same kind, and A3 optional columns of each, whose pages
+// carry RLE definition levels (src/file/pages.vx). Everything else in a valid file
 // is refused as `Unsupported`, with a fixed reason naming the feature and the milestone that
 // adds it, at the file offset of the schema element or column chunk that uses it. Metadata that
 // contradicts itself (a chunk whose type is not its column's) is `Malformed`.
@@ -194,8 +195,9 @@ pub fn check_file_shape(m : &FileMetaData) -> Result<u32, ParseError> {
   return Result<u32, ParseError>::Ok(0u32);
 }
 
-// One leaf of the schema: a required INT32, INT64, FLOAT, DOUBLE or BOOLEAN column with no
-// logical type.
+// One leaf of the schema: a required or optional INT32, INT64, FLOAT, DOUBLE or BOOLEAN column
+// with no logical type. A leaf of a flat schema has a maximum definition level of 0 when
+// required and 1 when optional.
 fn check_leaf(e : &SchemaElement) -> Result<u32, ParseError> {
   let rep = match e.repetition {
     Option<i32>::Some(rep) => {
@@ -205,13 +207,10 @@ fn check_leaf(e : &SchemaElement) -> Result<u32, ParseError> {
       -1
     }
   };
-  if rep == REPETITION_OPTIONAL {
-    return refuse(e.offset, "optional columns need definition levels (milestone 2)");
-  }
   if rep == REPETITION_REPEATED {
     return refuse(e.offset, "repeated columns need a later milestone");
   }
-  if rep != REPETITION_REQUIRED {
+  if rep != REPETITION_REQUIRED && rep != REPETITION_OPTIONAL {
     return refuse(e.offset, "the column has a repetition type this reader does not know");
   }
   let t = match e.physical_type {
@@ -240,7 +239,8 @@ fn check_leaf(e : &SchemaElement) -> Result<u32, ParseError> {
 }
 
 // The encodings milestone 1 reads: PLAIN values, and RLE or BIT_PACKED levels (a required flat
-// column writes no levels, but writers still list one).
+// column writes no levels, but writers still list one). A page whose definition levels are
+// BIT_PACKED is refused when it is walked (src/file/pages.vx).
 const READ_ENCODINGS : u32 = 25u32;
 
 // Dictionary pages, by either encoding name.

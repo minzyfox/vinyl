@@ -5,7 +5,8 @@
 // column both output and filter only. The expected rows come from the values that
 // scripts/generate-parquet-fixtures.py writes (`INTS[i % 8]`, `FLOAT_BITS[i % 18]`) and the
 // language's own `i32` and `f32` operators, so the oracle shares no code with src/values/compare.vx.
-// Then a request the plan refuses is refused by `collect` too, before any page is read.
+// An optional column keeps its nulls, and a filter on one drops them. Then a request the plan
+// refuses is refused by `collect` too, before any page is read.
 // tests/vx/collect_reference.vx compares with the pyarrow references. Run with
 // scripts/test-vx.sh. It prints "collect: ok".
 import core::num;
@@ -287,10 +288,76 @@ fn refuses_like_plan(s : &mut Scan, what : *const i8) -> void {
   }
 }
 
+// The optional INT32 `note` of the mixed fixture holds 1, null, 3, null. A null slot holds 0, the
+// validity bitmap has bits 0 and 2 set, and a filter on note drops its nulls, even for `!=`.
+fn collects_optional(files : &Files) -> void {
+  let mut s = open(files, "fixtures/generated/unsupported/mixed.parquet");
+  s.select(names2("note", "id"));
+  let mut cpu = CpuExecutor {};
+  match collect(&mut s, &mut cpu) {
+    Result<HostBatch, ParseError>::Ok(b) => {
+      check(b.num_rows == 4i64, "the mixed fixture has 4 rows");
+      let note = b.arrays.get_ref(0);
+      check(note.null_count() == 2 && b.arrays.get_ref(1).null_count() == 0, "note has two nulls, id none");
+      check(note.is_valid(0) && !note.is_valid(1) && note.is_valid(2) && !note.is_valid(3), "note's validity");
+      match note {
+        HostArray::Int32(a) => {
+          check(a.values[0] == 1 && a.values[1] == 0 && a.values[2] == 3 && a.values[3] == 0, "note's values");
+          check(a.validity.bits[0] == 5u8, "note's validity bitmap");
+        }
+        HostArray::Int64(_a) => {
+          panic("note is not INT32");
+        }
+        HostArray::Float32(_a) => {
+          panic("note is not INT32");
+        }
+        HostArray::Float64(_a) => {
+          panic("note is not INT32");
+        }
+        HostArray::Boolean(_a) => {
+          panic("note is not INT32");
+        }
+      }
+    }
+    Result<HostBatch, ParseError>::Err(_e) => {
+      panic("collect of an optional column failed");
+    }
+  }
+  let mut f = open(files, "fixtures/generated/unsupported/mixed.parquet");
+  f.select(names1("id"));
+  f.filter(compare(text("note"), CompareOp::Ne, int32(3)));
+  match collect(&mut f, &mut cpu) {
+    Result<HostBatch, ParseError>::Ok(b) => {
+      // Only row 0 (note 1): rows 1 and 3 are null, row 2 is 3.
+      check(b.num_rows == 1i64, "note != 3 keeps only row 0");
+      match b.arrays.get_ref(0) {
+        HostArray::Int32(a) => {
+          check(a.values[0] == 0 && a.validity.null_count == 0, "note != 3 gives id 0");
+        }
+        HostArray::Int64(_a) => {
+          panic("id is not INT32");
+        }
+        HostArray::Float32(_a) => {
+          panic("id is not INT32");
+        }
+        HostArray::Float64(_a) => {
+          panic("id is not INT32");
+        }
+        HostArray::Boolean(_a) => {
+          panic("id is not INT32");
+        }
+      }
+    }
+    Result<HostBatch, ParseError>::Err(_e) => {
+      panic("a filter on an optional column failed");
+    }
+  }
+}
+
 fn refuses(files : &Files) -> void {
   let mut a = open(files, "fixtures/generated/unsupported/mixed.parquet");
-  a.select(names1("note"));
-  refuses_like_plan(&mut a, "collect of an optional column");
+  a.select(names1("packed"));
+  refuses_like_plan(&mut a, "collect of a Snappy column");
 
   let mut b = open(files, "fixtures/generated/edges.parquet");
   b.filter(compare(text("id"), CompareOp::Gt, float32(1.0f32)));
@@ -308,6 +375,7 @@ fn main(root : Root) -> i32 {
   check(collects_fixture(files, "fixtures/generated/edges.parquet", 36) == per_fixture, "edges");
   check(collects_fixture(files, "fixtures/generated/multi_page_groups.parquet", 1025) == per_fixture,
   "multi_page_groups");
+  collects_optional(files);
   refuses(files);
   println!("collect: ok");
   return 0;

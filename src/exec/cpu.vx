@@ -6,7 +6,9 @@
 // with a range prepared once for the scan (`i32_range`, `i64_range`, `f32_bits_range` or
 // `f64_bits_range`, then `key_in` or `key_in64`, in src/values/compare.vx), which give the
 // answers of `i32_matches`, `i64_matches`, `f32_bits_matches` and `f64_bits_matches`, the
-// definitions that the GPU's kernels call. A BOOLEAN value is compared as the INT32 0 or 1.
+// definitions that the GPU's kernels call. A BOOLEAN value is compared as the INT32 0 or 1. A
+// null never matches a comparison: a null row holds 0 among the decoded values, so the rows are
+// selected by value first and the null ones dropped after.
 //
 // The work goes one column at a time, so one decoded chunk is in memory at once, beside the
 // selections and the output:
@@ -39,16 +41,16 @@ const CPU_MAX_VALUES : i64 = 0x7FFF_FFFF;
 
 struct CpuExecutor {}
 
-// The values of planned column `c` in row group `g`.
-fn decode_planned(work : &WorkList, file : &MappedFile, g : i32, c : i32) -> Result<ColumnValues, ParseError> {
+// The values of planned column `c` in row group `g`, one for each row, and which rows have one.
+fn decode_planned(work : &WorkList, file : &MappedFile, g : i32, c : i32) -> Result<Decoded, ParseError> {
   let plan = work.plan();
   let range = plan.row_groups.get_ref(g).chunks.get(c);
   let pc = plan.columns.get_ref(c);
   // `file` outlives the view, which is dropped when this function returns.
   let p = unsafe { file.range_ptr(range.offset, range.len) }?;
   let bytes = unsafe { tensor_view_1d(p, range.len as i64) };
-  return Result<ColumnValues, ParseError>::Ok(
-  decode_spans(&bytes, range.offset, work.spans(g, c), range.num_values, pc.physical_type)
+  return Result<Decoded, ParseError>::Ok(
+  decode_spans(&bytes, range.offset, work.spans(g, c), range.num_values, pc.physical_type, pc.nullable)
   );
 }
 
@@ -132,6 +134,25 @@ fn select_bool(v : &Vec<u8>, r : &KeyRange) -> Vec<i32> {
   return sel;
 }
 
+// Remove from `sel` the rows that are null in `valid`, which is empty for a required column, in
+// place and in order: a null never matches a comparison.
+fn drop_nulls(sel : &mut Vec<i32>, valid : &Vec<u8>) -> void {
+  if valid.len() == 0 {
+    return;
+  }
+  let mut k : i32 = 0;
+  let mut i : i32 = 0;
+  while i < sel.len() {
+    let row = sel.get(i);
+    if valid.get(row) != 0u8 {
+      let _set = sel.set(k, row);
+      k += 1;
+    }
+    i += 1;
+  }
+  sel.truncate(k);
+}
+
 // Append `v` to `out` at the rows of `sel`. Step 1 uses this for an output filter column, whose
 // length is known only once every row group is filtered. `filter_rows` makes `out` with room for
 // every row of the work, so it never grows. The caller checks that the new length stays below
@@ -206,7 +227,8 @@ fn ranges_of(p : Predicate) -> Ranges {
   }
 }
 
-// The rows that pass the filter, and the filter column's array when it is output.
+// The rows that pass the filter, and the filter column's array when it is output. That array
+// has no nulls, since a null never passes.
 struct Filtered {
   // The selected rows of each row group, inside the row group, ascending.
   sels : Vec<Vec<i32>>,
@@ -248,36 +270,42 @@ fn filter_rows(work : &WorkList, file : &MappedFile, p : Predicate, output : boo
   let mut count : i64 = 0;
   let mut g : i32 = 0;
   while g < plan.row_groups.len() {
-    let values = decode_planned(work, file, g, p.column)?;
+    let decoded = decode_planned(work, file, g, p.column)?;
+    let valid = decoded.valid;
     let mut sel = Vec<i32>::new();
     // Past 2^31 values the check below fails the scan, so the gathers are skipped.
-    match values {
+    match decoded.values {
       ColumnValues::Int32(v) => {
         sel = select_i32(&v, &ranges.r32);
+        drop_nulls(&mut sel, &valid);
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather(&mut kept.ints, &v, &sel);
         }
       }
       ColumnValues::Int64(v) => {
         sel = select_i64(&v, &ranges.r64);
+        drop_nulls(&mut sel, &valid);
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather(&mut kept.longs, &v, &sel);
         }
       }
       ColumnValues::Float32Bits(v) => {
         sel = select_f32_bits(&v, &ranges.r32);
+        drop_nulls(&mut sel, &valid);
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather(&mut kept.floats, &v, &sel);
         }
       }
       ColumnValues::Float64Bits(v) => {
         sel = select_f64_bits(&v, &ranges.r64);
+        drop_nulls(&mut sel, &valid);
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather(&mut kept.doubles, &v, &sel);
         }
       }
       ColumnValues::Boolean(v) => {
         sel = select_bool(&v, &ranges.r32);
+        drop_nulls(&mut sel, &valid);
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather(&mut kept.flags, &v, &sel);
         }
@@ -370,10 +398,38 @@ fn room<T : Copy>(want : bool, n : i32) -> Tensor<T, [?]> {
   return Tensor<T, [?]>::new([m]);
 }
 
+// The nulls among the first `len` bits of the validity bitmap `bits`.
+fn count_nulls(bits : &Tensor<u8, [?]>, len : i32) -> i32 {
+  let mut nulls : i32 = 0;
+  let mut i : i32 = 0;
+  while i < len {
+    if ((bits[i / 8] >> ((i % 8) as u8)) & 1u8) == 0u8 {
+      nulls += 1;
+    }
+    i += 1;
+  }
+  return nulls;
+}
+
+// The validity of an output column from its bitmap of `len` rows, built when the column is
+// optional: none, when no row is null, as Arrow allows.
+fn validity_of(nullable : bool, bits : Tensor<u8, [?]>, len : i32) -> Validity {
+  if !nullable {
+    return all_valid();
+  }
+  let nulls = count_nulls(&bits, len);
+  if nulls == 0 {
+    return all_valid();
+  }
+  return Validity {
+    bits: bits, null_count: nulls
+  };
+}
+
 // Step 2: decode planned column `c` of every row group, and write it at the rows of `sels`, or at
-// every row when `all`, straight into a tensor of `n` values. `n` is exact: step 1 counted the
-// selected rows, and `plan` checked that every chunk holds its row group's `num_rows`, which add
-// up to the file's.
+// every row when `all`, straight into a tensor of `n` values, with its validity bitmap when the
+// column is optional. `n` is exact: step 1 counted the selected rows, and `plan` checked that
+// every chunk holds its row group's `num_rows`, which add up to the file's.
 fn gather_column(work : &WorkList, file : &MappedFile, c : i32, sels : &Vec<Vec<i32>>, all : bool, n : i64) -> Result<HostArray, ParseError> {
   let plan = work.plan();
   if n > CPU_MAX_VALUES {
@@ -381,25 +437,33 @@ fn gather_column(work : &WorkList, file : &MappedFile, c : i32, sels : &Vec<Vec<
   }
   let len = n as i32;
   let t = plan.columns.get_ref(c).physical_type;
+  let nullable = plan.columns.get_ref(c).nullable;
   let mut ints = room<i32>(t == TYPE_INT32, len);
   let mut longs = room<i64>(t == TYPE_INT64, len);
   let mut floats = room<u32>(t == TYPE_FLOAT, len);
   let mut doubles = room<u64>(t == TYPE_DOUBLE, len);
   let mut bits = room<u8>(t == TYPE_BOOLEAN, bitmap_bytes(len));
-  if t == TYPE_BOOLEAN {
-    let mut b : i32 = 0;
-    while b < bitmap_bytes(len) {
+  let mut valid_bits = room<u8>(nullable, bitmap_bytes(len));
+  let mut b : i32 = 0;
+  while b < bitmap_bytes(len) {
+    if t == TYPE_BOOLEAN {
       bits[b] = 0u8;
-      b += 1;
     }
+    if nullable {
+      valid_bits[b] = 0u8;
+    }
+    b += 1;
   }
   let none = Vec<i32>::new();
   let mut at : i32 = 0;
   let mut g : i32 = 0;
   while g < plan.row_groups.len() {
     let sel = if all { &none } else { sels.get_ref(g) };
-    let values = decode_planned(work, file, g, c)?;
-    match values {
+    let decoded = decode_planned(work, file, g, c)?;
+    if nullable {
+      let _placed = place_bits(&mut valid_bits, len, at, &decoded.valid, sel, all);
+    }
+    match decoded.values {
       ColumnValues::Int32(v) => {
         at = place(&mut ints, len, at, &v, sel, all);
       }
@@ -423,26 +487,26 @@ fn gather_column(work : &WorkList, file : &MappedFile, c : i32, sels : &Vec<Vec<
   }
   if t == TYPE_INT32 {
     return Result<HostArray, ParseError>::Ok(HostArray::Int32(HostInt32Array {
-      values: ints, len: len
+      values: ints, len: len, validity: validity_of(nullable, valid_bits, len)
     }));
   }
   if t == TYPE_INT64 {
     return Result<HostArray, ParseError>::Ok(HostArray::Int64(HostInt64Array {
-      values: longs, len: len
+      values: longs, len: len, validity: validity_of(nullable, valid_bits, len)
     }));
   }
   if t == TYPE_FLOAT {
     return Result<HostArray, ParseError>::Ok(HostArray::Float32(HostFloat32Array {
-      values: floats, len: len
+      values: floats, len: len, validity: validity_of(nullable, valid_bits, len)
     }));
   }
   if t == TYPE_DOUBLE {
     return Result<HostArray, ParseError>::Ok(HostArray::Float64(HostFloat64Array {
-      values: doubles, len: len
+      values: doubles, len: len, validity: validity_of(nullable, valid_bits, len)
     }));
   }
   return Result<HostArray, ParseError>::Ok(HostArray::Boolean(HostBooleanArray {
-    bits: bits, len: len
+    bits: bits, len: len, validity: validity_of(nullable, valid_bits, len)
   }));
 }
 
@@ -484,18 +548,24 @@ impl Executor for CpuExecutor {
   // 4 for INT32 and FLOAT, 8 for INT64 and DOUBLE, and 1 for BOOLEAN while it is decoded, but one
   // bit in its output bitmap:
   //
-  // - each output column: an array of `w r` bytes, or `(r + 7) / 8` for a BOOLEAN bitmap;
+  // - each output column: an array of `w r` bytes, or `(r + 7) / 8` for a BOOLEAN bitmap, and
+  //   for an optional column a validity bitmap of `(r + 7) / 8` more;
   // - with a filter, the selected rows of each row group: `4 r` (`select_*` gives each the room
   //   of its row group);
   // - with a filter column that is also output, its values before they move into their array:
   //   `w r` more (`filter_rows` gives them room for every row);
-  // - one decoded chunk at a time: `w m`, with the widest `w` of the planned columns.
+  // - one decoded chunk at a time: `w m`, with the widest `w` of the planned columns, and for an
+  //   optional column `m` more, a byte for each row's validity.
   fn cost(self : &CpuExecutor, plan : &ScanPlan, g0 : i32, g1 : i32) -> u64 {
     let r = plan.run_rows(g0, g1) as u64;
     let mut bytes : u64 = 0u64;
     let mut k : i32 = 0;
     while k < plan.output.len() {
-      bytes += array_bytes(plan.columns.get_ref(plan.output.get(k)).physical_type, r);
+      let oc = plan.columns.get_ref(plan.output.get(k));
+      bytes += array_bytes(oc.physical_type, r);
+      if oc.nullable {
+        bytes += (r + 7u64) / 8u64;
+      }
       k += 1;
     }
     match plan.predicate {
@@ -510,7 +580,8 @@ impl Executor for CpuExecutor {
     let mut widest : u64 = 0u64;
     k = 0;
     while k < plan.columns.len() {
-      let w = value_bytes(plan.columns.get_ref(k).physical_type);
+      let pc = plan.columns.get_ref(k);
+      let w = value_bytes(pc.physical_type) + if pc.nullable { 1u64 } else { 0u64 };
       if w > widest {
         widest = w;
       }

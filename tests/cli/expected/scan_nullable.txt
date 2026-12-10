@@ -1,0 +1,18 @@
+$ vinyl scan fixtures/generated/nullable.parquet --limit 12
+id         note                  big           value                      real   flag  gone
+--  -----------  -------------------  --------------  ------------------------  -----  ----
+ 0            0                 null               0                         0   true  null
+ 1         null                   -1              -0   -2.225073858507201e-308  false  null
+ 2   2147483647  9223372036854775807           1e-45                        20   null  null
+ 3  -2147483648                 null            null                      -inf   true  null
+ 4            7           2147483648   1.1754942e-38                    5e-324  false  null
+ 5         null          -2147483649  -1.1754942e-38  -2.2250738585072014e-308  false  null
+ 6          -17                 null   1.1754944e-38   1.7976931348623157e+308   true  null
+ 7          256                    7  -1.1754944e-38                       NaN   null  null
+ 8            0                  -42               1    2.225073858507201e-308  false  null
+ 9         null                 null              -1                        -1   true  null
+10   2147483647                   -1            null                       inf  false  null
+11  -2147483648  9223372036854775807              21                        -0  false  null
+... 1013 more rows (--limit all prints them)
+1025 rows in X ms on cpu
+-- exit 0

@@ -3,9 +3,10 @@
 A Parquet library written in [Vx](https://github.com/vx-lang/Vx), for reading and, later, writing
 Parquet files. Reads are meant to run the same scan on the CPU and the Apple GPU.
 
-> **Status: early and incomplete.** Vinyl reads Parquet files of required `INT32`, `INT64`,
-> `FLOAT`, `DOUBLE` and `BOOLEAN` columns, uncompressed and `PLAIN`-encoded: it selects columns, filters on one comparison, and
-> collects a table or streams batches, on the CPU or the Apple GPU. Most real files use more
+> **Status: early and incomplete.** Vinyl reads Parquet files of flat `INT32`, `INT64`,
+> `FLOAT`, `DOUBLE` and `BOOLEAN` columns, required or optional, uncompressed and `PLAIN`-encoded:
+> it selects columns, filters on one comparison, and collects a table or streams batches, on the
+> CPU, or on the Apple GPU for required columns. Most real files use more
 > than that, and Vinyl refuses them with a reason. The plan toward an alpha that reads the
 > numeric files pyarrow and Polars write by default is in [docs/TODO.md](docs/TODO.md), and its
 > status in the [alpha's tracking issue](https://github.com/minzyfox/vinyl/issues/41).
@@ -41,7 +42,10 @@ The first milestone reads local files with required, flat `INT32` and `FLOAT` co
 encoding, uncompressed V1 data pages, and any number of pages and row groups, with column
 selection and one comparison filter. The alpha's first type step adds `INT64`, `DOUBLE` and
 `BOOLEAN` columns of the same kind, on both engines: the Apple GPU compares `DOUBLE` values by
-their bits, as Metal has no `double`.
+their bits, as Metal has no `double`. Step A3 adds optional columns of each type on the
+CPU: their RLE/bit-packed definition levels become Arrow validity bitmaps, a null never matches
+a filter, and the command-line program prints `null`. The Apple GPU refuses optional columns
+until it decodes the levels.
 
 | Area | State |
 |---|---|
@@ -57,7 +61,7 @@ their bits, as Metal has no `double`.
 | Arrow C Data Interface export | Not started |
 | Benchmarks against pyarrow and Polars | First data-read table ([docs/BENCHMARKS.md](docs/BENCHMARKS.md)) |
 
-Later milestones add more types, nullable columns, dictionaries and V2 pages; then compression;
+Later milestones add more types, dictionaries and V2 pages; then compression;
 then strings, more encodings and logical types; then statistics, page pruning and parallel
 scheduling. Writing follows reading. [docs/TODO.md](docs/TODO.md) holds the plan of every item, and a GitHub
 issue tracks each one's status: each milestone has a

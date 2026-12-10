@@ -5,7 +5,8 @@ For each fixture in scope (fixtures/generated/manifest.json), each query of its
 `*.reference.json` becomes one case: the Vx test makes the same request with the scan API,
 collects it on the CPU, and compares the row count, the output columns and their order, and
 every value with what pyarrow read. FLOAT and DOUBLE values are compared as IEEE binary32 and
-binary64 bits.
+binary64 bits, and a null as `null`, which also checks each array's validity bitmap and its null
+count.
 
 The references record each query's name, projection and values, but not its filter, so the
 filters are restated below from scripts/generate-parquet-fixtures.py. A query this script does
@@ -43,6 +44,15 @@ QUERIES = {
     'double_ne_zero_project_real': (['real'], ('real', 'Ne', 'float64_bits(0u64)')),
     'bool_eq_true_project_id': (['id'], ('flag', 'Eq', 'boolean(true)')),
     'bool_lt_true': (None, ('flag', 'Lt', 'boolean(true)')),
+    # The `nullable` fixture (NULLABLE_QUERIES in scripts/generate-parquet-fixtures.py).
+    'project_flag_gone_note': (['flag', 'gone', 'note'], None),
+    'note_gt_zero': (None, ('note', 'Gt', 'int32(0)')),
+    'big_ne_zero_project_id_big': (['id', 'big'], ('big', 'Ne', 'int64(0i64)')),
+    'value_le_20_project_value_id': (['value', 'id'], ('value', 'Le', 'float32_bits(0x41a0_0000u32)')),
+    'real_lt_zero_project_real': (['real'], ('real', 'Lt', 'float64_bits(0u64)')),
+    'flag_eq_false_project_id_flag': (['id', 'flag'], ('flag', 'Eq', 'boolean(false)')),
+    'gone_eq_zero': (None, ('gone', 'Eq', 'int32(0)')),
+    'id_lt_100_project_note_value_flag': (['note', 'value', 'flag'], ('id', 'Lt', 'int32(100)')),
 }
 
 
@@ -52,20 +62,25 @@ def vx_string(s):
     return f'"{s}"'
 
 
-def render_values(physical_type, values):
+def render_value(physical_type, v):
+    if v is None:
+        return 'null'
     if physical_type in ('INT32', 'INT64'):
-        return ' '.join(str(int(v)) for v in values)
+        return str(int(v))
     if physical_type in ('FLOAT', 'DOUBLE'):
         digits = 8 if physical_type == 'FLOAT' else 16
-        for v in values:
-            if len(v) != digits or v != v.lower():
-                raise ValueError(f'a {physical_type} reference value is not {digits} lowercase hex digits: {v!r}')
-        return ' '.join(values)
+        if len(v) != digits or v != v.lower():
+            raise ValueError(f'a {physical_type} reference value is not {digits} lowercase hex digits: {v!r}')
+        return v
     if physical_type == 'BOOLEAN':
-        if any(not isinstance(v, bool) for v in values):
+        if not isinstance(v, bool):
             raise ValueError('a BOOLEAN reference value is not true or false')
-        return ' '.join('true' if v else 'false' for v in values)
+        return 'true' if v else 'false'
     raise ValueError(f'collect does not read {physical_type} yet')
+
+
+def render_values(physical_type, values):
+    return ' '.join(render_value(physical_type, v) for v in values)
 
 
 def case(index, path, query, ref):

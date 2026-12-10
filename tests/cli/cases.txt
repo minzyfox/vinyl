@@ -1,13 +1,17 @@
 # The cases of scripts/test-cli.sh: a name, then the arguments of `vinyl`. Each case's expected
 # standard output, standard error and exit code are in tests/cli/expected/NAME.txt. A case whose
 # name starts with `scan_` runs a second time on the Apple GPU with `scripts/test-cli.sh --gpu`,
-# and must give the same rows.
+# and must give the same rows, or the output in tests/cli/expected/NAME.apple_gpu.txt when there
+# is one (the GPU refuses optional columns).
 schema_multi schema fixtures/generated/multi_page_groups.parquet
 schema_types schema fixtures/generated/types.parquet
+schema_nullable schema fixtures/generated/nullable.parquet
 explain_cpu explain fixtures/generated/multi_page_groups.parquet --select value --filter id<3
 explain_gpu explain fixtures/generated/edges.parquet --engine apple_gpu --filter value>=20
-explain_unsupported explain fixtures/generated/unsupported/nullable.parquet
+explain_unsupported explain fixtures/generated/unsupported/snappy.parquet
 explain_types explain fixtures/generated/types.parquet --select id,real --filter real>20
+explain_nullable explain fixtures/generated/nullable.parquet --select id,note --filter big!=0
+explain_nullable_gpu explain fixtures/generated/nullable.parquet --engine apple_gpu --select id,note
 scan_edges scan fixtures/generated/edges.parquet --limit all
 scan_limit scan fixtures/generated/multi_page_groups.parquet --limit 3
 scan_limit_zero scan fixtures/generated/edges.parquet --limit 0
@@ -21,6 +25,9 @@ scan_filter_int64 scan fixtures/generated/types.parquet --filter big<0 --select 
 scan_filter_double scan fixtures/generated/types.parquet --filter real>=1 --select real,id --limit 9
 scan_filter_bool scan fixtures/generated/types.parquet --filter flag==false --select flag,id --limit 5
 scan_batches_types scan fixtures/generated/types.parquet --batches 8k --select flag,real --limit 3
+scan_nullable scan fixtures/generated/nullable.parquet --limit 12
+scan_filter_nullable scan fixtures/generated/nullable.parquet --filter note>0 --select id,note,flag,gone --limit 8
+scan_batches_nullable scan fixtures/generated/nullable.parquet --batches 4k --select value,id --limit 260
 scan_batches scan fixtures/generated/multi_page_groups.parquet --batches 4k --limit 260
 scan_over_budget scan fixtures/generated/multi_page_groups.parquet --batches 100
 unsupported_byte_array scan fixtures/generated/unsupported/byte_array.parquet

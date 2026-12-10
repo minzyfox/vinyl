@@ -1,7 +1,8 @@
 // Checks `batches` on the CPU driver (src/exec/executor.vx, step 2 of docs/BATCHES.md):
 //
 // - concatenation: for each fixture in scope, four scans and a sweep of budgets, the batches,
-//   concatenated, are `collect`'s batch, bit for bit, and each batch holds whole row groups;
+//   concatenated, are `collect`'s batch, bit for bit and null for null, and each batch holds
+//   whole row groups;
 // - packing: each batch is the longest run of row groups, from where the last one ended, whose
 //   cost fits the budget;
 // - the budget: the smallest budget reads the scan, and one byte less fails as `OverBudget` at
@@ -147,8 +148,25 @@ fn same_slice(part : &HostArray, whole : &HostArray, at : i32) -> bool {
           }
           return true;
         }
-        HostArray::Float32(_y) => {
+        _ => {
           return false;
+        }
+      }
+    }
+    HostArray::Int64(x) => {
+      match whole {
+        HostArray::Int64(y) => {
+          if at < 0 || x.len > y.len - at {
+            return false;
+          }
+          let mut i : i32 = 0;
+          while i < x.len {
+            if x.values[i] != y.values[at + i] {
+              return false;
+            }
+            i += 1;
+          }
+          return true;
         }
         _ => {
           return false;
@@ -157,9 +175,6 @@ fn same_slice(part : &HostArray, whole : &HostArray, at : i32) -> bool {
     }
     HostArray::Float32(x) => {
       match whole {
-        HostArray::Int32(_y) => {
-          return false;
-        }
         HostArray::Float32(y) => {
           if at < 0 || x.len > y.len - at {
             return false;
@@ -178,8 +193,45 @@ fn same_slice(part : &HostArray, whole : &HostArray, at : i32) -> bool {
         }
       }
     }
-    _ => {
-      return false;
+    HostArray::Float64(x) => {
+      match whole {
+        HostArray::Float64(y) => {
+          if at < 0 || x.len > y.len - at {
+            return false;
+          }
+          let mut i : i32 = 0;
+          while i < x.len {
+            if x.values[i] != y.values[at + i] {
+              return false;
+            }
+            i += 1;
+          }
+          return true;
+        }
+        _ => {
+          return false;
+        }
+      }
+    }
+    HostArray::Boolean(x) => {
+      match whole {
+        HostArray::Boolean(y) => {
+          if at < 0 || x.len > y.len - at {
+            return false;
+          }
+          let mut i : i32 = 0;
+          while i < x.len {
+            if x.get(i) != y.get(at + i) {
+              return false;
+            }
+            i += 1;
+          }
+          return true;
+        }
+        _ => {
+          return false;
+        }
+      }
     }
   }
 }
@@ -194,6 +246,17 @@ fn is_slice(part : &HostBatch, whole : &HostBatch, at : i64) -> void {
     check(part.arrays.get_ref(k).len() as i64 == part.num_rows, "a batch's column has another length");
     check(same_slice(part.arrays.get_ref(k), whole.arrays.get_ref(k), at as i32),
     "a batch gives other values than the scan's rows");
+    let mut nulls : i32 = 0;
+    let mut i : i32 = 0;
+    while (i as i64) < part.num_rows {
+      let valid = part.arrays.get_ref(k).is_valid(i);
+      check(valid == whole.arrays.get_ref(k).is_valid((at as i32) + i), "a batch has other nulls than the scan's rows");
+      if !valid {
+        nulls += 1;
+      }
+      i += 1;
+    }
+    check(nulls == part.arrays.get_ref(k).null_count(), "a batch's null count is not its nulls");
     k += 1;
   }
 }
@@ -427,6 +490,14 @@ fn main(root : Root) -> i32 {
   sweep_fixture(files, "fixtures/generated/edges.parquet");
   sweep_fixture(files, "fixtures/generated/single.parquet");
   sweep_fixture(files, "fixtures/generated/empty.parquet");
+  // In `nullable`, id is a required INT32 and value an optional FLOAT, with every row of row
+  // group 1 null: batches keep the nulls, and a filter on value drops them.
+  let nullable = "fixtures/generated/nullable.parquet";
+  sweep_fixture(files, nullable);
+  let mut ns = open(files, nullable);
+  let np = plan_of(&ns);
+  check(packs(files, nullable, CpuExecutor {}.cost(&np, 0, 1)) == 4, "nullable packs one row group a batch");
+  check(batches_of(&mut ns, CpuExecutor {}, 0u64).smallest_budget() > 0u64, "nullable has no smallest budget");
 
   // multi_page_groups has row groups of 257, 257, 257 and 254 rows. The costs of the runs from
   // row group 0 give one, two, three and four row groups a batch.

@@ -90,7 +90,9 @@ the count and the allocations change together. The table is for `INT32` and `FLO
 bytes a value, with `R` rows in the run, `O` output columns and `S <= R` selected rows. An
 `INT64` or `DOUBLE` column counts 8 bytes a value instead. A `BOOLEAN` output column is a bitmap,
 `(S + 7) / 8` bytes, but the CPU decodes it, and holds an output filter column's values, one byte
-a value; the CPU's decode scratch counts the widest planned column.
+a value; the CPU's decode scratch counts the widest planned column. An optional column adds,
+on the CPU, a validity bitmap of `(S + 7) / 8` bytes to its output and one byte a row to its
+decode scratch; the GPU refuses optional columns.
 
 | Part | CPU driver | GPU driver |
 |---|---|---|

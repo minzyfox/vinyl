@@ -546,8 +546,11 @@ fn decimal_text(t : String) -> String {
 }
 
 // Row `r` of `a` as text. A FLOAT or DOUBLE prints as the shortest decimal that reads back to its
-// bits, a BOOLEAN as `true` or `false`.
+// bits, a BOOLEAN as `true` or `false`, and a null as `null`.
 fn value_text(a : &HostArray, r : i32) -> String {
+  if !a.is_valid(r) {
+    return text("null");
+  }
   match a {
     HostArray::Int32(v) => {
       return v.values[r].to_string();

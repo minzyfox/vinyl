@@ -1,0 +1,14 @@
+$ vinyl scan fixtures/generated/nullable.parquet --filter note>0 --select id,note,flag,gone --limit 8
+id        note   flag  gone
+--  ----------  -----  ----
+ 2  2147483647   null  null
+ 4           7  false  null
+ 7         256   null  null
+10  2147483647  false  null
+12           7   null  null
+15         256   true  null
+18  2147483647   true  null
+20           7  false  null
+... 376 more rows (--limit all prints them)
+384 rows in X ms on cpu
+-- exit 0

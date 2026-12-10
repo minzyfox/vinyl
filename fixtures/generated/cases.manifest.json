@@ -4,36 +4,6 @@
       "classification": "unsupported",
       "expected": {
         "category": "unsupported",
-        "reason": "Definition levels and nulls require milestone 2.",
-        "reason_code": "nullable_columns"
-      },
-      "file": "unsupported/nullable.parquet",
-      "reference": "unsupported/nullable.reference.json",
-      "reference_sha256": "f248d08032a36f2559b5a122d4e6259f75c1e0cb7dc250f4eca70db631b7511d",
-      "sha256": "b16298145ad11dfb94b28b49465b8f11e0d8fa87d867ded8ccb1a8e2301eded6",
-      "validation": {
-        "pyarrow_read": "accepted",
-        "values_match_source": true
-      },
-      "writer_settings": {
-        "column_encoding": "PLAIN",
-        "compression": "NONE",
-        "data_page_size": 128,
-        "data_page_version": "1.0",
-        "store_schema": false,
-        "use_byte_stream_split": false,
-        "use_dictionary": false,
-        "version": "1.0",
-        "write_batch_size": 16,
-        "write_page_checksum": false,
-        "write_page_index": false,
-        "write_statistics": true
-      }
-    },
-    {
-      "classification": "unsupported",
-      "expected": {
-        "category": "unsupported",
         "reason": "Dictionary pages require milestone 2.",
         "reason_code": "dictionary_encoding"
       },
@@ -126,7 +96,7 @@
       "classification": "unsupported",
       "expected": {
         "category": "unsupported",
-        "reason": "Columns note (optional) and packed (Snappy) are outside the scope; id, big and value are inside it, so a scan of only those reads the file.",
+        "reason": "Column packed (Snappy) is outside the scope; id, big, value and note (optional) are inside it, so a scan that skips packed reads the file.",
         "reason_code": "mixed_columns"
       },
       "file": "unsupported/mixed.parquet",

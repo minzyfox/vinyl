@@ -1,4 +1,4 @@
-$ vinyl explain fixtures/generated/unsupported/nullable.parquet
+$ vinyl explain fixtures/generated/unsupported/snappy.parquet
 engine: cpu
-unsupported: optional columns need definition levels (milestone 2) (byte 151)
+unsupported: SNAPPY compression needs milestone 3 (byte 178)
 -- exit 0

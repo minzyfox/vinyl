@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/nullable.parquet --filter note>0 --select id,note,flag,gone --limit 8 --engine apple_gpu
+-- stderr
+error: unsupported: the Apple GPU does not read optional columns yet (byte 57098)
+-- exit 1

@@ -1,0 +1,10 @@
+$ vinyl explain fixtures/generated/nullable.parquet --select id,note --filter big!=0
+engine: cpu
+rows: 1025 in 4 row groups
+decode big INT64 optional: filter only
+decode id INT32: output
+decode note INT32 optional: output
+filter: big != 0
+output: id note
+read: 30416 bytes in 12 column chunks
+-- exit 0

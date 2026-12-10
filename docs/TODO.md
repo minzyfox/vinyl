@@ -489,10 +489,26 @@ never run on the CPU. Each step is one PR, in this order, and the CLI shows each
       confirmed bug ([apache/arrow#55342](https://github.com/apache/arrow/issues/55342), with
       a fix in review in apache/arrow#54582). The
       AST code generator's F24 is worked around in `room` (src/exec/cpu.vx).
-- [#71][71] **A3. Nullable flat columns.** The RLE/bit-packed hybrid decoder, definition levels
+- Done: **A3. Nullable flat columns.** The RLE/bit-packed hybrid decoder, definition levels
       (maximum level 1), and Arrow validity bitmaps in the host arrays. A null never matches a
       comparison. The CLI prints nulls. The GPU refuses nullable columns until it decodes the
-      levels.
+      levels. ([#71][71].) `next_run`, `unpacked_at` and `read_levels` (src/values/hybrid.vx),
+      for bit widths 0 to 32, so A4's indexes reuse them; `tests/vx/hybrid.vx` round-trips
+      random streams from an encoder of its own (RLE and bit-packed runs, cut padding) at every
+      width and checks each refusal. The page walk counts each page's values from its levels and
+      checks its size; `decode_spans` gives a value per row, 0 in a null's slot, and a validity
+      byte per row (docs/DECODE.md, "Optional columns"). `Validity` on each host array: an Arrow
+      bitmap and the null count, left out with no nulls. `fixtures/generated/nullable.parquet`
+      (pinned pyarrow: required `id`, one optional column of each type with its own nulls, an
+      all-null column, pages of 10 rows, row groups of 257) has 9 reference queries in
+      `tests/vx/collect_reference.vx`, which also check null counts and zeroed null slots; the
+      fixture generator decodes each page's levels with an independent Python reader and checks
+      the count against pyarrow's nulls. `tests/vx/batches.vx` sweeps budgets over it, null for
+      null. The corpus manifest now counts 4 supported files: `int32_with_null_pages.parquet`
+      (parquet-mr) reads its 1000 rows and 275 nulls as pyarrow does, checked through the CLI.
+      `unsupported/nullable.parquet` is gone, and the mixed fixture's optional `note` now reads.
+      The CLI prints `null`, and `explain` marks an optional column; a forced Apple GPU scan of
+      one is refused ("the Apple GPU does not read optional columns yet").
 - [#72][72] **A4. Dictionary encoding.** Dictionary pages, `RLE_DICTIONARY` and `PLAIN_DICTIONARY`
       data pages, with each index checked against the dictionary's size. CPU first; the GPU
       refuses them until it decodes them. A chunk may switch to `PLAIN` pages once the
@@ -524,6 +540,7 @@ Tracking issue: [#42][42].
 - Covered by A2 ([#70][70]): Add `INT64`, `DOUBLE`, and `BOOLEAN`. Check engine capabilities explicitly,
       including Apple GPU limitations, without reducing numeric precision.
 - [#77][77] Add RLE/bit-packed decoding, nullable definition levels, and validity bitmaps.
+      The CPU half is A3 ([#71][71]); left: definition levels and validity on the GPU.
 - [#78][78] Add dictionary pages and checked `RLE_DICTIONARY` indices.
 - [#79][79] Add data page V2, including its separate level and compressed-value sections.
 - [#80][80] Extend CPU and Metal execution where supported. Document each engine's limits.
