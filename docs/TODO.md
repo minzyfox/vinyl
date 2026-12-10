@@ -60,11 +60,11 @@ The completed probes below describe the pinned revision, not current Vx generall
   - Done: Starting CPU threads, and sharing read-only data and a work queue between
         them. Works: `tasks` and `spawn` give OS threads, and 4 tasks scale 4x.
   - Done: `Result<T, ParseError>` where `ParseError` is a struct with an `Option`
-        field, on both code generators. Fixed on the pinned revision by Vx#3143:
+        field, on both code generators. Fixed on the pinned revision by [Vx#3143](https://github.com/vx-lang/Vx/issues/3143):
         the probe stays on the flat path (F1). Use `Option<i32>` directly.
   - Done: `?` on that `Result` across several function levels. Works.
   - Done: `Vec<u8>` and `Vec<i64>` in a tight loop. `get` and `set` cost the same as a
-        raw pointer since Vx PR #3841 (F2, fixed at `c1c1398dd8ad`). `Vec` has `i32`
+        raw pointer since [Vx PR #3841](https://github.com/vx-lang/Vx/issues/3841) (F2, fixed at `c1c1398dd8ad`). `Vec` has `i32`
         lengths; `zeroed`, `extend_from_raw` and, since `76d91b803741`, `reserve` and
         `set_len` cover one-step sizing and bulk copies (F3).
 - Done: Create the friction log with revision, reproducer, expected and actual
@@ -104,13 +104,13 @@ The completed probes below describe the pinned revision, not current Vx generall
       are milestone-1 expectations, not Vinyl execution results. Reproduce with
       `scripts/fetch-parquet-testing.sh` and `scripts/inventory-parquet-testing.py`.
 - Done: Investigate and log file-input gaps: `File::open` and read-error reporting,
-      the stale Vx#714 comment, byte slices (Vx#534), and a shared `MAP_FAILED` helper.
+      the stale [Vx#714](https://github.com/vx-lang/Vx/issues/714) comment, byte slices ([Vx#534](https://github.com/vx-lang/Vx/issues/534)), and a shared `MAP_FAILED` helper.
       F7–F10 record remaining API gaps and workarounds. `scripts/probe-file-input.sh`
       verifies raw read statuses, null checks, and mmap success/failure on both
       generators and with `-O3`; it reproduces the slice gap. Since Vx `06d0dc17338b`
-      (Vx#3547) the duplicate-extern gap is fixed and the probe checks `std::mmap`'s
+      ([Vx#3547](https://github.com/vx-lang/Vx/issues/3547)) the duplicate-extern gap is fixed and the probe checks `std::mmap`'s
       `mapping_failed` (F9 and F10, both fixed).
-      Vx#714 is closed; the comments are stale. Since Vx `76d68d306ed4`, use the
+      [Vx#714](https://github.com/vx-lang/Vx/issues/714) is closed; the comments are stale. Since Vx `76d68d306ed4`, use the
       safe `File::open` and `File::read` (F7, checked by `probes/file_input/safe_api.vx`)
       and explicit mapping-failure checks when implementing local input. Since Vx
       `f6870935d3d7`, `File::map` maps a whole file with a `Result` and unmaps it on drop
@@ -338,7 +338,7 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
           gives each selected row its slot; each slot searches the prefix sums for its row,
           then gathers (R9). Check first whether Vx has a prefix sum for Metal. Done when
           every reference case matches on Metal and with `VX_METAL=0`.
-          Vx has none (Vx#3872 asks for one across lanes), so `select_rows`
+          Vx has none ([Vx#3872](https://github.com/vx-lang/Vx/issues/3872) asks for one across lanes), so `select_rows`
           (`src/exec/gpu_select.vx`) ranks each block of 256 rows serially in the block, sums the
           block counts on the host, and lets each selected row's lane search for its row.
           `tests/gpu/collect_gpu.vx` matches the CPU driver bit for bit on every operator with
