@@ -1,0 +1,196 @@
+// Times the CPU driver's two ways to decode an output column under a filter (docs/DECODE.md,
+// "Decoding only the selected rows"): every row then the selected ones (`DECODE_ALL`), or only
+// the selected rows (`DECODE_SELECTED`), and the choice that `CpuExecutor` makes
+// (`DECODE_AUTO`), over a file from scripts/generate-selective-file.py.
+//
+// For each output column (plain, opt, dict, optdict: PLAIN or dictionary pages, required or
+// optional) and each filter `key < k`, which keeps about k / 100,000 of the rows, it collects
+// `select [column] where key < k` once to warm up, then 5 times in each mode, and prints the
+// medians in milliseconds. The filter column is not output, so both ways decode it the same; the
+// difference between them is the output column's decode. Every mode must give the same rows,
+// nulls and values (a wrapping sum of their bits), or the program stops.
+//
+//   scripts/vxc -O3 --package vinyl=src --run benchmarks/selective_decode.vx -- /tmp/selective.parquet
+import core::option;
+import core::result;
+import std::fs;
+import std::string;
+import std::time;
+import std::vec;
+import vinyl::error;
+import vinyl::scan;
+import vinyl::arrow;
+import vinyl::exec::executor;
+import vinyl::exec::cpu;
+
+const RUNS : i32 = 5;
+
+fn text(s : *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+fn us_since(t : Instant) -> i64 {
+  return (t.elapsed().as_nanos() / 1000u64) as i64;
+}
+
+// The rows, the nulls, and the wrapping sum of the bits of the values that are not null.
+struct Checksum {
+  rows : i64,
+  nulls : i64,
+  bits : u64,
+}
+
+fn checksum(b : &HostBatch) -> Checksum {
+  let mut c = Checksum {
+    rows: b.num_rows, nulls: 0i64, bits: 0u64
+  };
+  let a = b.arrays.get_ref(0);
+  c.nulls = i64::from(a.null_count());
+  match a {
+    HostArray::Int32(x) => {
+      for i in 0..x.len {
+        if a.is_valid(i) {
+          c.bits += (x.values[i] as i64) as u64;
+        }
+      }
+    }
+    HostArray::Int64(x) => {
+      for i in 0..x.len {
+        if a.is_valid(i) {
+          c.bits += x.values[i] as u64;
+        }
+      }
+    }
+    HostArray::Float64(x) => {
+      for i in 0..x.len {
+        if a.is_valid(i) {
+          c.bits += x.values[i];
+        }
+      }
+    }
+    _ => {
+      panic("another type than the file has");
+    }
+  }
+  return c;
+}
+
+fn sorted_median(v : &mut Vec<i64>) -> i64 {
+  let n = v.len();
+  let mut i : i32 = 1;
+  while i < n {
+    let x = v.get(i);
+    let mut j = i - 1;
+    while j >= 0 && v.get(j) > x {
+      v.set(j + 1, v.get(j));
+      j -= 1;
+    }
+    v.set(j + 1, x);
+    i += 1;
+  }
+  return v.get(n / 2);
+}
+
+// One collect of `select [column] where key < k` in `decode`: microseconds, and the checksum.
+fn once(files : &Files, path : &String, column : *const i8, k : i32, decode : i32, c : &mut Checksum) -> i64 {
+  let mut s = match scan(files, path) {
+    Result<Scan, ParseError>::Ok(s) => {
+      s
+    }
+    Result<Scan, ParseError>::Err(_e) => {
+      panic("the file does not open");
+    }
+  };
+  let mut names = Vec<String>::new();
+  let _p = names.push(text(column));
+  s.select(names);
+  s.filter(compare(text("key"), CompareOp::Lt, int32(k)));
+  let mut e = ForcedCpuExecutor {
+    decode: decode
+  };
+  let t = Instant::now();
+  let b = match collect(&mut s, &mut e) {
+    Result<HostBatch, ParseError>::Ok(b) => {
+      b
+    }
+    Result<HostBatch, ParseError>::Err(_e) => {
+      panic("collect fails");
+    }
+  };
+  let us = us_since(t);
+  *c = checksum(&b);
+  return us;
+}
+
+// The median of `RUNS` collects in `decode`, after one to warm up.
+fn median(files : &Files, path : &String, column : *const i8, k : i32, decode : i32, c : &mut Checksum) -> i64 {
+  let _warm = once(files, path, column, k, decode, c);
+  let mut times = Vec<i64>::new();
+  let mut r : i32 = 0;
+  while r < RUNS {
+    let _pushed = times.push(once(files, path, column, k, decode, c));
+    r += 1;
+  }
+  return sorted_median(&mut times);
+}
+
+fn same(a : &Checksum, b : &Checksum) -> bool {
+  return a.rows == b.rows && a.nulls == b.nulls && a.bits == b.bits;
+}
+
+fn ms(us : i64) -> String {
+  let mut s = (us / 1000).to_string();
+  s.push_str(&text("."));
+  s.push_str(&((us % 1000) / 100).to_string());
+  return s;
+}
+
+fn column_name(c : i32) -> *const i8 {
+  if c == 0 {
+    return "plain";
+  }
+  if c == 1 {
+    return "opt";
+  }
+  if c == 2 {
+    return "dict";
+  }
+  return "optdict";
+}
+
+fn main(root : Root, args : Vec<String>) -> i32 {
+  if args.len() < 2 {
+    panic("give the file from scripts/generate-selective-file.py");
+  }
+  let path = args.get_ref(1);
+  let mut ks = Vec<i32>::new();
+  for k in [1, 10, 100, 1000, 2000, 5000, 10000, 20000, 30000, 50000, 75000, 100000] {
+    let _pushed = ks.push(k);
+  }
+  println!("column  k  rows  all_ms  selected_ms  auto_ms");
+  for c in 0..4 {
+    let column = column_name(c);
+    let mut i : i32 = 0;
+    while i < ks.len() {
+      let k = ks.get(i);
+      let mut ca = Checksum {
+        rows: 0i64, nulls: 0i64, bits: 0u64
+      };
+      let mut cs = Checksum {
+        rows: 0i64, nulls: 0i64, bits: 0u64
+      };
+      let mut cu = Checksum {
+        rows: 0i64, nulls: 0i64, bits: 0u64
+      };
+      let all = median(&root.files, path, column, k, DECODE_ALL, &mut ca);
+      let selected = median(&root.files, path, column, k, DECODE_SELECTED, &mut cs);
+      let auto = median(&root.files, path, column, k, DECODE_AUTO, &mut cu);
+      if !same(&ca, &cs) || !same(&ca, &cu) {
+        panic("the decode modes disagree");
+      }
+      println!("{}  {}  {}  {}  {}  {}", text(column), k, ca.rows, ms(all), ms(selected), ms(auto));
+      i += 1;
+    }
+  }
+  return 0;
+}

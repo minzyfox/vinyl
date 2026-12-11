@@ -68,10 +68,11 @@ memory is first touched.
   once per scan (DECODE.md, step 2): 93 ms, with the same answers and still no floating-point
   operation. Timed inside the driver before the change, `lt1` spent 87 ms decoding `value`, 241
   selecting, and 97 decoding and gathering `id`.
-- **What is left on `lt1`:** both columns are still decoded whole, about 85 ms each, though only
+- **What is left on `lt1`:** both columns were decoded whole, about 85 ms each, though only
   1% of `id` is kept. Polars on one thread spends 190 ms in all. Reading only the selected rows
-  of `id` from its PLAIN pages, as the GPU does, and comparing `value` as it is decoded rather
-  than after, are the next steps (TODO.md).
+  of `id` from its PLAIN pages, as the GPU does, is now done (see "Decoding only the selected
+  rows" below); this table has not been measured again since. Comparing `value` as it is decoded
+  rather than after is the next step (TODO.md).
 - **The GPU wins on filters with `collect`:** 186 ms for `lt1` against 286 on Vinyl's CPU, and
   293 against 336 for `lt50`, before `to_host`. Its kernel kept `f32_bits_matches`: the operator is
   the same in every lane, and the key range measured slower there.
@@ -82,6 +83,56 @@ memory is first touched.
   of only the batch's pages would make this cost follow the batch, not the file.
 - **pyarrow is slower with its threads than without on `full` and `lt50`.** Not looked into; it is
   pyarrow's default.
+
+## Decoding only the selected rows
+
+`benchmarks/selective_decode.vx` times the CPU driver's two ways to decode an output column under
+a filter (DECODE.md, "Decoding only the selected rows"), and the choice `CpuExecutor` makes.
+
+- **File:** `scripts/generate-selective-file.py`, 351,309,018 bytes: 16,000,000 rows in 16 row
+  groups, uncompressed V1 pages of pyarrow's default size. A filter column `key` (INT32, PLAIN,
+  a hash of the row number mod 100,000) and one output column of each kind of page.
+- **Scans:** `select [column] where key < k`, for 12 values of `k`, which keep k / 100,000 of
+  the rows. The filter column is not output, so it is decoded the same way in each; it takes
+  about 27 ms, which is most of the time at the lowest selectivities.
+- **Run:** one warm-up, then the median of 5 `collect`s in each way, one process. The three ways
+  must give the same rows, nulls and values, or the program stops. Apple M2 Pro, Vx
+  `375390d4b6d8`, 2026-12-11. An earlier run, before the threshold for dictionary indexes was
+  set, gave the first two ways within 2 to 5 ms of this table.
+
+Median times in milliseconds, by the fraction of rows selected. Bold marks the faster of the
+first two ways; "chosen" is `CpuExecutor`:
+
+| Column, way | 0.001% | 0.01% | 0.1% | 1% | 2% | 5% | 10% | 20% | 30% | 50% | 75% | 100% |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `plain` (INT64, PLAIN), every row | 44 | 44 | 47 | 45 | 45 | 46 | 46 | 50 | 48 | **54** | **65** | **78** |
+| `plain` (INT64, PLAIN), selected rows | **28** | **28** | **32** | **35** | **36** | **40** | **41** | **45** | **48** | 59 | 78 | 97 |
+| `plain` (INT64, PLAIN), chosen | 28 | 28 | 31 | 35 | 36 | 40 | 42 | 45 | 48 | 53 | 66 | 80 |
+| `opt` (DOUBLE, optional, PLAIN), every row | 100 | 100 | 100 | 101 | 102 | 104 | 106 | 110 | 114 | **126** | **147** | **163** |
+| `opt` (DOUBLE, optional, PLAIN), selected rows | **49** | **62** | **74** | **78** | **80** | **88** | **95** | **102** | **111** | 135 | 168 | 192 |
+| `opt` (DOUBLE, optional, PLAIN), chosen | 49 | 62 | 73 | 79 | 81 | 89 | 93 | 102 | 115 | 126 | 146 | 164 |
+| `dict` (INT32, dictionary), every row | 92 | 94 | 93 | 95 | 94 | 94 | 96 | 95 | 97 | 101 | **113** | **125** |
+| `dict` (INT32, dictionary), selected rows | **51** | **51** | **52** | **52** | **53** | **55** | **58** | **65** | **71** | **87** | 114 | 139 |
+| `dict` (INT32, dictionary), chosen | 51 | 52 | 52 | 51 | 54 | 57 | 58 | 66 | 71 | 96 | 114 | 126 |
+| `optdict` (INT64, optional, dictionary), every row | 143 | 144 | 142 | 146 | 147 | 148 | 149 | 155 | 157 | 169 | **188** | **211** |
+| `optdict` (INT64, optional, dictionary), selected rows | **73** | **82** | **88** | **92** | **95** | **101** | **109** | **122** | **134** | **162** | 206 | 236 |
+| `optdict` (INT64, optional, dictionary), chosen | 70 | 83 | 90 | 93 | 94 | 101 | 109 | 121 | 135 | 166 | 188 | 210 |
+
+What it shows:
+
+- **Decoding only the selected rows pays well past the sparse end.** For PLAIN pages the two
+  ways are equal at about 30% of the rows: below that, the gather after a full decode costs more
+  than reading each selected value at its rank. For dictionary indexes they are equal between 50
+  and 75%, as a full decode looks up every row in the dictionary. Above those points the
+  selective way is up to 25% slower, from its per-row ranks.
+- **At 1% and below, the selective way saves 41 to 54 ms** for the dictionary columns (up to
+  half their time), 23 to 51 ms for `opt`, and 10 to 16 ms for `plain`.
+- **The choice is within 4 ms of the faster way, except next to a threshold.** `CpuExecutor`
+  decodes only the selected rows at up to 25% for a chunk of PLAIN pages and 50% for one of
+  dictionary indexes. At 50% the row groups of `dict` fall on both sides of its threshold, and
+  the choice takes 96 ms against 87.
+- **Not measured here:** BOOLEAN columns, which the chosen way decodes whole when their pages
+  are PLAIN (DECODE.md), and a filter column that is also output, decoded whole either way.
 
 ## Memory
 
@@ -113,8 +164,9 @@ These are not yet comparable, and are kept for the record:
 In [TODO.md](TODO.md), under "Set up repeatable small-file and large-scan benchmarks":
 
 - Done: the CPU filter, traced to the comparison and made 1.5 times faster end to end.
-- The CPU's filtered reads past the comparison: read only the selected rows of an output column,
-  and compare the filter column as it is decoded.
+- The CPU's filtered reads past the comparison: compare the filter column as it is decoded.
+  Reading only the selected rows of an output column is done (below); the table above is to be
+  measured again with it.
 - The GPU's view of only a batch's pages, measured with these scans (FRICTION.md, I4).
 - Memory that can be compared: the working memory apart from the mapping, or every reader's peak
   under the same conditions.

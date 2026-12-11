@@ -262,3 +262,36 @@ pub fn read_indices(bytes : &Tensor<u8, [?]>, base : u64, at : i64, len : i64, n
   }
   return Result<i64, ParseError>::Ok(n);
 }
+
+// The indexes at `ranks` among the first `n` of the stream `bytes[at .. at + len)` of `width`
+// bits: `out[o + j]` becomes the index at rank `ranks[j]`, or 0 when `ranks[j]` is -1 (a null
+// row). The ranks that are not -1 ascend. Only the runs up to the last rank wanted are read, and
+// a bit-packed run is read only at the ranks it holds. The page walk checked the stream with
+// `read_indices`, so an error here is a bug, but it is returned rather than hidden.
+pub fn pick_indices(bytes : &Tensor<u8, [?]>, base : u64, at : i64, len : i64, n : i64, width : u32, ranks : &Vec<i32>, out : &mut Vec<i32>, o : i32) -> Result<i64, ParseError> {
+  let mut s = hybrid_stream(at, len, base, width);
+  let mut done : i64 = 0i64;
+  let mut j : i32 = 0;
+  while j < ranks.len() {
+    if ranks.get(j) < 0 {
+      out[o + j] = 0;
+      j += 1;
+      continue;
+    }
+    let run = s.next_run(bytes, n - done)?;
+    let take = if run.count < n - done { run.count } else { n - done };
+    while j < ranks.len() && (ranks.get(j) < 0 || i64::from(ranks.get(j)) < done + take) {
+      let r = ranks.get(j);
+      if r < 0 {
+        out[o + j] = 0;
+      } else if run.packed {
+        out[o + j] = unpacked_at(bytes, run.at, i64::from(r) - done, width) as i32;
+      } else {
+        out[o + j] = run.value as i32;
+      }
+      j += 1;
+    }
+    done += take;
+  }
+  return Result<i64, ParseError>::Ok(i64::from(ranks.len()));
+}
