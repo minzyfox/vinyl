@@ -8,13 +8,15 @@
 // INT64 and DOUBLE get the same checks against `i64` and `f64` operators: `i64_matches`,
 // `f64_bits_matches`, and their key ranges (`i64_range`, `f64_bits_range`, `key_in64`).
 // Run with scripts/test-vx.sh. It prints "compare: ok".
+import core::panic;
 import core::num;
 import std::vec;
 import vinyl::values::compare;
 
-fn check(ok : bool, what : *const i8) -> void {
+// Stop the program with `what` when `ok` is false, naming the line of the check that failed.
+fn check(ok: bool, what: *const i8, at: Caller) -> void {
   if !ok {
-    panic(what);
+    panic(what, at);
   }
 }
 
@@ -55,32 +57,52 @@ fn float_bits() -> Vec<u32> {
   return v;
 }
 
-fn i32_op(a : i32, op : i32, b : i32) -> bool {
-  if op == OP_EQ { return a == b; }
-  if op == OP_NE { return a != b; }
-  if op == OP_LT { return a < b; }
-  if op == OP_LE { return a <= b; }
-  if op == OP_GT { return a > b; }
+fn i32_op(a: i32, op: i32, b: i32) -> bool {
+  if op == OP_EQ {
+    return a == b;
+  }
+  if op == OP_NE {
+    return a != b;
+  }
+  if op == OP_LT {
+    return a < b;
+  }
+  if op == OP_LE {
+    return a <= b;
+  }
+  if op == OP_GT {
+    return a > b;
+  }
   return a >= b;
 }
 
-fn f32_op(a : f32, op : i32, b : f32) -> bool {
-  if op == OP_EQ { return a == b; }
-  if op == OP_NE { return a != b; }
-  if op == OP_LT { return a < b; }
-  if op == OP_LE { return a <= b; }
-  if op == OP_GT { return a > b; }
+fn f32_op(a: f32, op: i32, b: f32) -> bool {
+  if op == OP_EQ {
+    return a == b;
+  }
+  if op == OP_NE {
+    return a != b;
+  }
+  if op == OP_LT {
+    return a < b;
+  }
+  if op == OP_LE {
+    return a <= b;
+  }
+  if op == OP_GT {
+    return a > b;
+  }
   return a >= b;
 }
 
 fn checks_ints() -> i32 {
   let v = ints();
-  let mut n : i32 = 0;
-  let mut op : i32 = OP_EQ;
+  let mut n: i32 = 0;
+  let mut op: i32 = OP_EQ;
   while op <= OP_GE {
-    let mut i : i32 = 0;
+    let mut i: i32 = 0;
     while i < v.len() {
-      let mut j : i32 = 0;
+      let mut j: i32 = 0;
       while j < v.len() {
         let a = v.get(i);
         let b = v.get(j);
@@ -98,12 +120,12 @@ fn checks_ints() -> i32 {
 
 fn checks_floats() -> i32 {
   let v = float_bits();
-  let mut n : i32 = 0;
-  let mut op : i32 = OP_EQ;
+  let mut n: i32 = 0;
+  let mut op: i32 = OP_EQ;
   while op <= OP_GE {
-    let mut i : i32 = 0;
+    let mut i: i32 = 0;
     while i < v.len() {
-      let mut j : i32 = 0;
+      let mut j: i32 = 0;
       while j < v.len() {
         let a = v.get(i);
         let b = v.get(j);
@@ -126,41 +148,41 @@ fn checks_floats() -> i32 {
   return n;
 }
 
-fn int_range_agrees(a : i32, op : i32, b : i32) -> bool {
+fn int_range_agrees(a: i32, op: i32, b: i32) -> bool {
   let r = i32_range(op, b);
   return key_in(i32_key(a), r.lo, r.span, r.invert) == i32_matches(a, op, b);
 }
 
-fn float_range_agrees(a : u32, op : i32, b : u32) -> bool {
+fn float_range_agrees(a: u32, op: i32, b: u32) -> bool {
   let r = f32_bits_range(op, b);
   return key_in(f32_key(a), r.lo, r.span, r.invert) == f32_bits_matches(a, op, b);
 }
 
 // The next of a sequence of pseudo-random 32-bit values (xorshift).
-fn next_random(x : u32) -> u32 {
+fn next_random(x: u32) -> u32 {
   let mut y = x ^ (x << 13u32);
   y = y ^ (y >> 17u32);
   return y ^ (y << 5u32);
 }
 
-const RANDOM_VALUES : i32 = 20000;
+const RANDOM_VALUES: i32 = 20000;
 
 fn checks_ranges() -> i32 {
   let iv = ints();
   let fv = float_bits();
-  let mut n : i32 = 0;
-  let mut op : i32 = -1;
+  let mut n: i32 = 0;
+  let mut op: i32 = -1;
   while op <= OP_GE + 1 {
-    let mut j : i32 = 0;
+    let mut j: i32 = 0;
     while j < iv.len() {
-      let mut i : i32 = 0;
+      let mut i: i32 = 0;
       while i < iv.len() {
         check(int_range_agrees(iv.get(i), op, iv.get(j)), "i32_range differs from i32_matches");
         n += 1;
         i += 1;
       }
-      let mut x : u32 = 0x9E37_79B9u32;
-      let mut k : i32 = 0;
+      let mut x: u32 = 0x9E37_79B9u32;
+      let mut k: i32 = 0;
       while k < RANDOM_VALUES {
         x = next_random(x);
         check(int_range_agrees(x as i32, op, iv.get(j)), "i32_range differs from i32_matches on a random value");
@@ -170,14 +192,14 @@ fn checks_ranges() -> i32 {
     }
     j = 0;
     while j < fv.len() {
-      let mut i : i32 = 0;
+      let mut i: i32 = 0;
       while i < fv.len() {
         check(float_range_agrees(fv.get(i), op, fv.get(j)), "f32_bits_range differs from f32_bits_matches");
         n += 1;
         i += 1;
       }
-      let mut x : u32 = 0x9E37_79B9u32;
-      let mut k : i32 = 0;
+      let mut x: u32 = 0x9E37_79B9u32;
+      let mut k: i32 = 0;
       while k < RANDOM_VALUES {
         x = next_random(x);
         check(float_range_agrees(x, op, fv.get(j)), "f32_bits_range differs from f32_bits_matches on a random value");
@@ -234,32 +256,52 @@ fn double_bits() -> Vec<u64> {
   return v;
 }
 
-fn i64_op(a : i64, op : i32, b : i64) -> bool {
-  if op == OP_EQ { return a == b; }
-  if op == OP_NE { return a != b; }
-  if op == OP_LT { return a < b; }
-  if op == OP_LE { return a <= b; }
-  if op == OP_GT { return a > b; }
+fn i64_op(a: i64, op: i32, b: i64) -> bool {
+  if op == OP_EQ {
+    return a == b;
+  }
+  if op == OP_NE {
+    return a != b;
+  }
+  if op == OP_LT {
+    return a < b;
+  }
+  if op == OP_LE {
+    return a <= b;
+  }
+  if op == OP_GT {
+    return a > b;
+  }
   return a >= b;
 }
 
-fn f64_op(a : f64, op : i32, b : f64) -> bool {
-  if op == OP_EQ { return a == b; }
-  if op == OP_NE { return a != b; }
-  if op == OP_LT { return a < b; }
-  if op == OP_LE { return a <= b; }
-  if op == OP_GT { return a > b; }
+fn f64_op(a: f64, op: i32, b: f64) -> bool {
+  if op == OP_EQ {
+    return a == b;
+  }
+  if op == OP_NE {
+    return a != b;
+  }
+  if op == OP_LT {
+    return a < b;
+  }
+  if op == OP_LE {
+    return a <= b;
+  }
+  if op == OP_GT {
+    return a > b;
+  }
   return a >= b;
 }
 
 fn checks_longs() -> i32 {
   let v = longs();
-  let mut n : i32 = 0;
-  let mut op : i32 = OP_EQ;
+  let mut n: i32 = 0;
+  let mut op: i32 = OP_EQ;
   while op <= OP_GE {
-    let mut i : i32 = 0;
+    let mut i: i32 = 0;
     while i < v.len() {
-      let mut j : i32 = 0;
+      let mut j: i32 = 0;
       while j < v.len() {
         let a = v.get(i);
         let b = v.get(j);
@@ -277,12 +319,12 @@ fn checks_longs() -> i32 {
 
 fn checks_doubles() -> i32 {
   let v = double_bits();
-  let mut n : i32 = 0;
-  let mut op : i32 = OP_EQ;
+  let mut n: i32 = 0;
+  let mut op: i32 = OP_EQ;
   while op <= OP_GE {
-    let mut i : i32 = 0;
+    let mut i: i32 = 0;
     while i < v.len() {
-      let mut j : i32 = 0;
+      let mut j: i32 = 0;
       while j < v.len() {
         let a = v.get(i);
         let b = v.get(j);
@@ -302,18 +344,18 @@ fn checks_doubles() -> i32 {
   return n;
 }
 
-fn long_range_agrees(a : i64, op : i32, b : i64) -> bool {
+fn long_range_agrees(a: i64, op: i32, b: i64) -> bool {
   let r = i64_range(op, b);
   return key_in64(i64_key(a), r.lo, r.span, r.invert) == i64_matches(a, op, b);
 }
 
-fn double_range_agrees(a : u64, op : i32, b : u64) -> bool {
+fn double_range_agrees(a: u64, op: i32, b: u64) -> bool {
   let r = f64_bits_range(op, b);
   return key_in64(f64_key(a), r.lo, r.span, r.invert) == f64_bits_matches(a, op, b);
 }
 
 // The next of a sequence of pseudo-random 64-bit values (xorshift).
-fn next_random64(x : u64) -> u64 {
+fn next_random64(x: u64) -> u64 {
   let mut y = x ^ (x << 13u64);
   y = y ^ (y >> 7u64);
   return y ^ (y << 17u64);
@@ -322,19 +364,19 @@ fn next_random64(x : u64) -> u64 {
 fn checks_ranges64() -> i32 {
   let lv = longs();
   let dv = double_bits();
-  let mut n : i32 = 0;
-  let mut op : i32 = -1;
+  let mut n: i32 = 0;
+  let mut op: i32 = -1;
   while op <= OP_GE + 1 {
-    let mut j : i32 = 0;
+    let mut j: i32 = 0;
     while j < lv.len() {
-      let mut i : i32 = 0;
+      let mut i: i32 = 0;
       while i < lv.len() {
         check(long_range_agrees(lv.get(i), op, lv.get(j)), "i64_range differs from i64_matches");
         n += 1;
         i += 1;
       }
-      let mut x : u64 = 0x9E37_79B9_7F4A_7C15u64;
-      let mut k : i32 = 0;
+      let mut x: u64 = 0x9E37_79B9_7F4A_7C15u64;
+      let mut k: i32 = 0;
       while k < RANDOM_VALUES {
         x = next_random64(x);
         check(long_range_agrees(x as i64, op, lv.get(j)), "i64_range differs from i64_matches on a random value");
@@ -344,14 +386,14 @@ fn checks_ranges64() -> i32 {
     }
     j = 0;
     while j < dv.len() {
-      let mut i : i32 = 0;
+      let mut i: i32 = 0;
       while i < dv.len() {
         check(double_range_agrees(dv.get(i), op, dv.get(j)), "f64_bits_range differs from f64_bits_matches");
         n += 1;
         i += 1;
       }
-      let mut x : u64 = 0x9E37_79B9_7F4A_7C15u64;
-      let mut k : i32 = 0;
+      let mut x: u64 = 0x9E37_79B9_7F4A_7C15u64;
+      let mut k: i32 = 0;
       while k < RANDOM_VALUES {
         x = next_random64(x);
         check(double_range_agrees(x, op, dv.get(j)), "f64_bits_range differs from f64_bits_matches on a random value");

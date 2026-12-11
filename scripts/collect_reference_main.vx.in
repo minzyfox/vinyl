@@ -1,4 +1,5 @@
 // (From scripts/collect_reference_main.vx.in.)
+import core::panic;
 import core::option;
 import core::result;
 import std::fs;
@@ -10,17 +11,18 @@ import vinyl::arrow;
 import vinyl::exec::executor;
 import vinyl::exec::cpu;
 
-fn check(ok : bool, what : *const i8) -> void {
+// Stop the program with `what` when `ok` is false, naming the line of the check that failed.
+fn check(ok: bool, what: *const i8, at: Caller) -> void {
   if !ok {
-    panic(what);
+    panic(what, at);
   }
 }
 
-fn text(s : *const i8) -> String {
+fn text(s: *const i8) -> String {
   return unsafe { String::from_c_str(s) };
 }
 
-fn open(files : &Files, path : *const i8) -> Scan {
+fn open(files: &Files, path: *const i8) -> Scan {
   match scan(files, &text(path)) {
     Result<Scan, ParseError>::Ok(s) => {
       return s;
@@ -33,7 +35,7 @@ fn open(files : &Files, path : *const i8) -> Scan {
 
 // Collect `s` on the CPU, with its output columns decoded as `decode` says: chosen, every row,
 // or only the selected rows (DECODE_AUTO, DECODE_ALL, DECODE_SELECTED in src/exec/cpu.vx).
-fn run(s : &mut Scan, decode : i32) -> HostBatch {
+fn run(s: &mut Scan, decode: i32) -> HostBatch {
   let mut cpu = ForcedCpuExecutor {
     decode: decode
   };
@@ -47,15 +49,15 @@ fn run(s : &mut Scan, decode : i32) -> HostBatch {
   }
 }
 
-fn hex_digit(v : u32) -> u8 {
+fn hex_digit(v: u32) -> u8 {
   if v < 10u32 {
     return 48u8 + v as u8;
   }
   return 87u8 + v as u8;
 }
 
-fn push_hex32(s : &mut String, bits : u32) -> void {
-  let mut shift : u32 = 28u32;
+fn push_hex32(s: &mut String, bits: u32) -> void {
+  let mut shift: u32 = 28u32;
   loop {
     s.push_ascii(hex_digit((bits >> shift) & 15u32));
     if shift == 0u32 {
@@ -69,11 +71,11 @@ fn push_hex32(s : &mut String, bits : u32) -> void {
 // INT64 in decimal, FLOAT and DOUBLE as 8 and 16 lowercase hexadecimal digits of their bits,
 // BOOLEAN as `true` or `false`, and a null as `null`. The nulls must add up to the array's
 // null count, and a null's slot must hold 0, as the CPU driver writes it.
-fn render(a : &HostArray) -> String {
+fn render(a: &HostArray) -> String {
   let mut s = String::new();
   let n = a.len();
-  let mut nulls : i32 = 0;
-  let mut i : i32 = 0;
+  let mut nulls: i32 = 0;
+  let mut i: i32 = 0;
   while i < n {
     if i > 0 {
       s.push_ascii(32u8);
@@ -110,7 +112,7 @@ fn render(a : &HostArray) -> String {
 }
 
 // True when slot `i` of `a` holds 0, or false for a BOOLEAN.
-fn is_zero(a : &HostArray, i : i32) -> bool {
+fn is_zero(a: &HostArray, i: i32) -> bool {
   match a {
     HostArray::Int32(x) => {
       return x.values[i] == 0;
@@ -130,13 +132,13 @@ fn is_zero(a : &HostArray, i : i32) -> bool {
   }
 }
 
-fn batch_is(b : &HostBatch, rows : i64, columns : i32, what : *const i8) -> void {
+fn batch_is(b: &HostBatch, rows: i64, columns: i32, what: *const i8) -> void {
   check(b.num_rows == rows, what);
   check(b.num_columns() == columns, what);
 }
 
 // Column `k` of `b` is called `name` and holds `values`, as the reference writes them.
-fn column_is(b : &HostBatch, k : i32, name : *const i8, values : *const i8, what : *const i8) -> void {
+fn column_is(b: &HostBatch, k: i32, name: *const i8, values: *const i8, what: *const i8) -> void {
   check(b.names.get_ref(k).eq(&text(name)), what);
   let got = render(b.arrays.get_ref(k));
   if !got.eq(&text(values)) {
@@ -145,19 +147,19 @@ fn column_is(b : &HostBatch, k : i32, name : *const i8, values : *const i8, what
   }
 }
 
-fn names1(a : *const i8) -> Vec<String> {
+fn names1(a: *const i8) -> Vec<String> {
   let mut v = Vec<String>::new();
   let _a = v.push(text(a));
   return v;
 }
 
-fn names2(a : *const i8, b : *const i8) -> Vec<String> {
+fn names2(a: *const i8, b: *const i8) -> Vec<String> {
   let mut v = names1(a);
   let _b = v.push(text(b));
   return v;
 }
 
-fn names3(a : *const i8, b : *const i8, c : *const i8) -> Vec<String> {
+fn names3(a: *const i8, b: *const i8, c: *const i8) -> Vec<String> {
   let mut v = names2(a, b);
   let _c = v.push(text(c));
   return v;

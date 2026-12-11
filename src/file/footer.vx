@@ -16,30 +16,33 @@ import vinyl::file::bytes;
 import vinyl::file::input;
 
 // "PAR1" and "PARE" read as little-endian u32 values.
-const MAGIC_PLAIN : u32 = 0x31524150u32;
-const MAGIC_ENCRYPTED : u32 = 0x45524150u32;
+const MAGIC_PLAIN: u32 = 0x31524150u32;
+const MAGIC_ENCRYPTED: u32 = 0x45524150u32;
 
 // The opening magic, the metadata length and the closing magic.
-const FRAMING_BYTES : u64 = 12;
+const FRAMING_BYTES: u64 = 12;
 
 // Where the metadata lies in the file. `offset + len + 8 == size`.
 struct MetadataRange {
-  offset : u64,
-  len : u64,
+  offset: u64,
+  len: u64,
 }
 
 impl Copy for MetadataRange {}
 
-// Check the framing of a file of `size` bytes, given its first 4 bytes in `head` and its last
-// 8 bytes in `tail`, and find the metadata.
-//
-// The closing magic is checked first, so a file that is encrypted in the usual way, with
-// "PARE" at both ends, reports `Encrypted` and not a bad opening magic.
-pub fn metadata_range(size : u64, head : ByteReader, tail : ByteReader) -> Result<MetadataRange,
-ParseError> {
+/// Check the framing of a file of `size` bytes, given its first 4 bytes in `head` and its last
+/// 8 bytes in `tail`, and find the metadata.
+///
+/// The closing magic is checked first, so a file that is encrypted in the usual way, with
+/// "PARE" at both ends, reports `Encrypted` and not a bad opening magic.
+pub fn metadata_range(
+  size: u64,
+  head: ByteReader,
+  tail: ByteReader
+) -> Result<MetadataRange, ParseError> {
   if size < FRAMING_BYTES {
     return Result<MetadataRange, ParseError>::Err(
-    parse_error(ErrorKind::Truncated, 0, "the file is shorter than the Parquet framing")
+      parse_error(ErrorKind::Truncated, 0, "the file is shorter than the Parquet framing")
     );
   }
   let mut head = head;
@@ -48,24 +51,24 @@ ParseError> {
   let closing = tail.read_u32_le()?;
   if closing == MAGIC_ENCRYPTED {
     return Result<MetadataRange, ParseError>::Err(
-    parse_error(ErrorKind::Encrypted, size - 4, "the file has an encrypted footer")
+      parse_error(ErrorKind::Encrypted, size - 4, "the file has an encrypted footer")
     );
   }
   if closing != MAGIC_PLAIN {
     return Result<MetadataRange, ParseError>::Err(
-    parse_error(ErrorKind::BadMagic, size - 4, "the closing magic is not PAR1")
+      parse_error(ErrorKind::BadMagic, size - 4, "the closing magic is not PAR1")
     );
   }
   if head.read_u32_le()? != MAGIC_PLAIN {
     return Result<MetadataRange, ParseError>::Err(
-    parse_error(ErrorKind::BadMagic, 0, "the opening magic is not PAR1")
+      parse_error(ErrorKind::BadMagic, 0, "the opening magic is not PAR1")
     );
   }
   // The metadata lies between the opening magic and the length. `size >= 12`, so this does
   // not underflow.
   if len > size - FRAMING_BYTES {
     return Result<MetadataRange, ParseError>::Err(
-    parse_error(ErrorKind::BadLength, size - 8, "the metadata length exceeds the file")
+      parse_error(ErrorKind::BadLength, size - 8, "the metadata length exceeds the file")
     );
   }
   return Result<MetadataRange, ParseError>::Ok(MetadataRange {
@@ -75,35 +78,36 @@ ParseError> {
 
 // The metadata bytes of a file, and where they lie in it.
 struct Footer {
-  metadata : Vec<u8>,
-  offset : u64,
+  metadata: Vec<u8>,
+  offset: u64,
 }
 
 impl Footer {
-  // A reader over the metadata. Its errors report file offsets. It reads the bytes of this
-  // `Footer`, which must outlive it: the compiler does not check this (see `vec_reader`).
-  pub fn reader(self : &Footer) -> ByteReader {
+  /// A reader over the metadata. Its errors report file offsets. It reads the bytes of this
+  /// `Footer`, which must outlive it: the compiler does not check this (see `vec_reader`).
+  pub fn reader(self: &Footer) -> ByteReader {
     return unsafe { vec_reader(&self.metadata, self.offset) };
   }
 
-  pub fn len(self : &Footer) -> u64 {
+  /// The bytes of the footer's `FileMetaData`.
+  pub fn len(self: &Footer) -> u64 {
     return self.metadata.len() as u64;
   }
 }
 
-// Check the framing of `file` and read its metadata.
-pub fn read_footer(file : &mut LocalFile) -> Result<Footer, ParseError> {
+/// Check the framing of `file` and read its metadata.
+pub fn read_footer(file: &mut LocalFile) -> Result<Footer, ParseError> {
   let size = file.size();
   if size < FRAMING_BYTES {
     return Result<Footer, ParseError>::Err(
-    parse_error(ErrorKind::Truncated, 0, "the file is shorter than the Parquet framing")
+      parse_error(ErrorKind::Truncated, 0, "the file is shorter than the Parquet framing")
     );
   }
   let head = file.read_range(0, 4)?;
   let tail = file.read_range(size - 8, 8)?;
   // `read_range` gives exactly the bytes asked for, and both `Vec`s outlive the call.
   let range = metadata_range(size, unsafe { vec_reader(&head, 0) },
-  unsafe { vec_reader(&tail, size - 8) })?;
+    unsafe { vec_reader(&tail, size - 8) })?;
   let metadata = file.read_range(range.offset, range.len)?;
   return Result<Footer, ParseError>::Ok(Footer {
     metadata: metadata, offset: range.offset

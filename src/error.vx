@@ -33,21 +33,22 @@ enum ErrorKind {
 impl Copy for ErrorKind {}
 
 struct ParseError {
-  kind : ErrorKind,
-  offset : u64,
-  column : Option<i32>,
-  page : Option<i32>,
-  reason : *const i8,
+  kind: ErrorKind,
+  offset: u64,
+  column: Option<i32>,
+  page: Option<i32>,
+  reason: *const i8,
 }
 
-pub fn parse_error(kind : ErrorKind, offset : u64, reason : *const i8) -> ParseError {
+/// An error of `kind` at file offset `offset`, with no column or page yet.
+pub fn parse_error(kind: ErrorKind, offset: u64, reason: *const i8) -> ParseError {
   return ParseError {
     kind: kind, offset: offset, column: Option<i32>::None(), page: Option<i32>::None(), reason: reason
   };
 }
 
-// A stable number for each kind. Tests and the reference comparison use it.
-pub fn error_kind_code(kind : ErrorKind) -> i32 {
+/// A stable number for each kind. Tests and the reference comparison use it.
+pub fn error_kind_code(kind: ErrorKind) -> i32 {
   match kind {
     ErrorKind::Io() => {
       return 1;

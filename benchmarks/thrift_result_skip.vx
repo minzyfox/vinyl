@@ -27,31 +27,31 @@ import vinyl::file::input;
 import vinyl::file::footer;
 import vinyl::file::thrift;
 
-const SKIP_RUNS : i32 = 20;
+const SKIP_RUNS: i32 = 20;
 
 // Variant A: a `Result` from every read, down to the bytes.
 struct ResultReaderA {
-  bytes : ByteReader,
-  last_id : i32,
-  depth : u32,
+  bytes: ByteReader,
+  last_id: i32,
+  depth: u32,
 }
 
 impl ResultReaderA {
   // Byte reads through `ByteReader`'s `Result` methods.
-  fn byte(self : &mut ResultReaderA) -> Result<u8, ParseError> {
+  fn byte(self: &mut ResultReaderA) -> Result<u8, ParseError> {
     return self.bytes.read_u8();
   }
 
-  fn uleb(self : &mut ResultReaderA, max_bytes : u64) -> Result<u64, ParseError> {
+  fn uleb(self: &mut ResultReaderA, max_bytes: u64) -> Result<u64, ParseError> {
     return self.bytes.read_uleb128(max_bytes);
   }
 
-  fn skip_bytes(self : &mut ResultReaderA, count : u64) -> Result<u32, ParseError> {
+  fn skip_bytes(self: &mut ResultReaderA, count: u64) -> Result<u32, ParseError> {
     let _n = self.bytes.skip(count)?;
     return Result<u32, ParseError>::Ok(0u32);
   }
 
-  fn read_varint_u32(self : &mut ResultReaderA) -> Result<u32, ParseError> {
+  fn read_varint_u32(self: &mut ResultReaderA) -> Result<u32, ParseError> {
     let at = self.bytes.file_offset();
     let v = self.uleb(5u64)?;
     if v > 0xFFFF_FFFFu64 {
@@ -60,7 +60,7 @@ impl ResultReaderA {
     return Result<u32, ParseError>::Ok(v as u32);
   }
 
-  fn read_i16(self : &mut ResultReaderA) -> Result<i16, ParseError> {
+  fn read_i16(self: &mut ResultReaderA) -> Result<i16, ParseError> {
     let at = self.bytes.file_offset();
     let v = self.uleb(3u64)?;
     if v > 0xFFFFu64 {
@@ -70,19 +70,19 @@ impl ResultReaderA {
     return Result<i16, ParseError>::Ok(((z >> 1) ^ -(z & 1)) as i16);
   }
 
-  fn read_i32(self : &mut ResultReaderA) -> Result<i32, ParseError> {
+  fn read_i32(self: &mut ResultReaderA) -> Result<i32, ParseError> {
     let v = self.read_varint_u32()?;
     let half = (v >> 1u32) as i32;
     return Result<i32, ParseError>::Ok(half ^ -((v & 1u32) as i32));
   }
 
-  fn read_i64(self : &mut ResultReaderA) -> Result<i64, ParseError> {
+  fn read_i64(self: &mut ResultReaderA) -> Result<i64, ParseError> {
     let v = self.uleb(10u64)?;
     let half = (v >> 1u64) as i64;
     return Result<i64, ParseError>::Ok(half ^ -((v & 1u64) as i64));
   }
 
-  fn skip_binary(self : &mut ResultReaderA) -> Result<u32, ParseError> {
+  fn skip_binary(self: &mut ResultReaderA) -> Result<u32, ParseError> {
     let at = self.bytes.file_offset();
     let len = self.read_varint_u32()? as u64;
     if len > self.bytes.remaining() {
@@ -92,7 +92,7 @@ impl ResultReaderA {
     return Result<u32, ParseError>::Ok(0u32);
   }
 
-  fn enter(self : &mut ResultReaderA, at : u64) -> Result<u32, ParseError> {
+  fn enter(self: &mut ResultReaderA, at: u64) -> Result<u32, ParseError> {
     if self.depth >= MAX_DEPTH {
       return Result<u32, ParseError>::Err(parse_error(ErrorKind::Malformed, at, "the metadata nests deeper than 64 levels"));
     }
@@ -100,13 +100,13 @@ impl ResultReaderA {
     return Result<u32, ParseError>::Ok(0u32);
   }
 
-  fn leave(self : &mut ResultReaderA) -> void {
+  fn leave(self: &mut ResultReaderA) -> void {
     if self.depth > 0u32 {
       self.depth -= 1u32;
     }
   }
 
-  fn field_header(self : &mut ResultReaderA) -> Result<FieldHeader, ParseError> {
+  fn field_header(self: &mut ResultReaderA) -> Result<FieldHeader, ParseError> {
     let at = self.bytes.file_offset();
     let b = self.byte()?;
     if b == 0u8 {
@@ -132,7 +132,7 @@ impl ResultReaderA {
     });
   }
 
-  fn list_header(self : &mut ResultReaderA) -> Result<ListHeader, ParseError> {
+  fn list_header(self: &mut ResultReaderA) -> Result<ListHeader, ParseError> {
     let at = self.bytes.file_offset();
     let b = self.byte()?;
     let elem = b & 0x0Fu8;
@@ -155,7 +155,7 @@ impl ResultReaderA {
     });
   }
 
-  fn map_header(self : &mut ResultReaderA) -> Result<MapHeader, ParseError> {
+  fn map_header(self: &mut ResultReaderA) -> Result<MapHeader, ParseError> {
     let at = self.bytes.file_offset();
     let size = self.read_varint_u32()?;
     if size == 0u32 {
@@ -180,7 +180,7 @@ impl ResultReaderA {
     });
   }
 
-  fn read_bool_element(self : &mut ResultReaderA) -> Result<bool, ParseError> {
+  fn read_bool_element(self: &mut ResultReaderA) -> Result<bool, ParseError> {
     let at = self.bytes.file_offset();
     let b = self.byte()?;
     if b > 2u8 {
@@ -190,7 +190,7 @@ impl ResultReaderA {
   }
 
   // `CompactReader::skip_value` with a `Result` from every read.
-  fn skip_value(self : &mut ResultReaderA, kind : u8) -> Result<u32, ParseError> {
+  fn skip_value(self: &mut ResultReaderA, kind: u8) -> Result<u32, ParseError> {
     if kind == T_TRUE || kind == T_FALSE {
       let _b = self.read_bool_element()?;
     } else if kind == T_I8 {
@@ -209,7 +209,7 @@ impl ResultReaderA {
       let at = self.bytes.file_offset();
       let h = self.list_header()?;
       self.enter(at)?;
-      let mut i : u32 = 0u32;
+      let mut i: u32 = 0u32;
       while i < h.size {
         self.skip_value(h.elem)?;
         i += 1u32;
@@ -219,7 +219,7 @@ impl ResultReaderA {
       let at = self.bytes.file_offset();
       let h = self.map_header()?;
       self.enter(at)?;
-      let mut i : u32 = 0u32;
+      let mut i: u32 = 0u32;
       while i < h.size {
         self.skip_value(h.key)?;
         self.skip_value(h.value)?;
@@ -250,15 +250,15 @@ impl ResultReaderA {
 
 // Variant B: a `Result` from every reader method; the bytes report a status.
 struct ResultReaderB {
-  bytes : ByteReader,
-  last_id : i32,
-  depth : u32,
+  bytes: ByteReader,
+  last_id: i32,
+  depth: u32,
 }
 
 impl ResultReaderB {
   // Byte reads through `ByteReader`'s `_status` methods, turned into a `Result` here.
-  fn byte(self : &mut ResultReaderB) -> Result<u8, ParseError> {
-    let mut status : u32 = 0u32;
+  fn byte(self: &mut ResultReaderB) -> Result<u8, ParseError> {
+    let mut status: u32 = 0u32;
     let b = self.bytes.read_u8_status(&mut status);
     if status != 0u32 {
       return Result<u8, ParseError>::Err(self.bytes.read_error(status));
@@ -266,8 +266,8 @@ impl ResultReaderB {
     return Result<u8, ParseError>::Ok(b);
   }
 
-  fn uleb(self : &mut ResultReaderB, max_bytes : u64) -> Result<u64, ParseError> {
-    let mut status : u32 = 0u32;
+  fn uleb(self: &mut ResultReaderB, max_bytes: u64) -> Result<u64, ParseError> {
+    let mut status: u32 = 0u32;
     let v = self.bytes.read_uleb128_status(max_bytes, &mut status);
     if status != 0u32 {
       return Result<u64, ParseError>::Err(self.bytes.read_error(status));
@@ -275,8 +275,8 @@ impl ResultReaderB {
     return Result<u64, ParseError>::Ok(v);
   }
 
-  fn skip_bytes(self : &mut ResultReaderB, count : u64) -> Result<u32, ParseError> {
-    let mut status : u32 = 0u32;
+  fn skip_bytes(self: &mut ResultReaderB, count: u64) -> Result<u32, ParseError> {
+    let mut status: u32 = 0u32;
     self.bytes.skip_status(count, &mut status);
     if status != 0u32 {
       return Result<u32, ParseError>::Err(self.bytes.read_error(status));
@@ -284,7 +284,7 @@ impl ResultReaderB {
     return Result<u32, ParseError>::Ok(0u32);
   }
 
-  fn read_varint_u32(self : &mut ResultReaderB) -> Result<u32, ParseError> {
+  fn read_varint_u32(self: &mut ResultReaderB) -> Result<u32, ParseError> {
     let at = self.bytes.file_offset();
     let v = self.uleb(5u64)?;
     if v > 0xFFFF_FFFFu64 {
@@ -293,7 +293,7 @@ impl ResultReaderB {
     return Result<u32, ParseError>::Ok(v as u32);
   }
 
-  fn read_i16(self : &mut ResultReaderB) -> Result<i16, ParseError> {
+  fn read_i16(self: &mut ResultReaderB) -> Result<i16, ParseError> {
     let at = self.bytes.file_offset();
     let v = self.uleb(3u64)?;
     if v > 0xFFFFu64 {
@@ -303,19 +303,19 @@ impl ResultReaderB {
     return Result<i16, ParseError>::Ok(((z >> 1) ^ -(z & 1)) as i16);
   }
 
-  fn read_i32(self : &mut ResultReaderB) -> Result<i32, ParseError> {
+  fn read_i32(self: &mut ResultReaderB) -> Result<i32, ParseError> {
     let v = self.read_varint_u32()?;
     let half = (v >> 1u32) as i32;
     return Result<i32, ParseError>::Ok(half ^ -((v & 1u32) as i32));
   }
 
-  fn read_i64(self : &mut ResultReaderB) -> Result<i64, ParseError> {
+  fn read_i64(self: &mut ResultReaderB) -> Result<i64, ParseError> {
     let v = self.uleb(10u64)?;
     let half = (v >> 1u64) as i64;
     return Result<i64, ParseError>::Ok(half ^ -((v & 1u64) as i64));
   }
 
-  fn skip_binary(self : &mut ResultReaderB) -> Result<u32, ParseError> {
+  fn skip_binary(self: &mut ResultReaderB) -> Result<u32, ParseError> {
     let at = self.bytes.file_offset();
     let len = self.read_varint_u32()? as u64;
     if len > self.bytes.remaining() {
@@ -325,7 +325,7 @@ impl ResultReaderB {
     return Result<u32, ParseError>::Ok(0u32);
   }
 
-  fn enter(self : &mut ResultReaderB, at : u64) -> Result<u32, ParseError> {
+  fn enter(self: &mut ResultReaderB, at: u64) -> Result<u32, ParseError> {
     if self.depth >= MAX_DEPTH {
       return Result<u32, ParseError>::Err(parse_error(ErrorKind::Malformed, at, "the metadata nests deeper than 64 levels"));
     }
@@ -333,13 +333,13 @@ impl ResultReaderB {
     return Result<u32, ParseError>::Ok(0u32);
   }
 
-  fn leave(self : &mut ResultReaderB) -> void {
+  fn leave(self: &mut ResultReaderB) -> void {
     if self.depth > 0u32 {
       self.depth -= 1u32;
     }
   }
 
-  fn field_header(self : &mut ResultReaderB) -> Result<FieldHeader, ParseError> {
+  fn field_header(self: &mut ResultReaderB) -> Result<FieldHeader, ParseError> {
     let at = self.bytes.file_offset();
     let b = self.byte()?;
     if b == 0u8 {
@@ -365,7 +365,7 @@ impl ResultReaderB {
     });
   }
 
-  fn list_header(self : &mut ResultReaderB) -> Result<ListHeader, ParseError> {
+  fn list_header(self: &mut ResultReaderB) -> Result<ListHeader, ParseError> {
     let at = self.bytes.file_offset();
     let b = self.byte()?;
     let elem = b & 0x0Fu8;
@@ -388,7 +388,7 @@ impl ResultReaderB {
     });
   }
 
-  fn map_header(self : &mut ResultReaderB) -> Result<MapHeader, ParseError> {
+  fn map_header(self: &mut ResultReaderB) -> Result<MapHeader, ParseError> {
     let at = self.bytes.file_offset();
     let size = self.read_varint_u32()?;
     if size == 0u32 {
@@ -413,7 +413,7 @@ impl ResultReaderB {
     });
   }
 
-  fn read_bool_element(self : &mut ResultReaderB) -> Result<bool, ParseError> {
+  fn read_bool_element(self: &mut ResultReaderB) -> Result<bool, ParseError> {
     let at = self.bytes.file_offset();
     let b = self.byte()?;
     if b > 2u8 {
@@ -423,7 +423,7 @@ impl ResultReaderB {
   }
 
   // `CompactReader::skip_value` with a `Result` from every read.
-  fn skip_value(self : &mut ResultReaderB, kind : u8) -> Result<u32, ParseError> {
+  fn skip_value(self: &mut ResultReaderB, kind: u8) -> Result<u32, ParseError> {
     if kind == T_TRUE || kind == T_FALSE {
       let _b = self.read_bool_element()?;
     } else if kind == T_I8 {
@@ -442,7 +442,7 @@ impl ResultReaderB {
       let at = self.bytes.file_offset();
       let h = self.list_header()?;
       self.enter(at)?;
-      let mut i : u32 = 0u32;
+      let mut i: u32 = 0u32;
       while i < h.size {
         self.skip_value(h.elem)?;
         i += 1u32;
@@ -452,7 +452,7 @@ impl ResultReaderB {
       let at = self.bytes.file_offset();
       let h = self.map_header()?;
       self.enter(at)?;
-      let mut i : u32 = 0u32;
+      let mut i: u32 = 0u32;
       while i < h.size {
         self.skip_value(h.key)?;
         self.skip_value(h.value)?;
@@ -482,9 +482,9 @@ impl ResultReaderB {
 }
 
 // The median of `v`, sorted in place.
-fn median_of(v : &mut Vec<i64>) -> i64 {
+fn median_of(v: &mut Vec<i64>) -> i64 {
   let n = v.len();
-  let mut i : i32 = 1;
+  let mut i: i32 = 1;
   while i < n {
     let x = v.get(i);
     let mut j = i - 1;
@@ -498,7 +498,7 @@ fn median_of(v : &mut Vec<i64>) -> i64 {
   return v.get(n / 2);
 }
 
-fn footer_of(files : &Files, path : &String) -> Footer {
+fn footer_of(files: &Files, path: &String) -> Footer {
   match open_local(files, path) {
     Result<LocalFile, ParseError>::Ok(f) => {
       let mut file = f;
@@ -517,7 +517,7 @@ fn footer_of(files : &Files, path : &String) -> Footer {
   }
 }
 
-fn sticky_us(footer : &Footer) -> i64 {
+fn sticky_us(footer: &Footer) -> i64 {
   let t = Instant::now();
   let mut r = compact_reader(footer.reader());
   r.skip_value(T_STRUCT);
@@ -528,7 +528,7 @@ fn sticky_us(footer : &Footer) -> i64 {
   return us;
 }
 
-fn result_a_us(footer : &Footer) -> i64 {
+fn result_a_us(footer: &Footer) -> i64 {
   let t = Instant::now();
   let mut r = ResultReaderA {
     bytes: footer.reader(), last_id: 0, depth: 0u32
@@ -541,7 +541,7 @@ fn result_a_us(footer : &Footer) -> i64 {
   return us;
 }
 
-fn result_b_us(footer : &Footer) -> i64 {
+fn result_b_us(footer: &Footer) -> i64 {
   let t = Instant::now();
   let mut r = ResultReaderB {
     bytes: footer.reader(), last_id: 0, depth: 0u32
@@ -557,11 +557,11 @@ fn result_b_us(footer : &Footer) -> i64 {
 // The outcome of a skip over the first `cut` bytes of the metadata: 0 for success, else the
 // error's kind code; and the error's offset.
 struct Outcome {
-  code : i32,
-  offset : u64,
+  code: i32,
+  offset: u64,
 }
 
-fn outcome_of(r : Result<u32, ParseError>) -> Outcome {
+fn outcome_of(r: Result<u32, ParseError>) -> Outcome {
   match r {
     Result<u32, ParseError>::Ok(_n) => {
       return Outcome {
@@ -578,7 +578,7 @@ fn outcome_of(r : Result<u32, ParseError>) -> Outcome {
 
 // All three ways agree on `part`: they fail with the same kind at the same offset, or all
 // succeed. Returns 1 when they fail.
-fn agree_on(part : ByteReader, what : *const i8, at : u64) -> i32 {
+fn agree_on(part: ByteReader, what: *const i8, at: u64) -> i32 {
   let mut s = compact_reader(part);
   s.skip_value(T_STRUCT);
   let so = outcome_of(s.status());
@@ -595,7 +595,11 @@ fn agree_on(part : ByteReader, what : *const i8, at : u64) -> i32 {
     ao.code, ao.offset, bo.code, bo.offset);
     panic("the three ways disagree");
   }
-  return if so.code != 0 { 1 } else { 0 };
+  return if so.code != 0 {
+    1
+  } else {
+    0
+  };
 }
 
 // The checks are the same in the three ways:
@@ -603,35 +607,45 @@ fn agree_on(part : ByteReader, what : *const i8, at : u64) -> i32 {
 //   whole. Every cut short of the end fails, and the whole metadata does not.
 // - mutations: each of the first 4096 bytes set to 0x00, 0xFF and 0x1C in a copy of the first
 //   64 KiB, which is then skipped, so each fails; all three must fail the same way.
-fn agree_everywhere(footer : &Footer) -> void {
+fn agree_everywhere(footer: &Footer) -> void {
   let whole = footer.reader();
   let len = whole.remaining();
-  let mut cuts : i32 = 0;
-  let mut failed : i32 = 0;
-  let mut cut : u64 = 0u64;
+  let mut cuts: i32 = 0;
+  let mut failed: i32 = 0;
+  let mut cut: u64 = 0u64;
   while cut < len {
-    failed += agree_on(unsafe { byte_reader(whole.as_ptr(), cut, whole.file_offset()) }, "cut", cut);
+    failed += agree_on(unsafe {
+      byte_reader(whole.as_ptr(), cut, whole.file_offset())
+    }, "cut", cut);
     cuts += 1;
-    cut += if cut < 4096u64 { 1u64 } else { 99991u64 };
+    cut += if cut < 4096u64 {
+      1u64
+    } else {
+      99991u64
+    };
   }
   failed += agree_on(whole, "cut", len);
   cuts += 1;
   if failed != cuts - 1 {
     panic("a cut short of the end succeeds, or the whole metadata fails");
   }
-  let room : u64 = if len < 65536u64 { len } else { 65536u64 };
+  let room: u64 = if len < 65536u64 {
+    len
+  } else {
+    65536u64
+  };
   let mut copy = unsafe { Vec<u8>::zeroed(room as i32) };
-  let mut k : i32 = 0;
+  let mut k: i32 = 0;
   while k < room as i32 {
     copy.set(k, unsafe { *add(whole.as_ptr(), k as usize) });
     k += 1;
   }
   let values = [0u8, 0xFFu8, 0x1Cu8];
-  let mut mutations : i32 = 0;
-  let mut i : i32 = 0;
+  let mut mutations: i32 = 0;
+  let mut i: i32 = 0;
   while i < 4096 && i < room as i32 {
     let keep = copy.get(i);
-    let mut v : i32 = 0;
+    let mut v: i32 = 0;
     while v < 3 {
       if values[v] != keep {
         copy.set(i, values[v]);
@@ -646,7 +660,7 @@ fn agree_everywhere(footer : &Footer) -> void {
   println!("agree on {} cuts and {} mutations", cuts, mutations);
 }
 
-fn main(root : Root, args : Vec<String>) -> i32 {
+fn main(root: Root, args: Vec<String>) -> i32 {
   if args.len() < 2 {
     panic("give the path of a Parquet file");
   }
@@ -655,7 +669,7 @@ fn main(root : Root, args : Vec<String>) -> i32 {
   let mut sticky = Vec<i64>::new();
   let mut a = Vec<i64>::new();
   let mut b = Vec<i64>::new();
-  let mut run : i32 = 0;
+  let mut run: i32 = 0;
   // Interleaved, so that the three ways see the same machine.
   while run < SKIP_RUNS {
     let _s = sticky.push(sticky_us(&footer));

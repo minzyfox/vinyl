@@ -1,0 +1,21 @@
+# The settings of vx-format for Vinyl: those of the Vx repository (vx-lang/Vx, vx-format.toml),
+# except `space_before_colon`, which Vinyl sets to false: `name: Type`, the formatter's default.
+#
+#   "$(scripts/vx-dir.sh)/target/release/vx-format" FILE...
+#   "$(scripts/vx-dir.sh)/target/release/vx-format" --check FILE...
+#
+# Not formatted: the generated tests (tests/vx/collect_reference.vx and metadata_reference.vx),
+# which their generators check byte for byte, and probes/ and repros/, whose lines
+# docs/FRICTION.md cites.
+[format]
+indent = 2
+max_width = 100
+space_before_colon = false
+
+[format.rules]
+# On, as `space_before_colon` applies only to the function headers that this rule rewrites. It
+# also puts one parameter on each line of a header longer than `max_width`.
+function_headers = true
+struct_literals = false
+match_arms = false
+if_values = false

@@ -4,6 +4,7 @@
 // Run with scripts/test-vx.sh from the repository root. It prints "local_file: ok" when every
 // check passes. Failing checks use `panic`, because a false `assert` in a branch fails the
 // compile (F11).
+import core::panic;
 import core::option;
 import core::result;
 import std::fs;
@@ -13,17 +14,18 @@ import vinyl::error;
 import vinyl::file::bytes;
 import vinyl::file::input;
 
-fn text(s : *const i8) -> String {
+fn text(s: *const i8) -> String {
   return unsafe { String::from_c_str(s) };
 }
 
-fn check(ok : bool, what : *const i8) -> void {
+// Stop the program with `what` when `ok` is false, naming the line of the check that failed.
+fn check(ok: bool, what: *const i8, at: Caller) -> void {
   if !ok {
-    panic(what);
+    panic(what, at);
   }
 }
 
-fn open_or_panic(files : &Files, path : *const i8) -> LocalFile {
+fn open_or_panic(files: &Files, path: *const i8) -> LocalFile {
   match open_local(files, &text(path)) {
     Result<LocalFile, ParseError>::Ok(f) => {
       return f;
@@ -34,7 +36,7 @@ fn open_or_panic(files : &Files, path : *const i8) -> LocalFile {
   }
 }
 
-fn read_or_panic(f : &mut LocalFile, offset : u64, len : u64) -> Vec<u8> {
+fn read_or_panic(f: &mut LocalFile, offset: u64, len: u64) -> Vec<u8> {
   match f.read_range(offset, len) {
     Result<Vec<u8>, ParseError>::Ok(v) => {
       return v;
@@ -46,7 +48,7 @@ fn read_or_panic(f : &mut LocalFile, offset : u64, len : u64) -> Vec<u8> {
 }
 
 // True when `r` is an error of kind `code` at file offset `offset`.
-fn read_fails(r : Result<Vec<u8>, ParseError>, code : i32, offset : u64) -> bool {
+fn read_fails(r: Result<Vec<u8>, ParseError>, code: i32, offset: u64) -> bool {
   match r {
     Result<Vec<u8>, ParseError>::Ok(_v) => {
       return false;
@@ -57,7 +59,7 @@ fn read_fails(r : Result<Vec<u8>, ParseError>, code : i32, offset : u64) -> bool
   }
 }
 
-fn map_or_panic(f : &LocalFile) -> MappedFile {
+fn map_or_panic(f: &LocalFile) -> MappedFile {
   match f.map() {
     Result<MappedFile, ParseError>::Ok(m) => {
       return m;
@@ -69,7 +71,7 @@ fn map_or_panic(f : &LocalFile) -> MappedFile {
 }
 
 // The bytes of `m` at `offset .. offset + len`, through a reader, as a `Vec`.
-fn mapped_bytes(m : &MappedFile, offset : u64, len : u64) -> Vec<u8> {
+fn mapped_bytes(m: &MappedFile, offset: u64, len: u64) -> Vec<u8> {
   // `m` outlives the reader, which is used only here.
   let mut r = match unsafe { m.reader(offset, len) } {
     Result<ByteReader, ParseError>::Ok(r) => {
@@ -81,7 +83,7 @@ fn mapped_bytes(m : &MappedFile, offset : u64, len : u64) -> Vec<u8> {
   };
   check(r.file_offset() == offset, "a mapped reader starts at another file offset");
   let mut v = Vec<u8>::new();
-  let mut status : u32 = 0u32;
+  let mut status: u32 = 0u32;
   while r.remaining() > 0 {
     let _pushed = v.push(r.read_u8_status(&mut status));
   }
@@ -90,7 +92,7 @@ fn mapped_bytes(m : &MappedFile, offset : u64, len : u64) -> Vec<u8> {
 }
 
 // True when a reader of `m` over `offset .. offset + len` fails with kind `code` at `offset`.
-fn map_range_fails(m : &MappedFile, offset : u64, len : u64, code : i32) -> bool {
+fn map_range_fails(m: &MappedFile, offset: u64, len: u64, code: i32) -> bool {
   match unsafe { m.reader(offset, len) } {
     Result<ByteReader, ParseError>::Ok(_r) => {
       return false;
@@ -101,7 +103,7 @@ fn map_range_fails(m : &MappedFile, offset : u64, len : u64, code : i32) -> bool
   }
 }
 
-fn open_fails(r : Result<LocalFile, ParseError>) -> bool {
+fn open_fails(r: Result<LocalFile, ParseError>) -> bool {
   match r {
     Result<LocalFile, ParseError>::Ok(_f) => {
       return false;
@@ -113,8 +115,8 @@ fn open_fails(r : Result<LocalFile, ParseError>) -> bool {
 }
 
 // True when `part` holds bytes `offset ..` of `whole`.
-fn same_bytes(part : &Vec<u8>, whole : &Vec<u8>, offset : i32) -> bool {
-  let mut i : i32 = 0;
+fn same_bytes(part: &Vec<u8>, whole: &Vec<u8>, offset: i32) -> bool {
+  let mut i: i32 = 0;
   while i < part.len() {
     if part.get(i) != whole.get(offset + i) {
       return false;
@@ -124,14 +126,14 @@ fn same_bytes(part : &Vec<u8>, whole : &Vec<u8>, offset : i32) -> bool {
   return true;
 }
 
-fn main(root : Root) -> i32 {
+fn main(root: Root) -> i32 {
   // single.parquet: 345 bytes, starting and ending with PAR1.
   let mut single = open_or_panic(&root.files, "fixtures/generated/single.parquet");
   check(single.size() == 345, "single.parquet size");
   let whole = read_or_panic(&mut single, 0, 345);
   check(whole.len() == 345, "whole-file length");
   check(whole.get(0) == 80 && whole.get(1) == 65 && whole.get(2) == 82 && whole.get(3) == 49,
-  "leading PAR1");
+    "leading PAR1");
   check(whole.get(341) == 80 && whole.get(344) == 49, "trailing PAR1");
 
   // The 8-byte trailer, read on its own after the whole file, matches.
@@ -163,7 +165,7 @@ fn main(root : Root) -> i32 {
   check(read_fails(single.read_range(346, 0), 2, 346), "offset past the end");
   check(read_fails(single.read_range(8, 0xFFFF_FFFF_FFFF_FFFFu64), 2, 8), "len near 2^64");
   check(read_fails(single.read_range(0xFFFF_FFFF_FFFF_FFFFu64, 1), 2, 0xFFFF_FFFF_FFFF_FFFFu64),
-  "offset near 2^64");
+    "offset near 2^64");
 
   // A larger file, read whole and in two parts.
   let mut multi = open_or_panic(&root.files, "fixtures/generated/multi_page_groups.parquet");
@@ -200,7 +202,7 @@ fn main(root : Root) -> i32 {
 
   // Open errors are Io (1).
   check(open_fails(open_local(&root.files, &text("fixtures/generated/vinyl-missing.parquet"))),
-  "missing file");
+    "missing file");
   match Folder::open(&root.files, &text("fixtures/generated")) {
     Result<Folder, FileError>::Ok(folder) => {
       match open_in_folder(&folder, &text("single.parquet")) {
@@ -212,7 +214,7 @@ fn main(root : Root) -> i32 {
         }
       }
       check(open_fails(open_in_folder(&folder, &text("../generated/single.parquet"))),
-      "a name outside the folder");
+        "a name outside the folder");
     }
     Result<Folder, FileError>::Err(_e) => {
       panic("the fixture folder did not open");

@@ -5,6 +5,7 @@
 // scope and refuses each of the other three. Hand-built footers, written with Apache Thrift's
 // TCompactProtocol, cover metadata that contradicts itself and enum values this reader does
 // not know. A contradiction must fail `check_file_shape` too; an unsupported column must not. Run with scripts/test-vx.sh. It prints "support: ok".
+import core::panic;
 import core::ptr;
 import core::option;
 import core::result;
@@ -19,21 +20,22 @@ import vinyl::file::thrift;
 import vinyl::file::metadata;
 import vinyl::file::support;
 
-const MALFORMED : i32 = 5;
-const UNSUPPORTED : i32 = 6;
+const MALFORMED: i32 = 5;
+const UNSUPPORTED: i32 = 6;
 
-fn check(ok : bool, what : *const i8) -> void {
+// Stop the program with `what` when `ok` is false, naming the line of the check that failed.
+fn check(ok: bool, what: *const i8, at: Caller) -> void {
   if !ok {
-    panic(what);
+    panic(what, at);
   }
 }
 
-fn text(s : *const i8) -> String {
+fn text(s: *const i8) -> String {
   return unsafe { String::from_c_str(s) };
 }
 
-fn same_text(a : *const i8, b : *const i8) -> bool {
-  let mut i : u64 = 0u64;
+fn same_text(a: *const i8, b: *const i8) -> bool {
+  let mut i: u64 = 0u64;
   loop {
     let x = unsafe { *add(a, i as usize) } as u8;
     let y = unsafe { *add(b, i as usize) } as u8;
@@ -50,12 +52,12 @@ fn same_text(a : *const i8, b : *const i8) -> bool {
 // A fixture's decoded metadata, and the bytes of the whole file for its pages. `meta` borrows
 // `footer`'s bytes.
 struct Fixture {
-  footer : Footer,
-  meta : FileMetaData,
-  data : Vec<u8>,
+  footer: Footer,
+  meta: FileMetaData,
+  data: Vec<u8>,
 }
 
-fn load(files : &Files, path : *const i8) -> Fixture {
+fn load(files: &Files, path: *const i8) -> Fixture {
   let mut file = match open_local(files, &text(path)) {
     Result<LocalFile, ParseError>::Ok(f) => {
       f
@@ -93,12 +95,12 @@ fn load(files : &Files, path : *const i8) -> Fixture {
 }
 
 // The first refusal from `check_page` among the pages of every column chunk, or `Ok`.
-fn check_pages(f : &Fixture) -> Result<u32, ParseError> {
+fn check_pages(f: &Fixture) -> Result<u32, ParseError> {
   let whole = unsafe { vec_reader(&f.data, 0u64) };
-  let mut g : i32 = 0;
+  let mut g: i32 = 0;
   while g < f.meta.row_groups.len() {
     let rg = f.meta.row_groups.get_ref(g);
-    let mut c : i32 = 0;
+    let mut c: i32 = 0;
     while c < rg.columns.len() {
       match rg.columns.get(c).meta_data {
         Option<ColumnMetaData>::Some(m) => {
@@ -130,7 +132,7 @@ fn check_pages(f : &Fixture) -> Result<u32, ParseError> {
   return Result<u32, ParseError>::Ok(0u32);
 }
 
-fn accepted(files : &Files, path : *const i8) -> void {
+fn accepted(files: &Files, path: *const i8) -> void {
   let f = load(files, path);
   match check_file(&f.meta) {
     Result<u32, ParseError>::Ok(_n) => {}
@@ -149,7 +151,7 @@ fn accepted(files : &Files, path : *const i8) -> void {
 }
 
 // `path` is refused as Unsupported with `reason`, by `check_file` or by a page.
-fn refused(files : &Files, path : *const i8, reason : *const i8) -> void {
+fn refused(files: &Files, path: *const i8, reason: *const i8) -> void {
   let f = load(files, path);
   let outcome = match check_file(&f.meta) {
     Result<u32, ParseError>::Ok(_n) => {
@@ -174,7 +176,7 @@ fn refused(files : &Files, path : *const i8, reason : *const i8) -> void {
   }
 }
 
-fn hex_digit(c : u8) -> u8 {
+fn hex_digit(c: u8) -> u8 {
   if c >= 48u8 && c <= 57u8 {
     return c - 48u8;
   }
@@ -185,9 +187,9 @@ fn hex_digit(c : u8) -> u8 {
 }
 
 // The bytes written as hex pairs in `s`, separated by spaces.
-fn hex(s : *const i8) -> Vec<u8> {
+fn hex(s: *const i8) -> Vec<u8> {
   let mut v = Vec<u8>::new();
-  let mut i : u64 = 0;
+  let mut i: u64 = 0;
   loop {
     let c = unsafe { *add(s, i as usize) } as u8;
     if c == 0u8 {
@@ -205,7 +207,7 @@ fn hex(s : *const i8) -> Vec<u8> {
 }
 
 // True when `r` is Ok and `code` is 0, or `r` fails with kind `code` at `offset` with `reason`.
-fn gives(r : Result<u32, ParseError>, code : i32, offset : u64, reason : *const i8) -> bool {
+fn gives(r: Result<u32, ParseError>, code: i32, offset: u64, reason: *const i8) -> bool {
   match r {
     Result<u32, ParseError>::Ok(_n) => {
       return code == 0;
@@ -223,7 +225,7 @@ fn gives(r : Result<u32, ParseError>, code : i32, offset : u64, reason : *const 
 // `check_file` on the FileMetaData in `s`, at file offset 0: `code` 0 for Ok, else the kind,
 // offset and reason it must fail with. `check_file_shape` must fail in the same way when the
 // metadata is `Malformed`, and accept it otherwise: an unsupported column is `check_column`'s.
-fn hand_built(s : *const i8, code : i32, offset : u64, reason : *const i8) -> bool {
+fn hand_built(s: *const i8, code: i32, offset: u64, reason: *const i8) -> bool {
   let v = hex(s);
   let mut r = compact_reader(unsafe { vec_reader(&v, 0u64) });
   let m = match decode_file_meta_data(&mut r) {
@@ -245,7 +247,7 @@ fn hand_built(s : *const i8, code : i32, offset : u64, reason : *const i8) -> bo
 
 // The mixed fixture: columns id (INT32), big (INT64), value (FLOAT), note (optional INT32) and
 // packed (Snappy INT32). Its shape is fine, so a scan that skips packed can read it.
-fn mixed_columns(files : &Files) -> void {
+fn mixed_columns(files: &Files) -> void {
   let f = load(files, "fixtures/generated/unsupported/mixed.parquet");
   let m = &f.meta;
   check(m.schema.len() == 6, "the mixed fixture has five columns");
@@ -256,44 +258,44 @@ fn mixed_columns(files : &Files) -> void {
   check(gives(check_column(m, 2), 0, 0u64, ""), "value is refused");
   check(gives(check_column(m, 3), 0, 0u64, ""), "note, an optional column, is refused");
   check(gives(check_column(m, 4), UNSUPPORTED, chunk, "SNAPPY compression needs milestone 3"),
-  "packed is not refused as Snappy");
+    "packed is not refused as Snappy");
 }
 
 // One required INT32 column "id" in one row group, and variations of it. The root element is
 // at offset 4, the column at 17, the row group at 30 (38 with two columns), the chunk at 32.
 fn check_hand_built() -> void {
   check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
-  0, 0u64, ""), "a required INT32 column");
+    0, 0u64, ""), "a required INT32 column");
   check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 08 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
-  MALFORMED, 32u64, "a column chunk's type is not its column's type"), "a chunk of another type");
+    MALFORMED, 32u64, "a column chunk's type is not its column's type"), "a chunk of another type");
   check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 78 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
-  MALFORMED, 32u64, "a column chunk's path_in_schema is not its column's name"), "a chunk of another path");
+    MALFORMED, 32u64, "a column chunk's path_in_schema is not its column's name"), "a chunk of another path");
   check(hand_built("15 02 19 3c 35 00 18 06 73 63 68 65 6d 61 15 04 00 15 02 25 00 18 02 69 64 00 15 08 25 00 18 01 76 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
-  MALFORMED, 38u64, "a row group does not have one column chunk per column"), "a missing chunk");
+    MALFORMED, 38u64, "a row group does not have one column chunk per column"), "a missing chunk");
   check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 04 00 15 02 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
-  MALFORMED, 4u64, "the root's num_children does not match the schema"), "a root with too many children");
+    MALFORMED, 4u64, "the root's num_children does not match the schema"), "a root with too many children");
   check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 38 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
-  MALFORMED, 17u64, "a column has no repetition_type"), "a column with no repetition");
+    MALFORMED, 17u64, "a column has no repetition_type"), "a column with no repetition");
   check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 c6 01 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
-  UNSUPPORTED, 32u64, "the column has a codec this reader does not know"), "codec 99");
+    UNSUPPORTED, 32u64, "the column has a codec this reader does not know"), "codec 99");
   check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 54 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 54 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
-  UNSUPPORTED, 17u64, "the column has a physical type this reader does not know"), "physical type 42");
+    UNSUPPORTED, 17u64, "the column has a physical type this reader does not know"), "physical type 42");
   // Dictionary encoding is read (alpha step A4): a dictionary_page_offset, and PLAIN, RLE and
   // RLE_DICTIONARY listed. An encoding of a later milestone, DELTA_BINARY_PACKED, still refuses.
   check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 26 08 00 00 16 14 16 02 00 00",
-  0, 0u64, ""), "a dictionary page offset");
+    0, 0u64, ""), "a dictionary page offset");
   check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 35 00 06 10 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
-  0, 0u64, ""), "RLE_DICTIONARY among the encodings");
+    0, 0u64, ""), "RLE_DICTIONARY among the encodings");
   check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 0a 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
-  UNSUPPORTED, 32u64, "the column uses an encoding that needs a later milestone"), "DELTA_BINARY_PACKED");
+    UNSUPPORTED, 32u64, "the column uses an encoding that needs a later milestone"), "DELTA_BINARY_PACKED");
   // An annotated INT32 refuses its column: converted type DATE, or logical type INTEGER(16).
   check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 25 0c 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
-  UNSUPPORTED, 17u64, "logical types need milestone 4"), "a converted type");
+    UNSUPPORTED, 17u64, "logical types need milestone 4"), "a converted type");
   check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 6c ac 13 10 11 00 00 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
-  UNSUPPORTED, 17u64, "logical types need milestone 4"), "a logical type");
+    UNSUPPORTED, 17u64, "logical types need milestone 4"), "a logical type");
 }
 
-fn main(root : Root) -> i32 {
+fn main(root: Root) -> i32 {
   check_hand_built();
   let files = &root.files;
   accepted(files, "fixtures/generated/empty.parquet");
@@ -307,7 +309,7 @@ fn main(root : Root) -> i32 {
   refused(files, "fixtures/generated/unsupported/snappy.parquet", "SNAPPY compression needs milestone 3");
   refused(files, "fixtures/generated/unsupported/page_v2.parquet", "data page V2 needs milestone 2");
   refused(files, "fixtures/generated/unsupported/byte_array.parquet",
-  "BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY columns need milestone 4");
+    "BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY columns need milestone 4");
   refused(files, "fixtures/generated/unsupported/nested_list.parquet", "nested columns need a later milestone");
   refused(files, "fixtures/generated/unsupported/mixed.parquet", "SNAPPY compression needs milestone 3");
   mixed_columns(files);

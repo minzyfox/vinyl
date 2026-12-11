@@ -106,7 +106,7 @@ def case(index, path, query, ref):
     types = {c['name']: c['physical_type'] for c in ref['schema']}
     rows = len(ref['row_ids'])
     what = vx_string(f'{path} {query}')
-    lines = [f'// {path}: {query}', f'fn case_{index}(files : &Files, decode : i32) -> void {{',
+    lines = [f'// {path}: {query}', f'fn case_{index}(files: &Files, decode: i32) -> void {{',
              f'  let mut s = open(files, {vx_string("fixtures/generated/" + path)});']
     if projection is not None:
         names = ', '.join(vx_string(n) for n in projection)
@@ -144,10 +144,10 @@ def render():
             '// the CPU, with its output columns decoded each way, and compares the rows, the columns and\n'
             '// every value with pyarrow\'s. Run with\n'
             '// scripts/test-vx.sh. It prints "collect_reference: ok".\n')
-    main = ['fn main(root : Root) -> i32 {',
+    main = ['fn main(root: Root) -> i32 {',
             '  // Each case with its output columns decoded each way: chosen, every row, and only the',
             '  // selected rows.',
-            '  let mut decode : i32 = 0;', '  while decode < 3 {']
+            '  let mut decode: i32 = 0;', '  while decode < 3 {']
     main += [f'    case_{i}(&root.files, decode);' for i in range(len(cases))]
     main += ['    decode += 1;', '  }', '  println!("collect_reference: ok");', '  return 0;', '}']
     return head + TEMPLATE.read_text() + '\n' + '\n\n'.join(cases) + '\n\n' + '\n'.join(main) + '\n'

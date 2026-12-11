@@ -4,6 +4,7 @@
 // is `InvalidRequest`, that unsupported files still show their schema, that a scan of only the
 // supported columns of a file plans, and that chunks cut short are refused before any page is
 // read. Run with scripts/test-vx.sh. It prints "scan: ok".
+import core::panic;
 import core::ptr;
 import core::option;
 import core::result;
@@ -18,22 +19,23 @@ import vinyl::file::metadata;
 import vinyl::file::support;
 import vinyl::scan;
 
-const BAD_LENGTH : i32 = 4;
-const UNSUPPORTED : i32 = 6;
-const INVALID_REQUEST : i32 = 8;
+const BAD_LENGTH: i32 = 4;
+const UNSUPPORTED: i32 = 6;
+const INVALID_REQUEST: i32 = 8;
 
-fn check(ok : bool, what : *const i8) -> void {
+// Stop the program with `what` when `ok` is false, naming the line of the check that failed.
+fn check(ok: bool, what: *const i8, at: Caller) -> void {
   if !ok {
-    panic(what);
+    panic(what, at);
   }
 }
 
-fn text(s : *const i8) -> String {
+fn text(s: *const i8) -> String {
   return unsafe { String::from_c_str(s) };
 }
 
-fn same_text(a : *const i8, b : *const i8) -> bool {
-  let mut i : u64 = 0u64;
+fn same_text(a: *const i8, b: *const i8) -> bool {
+  let mut i: u64 = 0u64;
   loop {
     let x = unsafe { *add(a, i as usize) } as u8;
     let y = unsafe { *add(b, i as usize) } as u8;
@@ -47,7 +49,7 @@ fn same_text(a : *const i8, b : *const i8) -> bool {
   }
 }
 
-fn open(files : &Files, path : *const i8) -> Scan {
+fn open(files: &Files, path: *const i8) -> Scan {
   match scan(files, &text(path)) {
     Result<Scan, ParseError>::Ok(s) => {
       return s;
@@ -59,19 +61,19 @@ fn open(files : &Files, path : *const i8) -> Scan {
   }
 }
 
-fn names1(a : *const i8) -> Vec<String> {
+fn names1(a: *const i8) -> Vec<String> {
   let mut v = Vec<String>::new();
   let _pushed = v.push(text(a));
   return v;
 }
 
-fn names2(a : *const i8, b : *const i8) -> Vec<String> {
+fn names2(a: *const i8, b: *const i8) -> Vec<String> {
   let mut v = names1(a);
   let _pushed = v.push(text(b));
   return v;
 }
 
-fn planned(s : &Scan, engine : Engine) -> ScanPlan {
+fn planned(s: &Scan, engine: Engine) -> ScanPlan {
   match s.plan(engine) {
     Result<ScanPlan, ParseError>::Ok(p) => {
       return p;
@@ -84,7 +86,7 @@ fn planned(s : &Scan, engine : Engine) -> ScanPlan {
 }
 
 // The plan of `s` fails with kind `code` and this reason.
-fn plan_fails(s : &Scan, code : i32, reason : *const i8) -> void {
+fn plan_fails(s: &Scan, code: i32, reason: *const i8) -> void {
   match s.plan(Engine::Cpu) {
     Result<ScanPlan, ParseError>::Ok(_p) => {
       panic("a scan that should fail planned");
@@ -99,7 +101,7 @@ fn plan_fails(s : &Scan, code : i32, reason : *const i8) -> void {
   return;
 }
 
-fn is_role(role : ColumnRole, want : i32) -> bool {
+fn is_role(role: ColumnRole, want: i32) -> bool {
   match role {
     ColumnRole::Output() => {
       return want == 0;
@@ -114,7 +116,7 @@ fn is_role(role : ColumnRole, want : i32) -> bool {
 }
 
 // Planned column `i` is file column `column`, called `name`, with this type and role.
-fn check_column(p : &ScanPlan, i : i32, name : *const i8, column : i32, t : i32, role : i32) -> void {
+fn check_column(p: &ScanPlan, i: i32, name: *const i8, column: i32, t: i32, role: i32) -> void {
   let c = p.columns.get_ref(i);
   check(c.name == text(name), "a planned column has the wrong name");
   check(c.column == column, "a planned column is the wrong file column");
@@ -122,7 +124,7 @@ fn check_column(p : &ScanPlan, i : i32, name : *const i8, column : i32, t : i32,
   check(is_role(c.role, role), "a planned column has the wrong role");
 }
 
-fn check_schema_columns(s : &Scan) -> void {
+fn check_schema_columns(s: &Scan) -> void {
   match s.schema() {
     Result<Schema, ParseError>::Ok(schema) => {
       check(schema.columns.len() == 2, "the fixtures have two columns");
@@ -141,7 +143,14 @@ fn check_schema_columns(s : &Scan) -> void {
 
 // Row group `g` of `p` starts at row `first_row`, has `rows` rows, and its chunks for planned
 // columns 0 and 1 start at `offset0` and `offset1`.
-fn check_row_group(p : &ScanPlan, g : i32, first_row : i64, rows : i64, offset0 : u64, offset1 : u64) -> void {
+fn check_row_group(
+  p: &ScanPlan,
+  g: i32,
+  first_row: i64,
+  rows: i64,
+  offset0: u64,
+  offset1: u64
+) -> void {
   let rg = p.row_groups.get_ref(g);
   check(rg.row_group == g, "a planned row group has the wrong index");
   check(rg.first_row == first_row, "a planned row group starts at the wrong row");
@@ -156,13 +165,13 @@ fn check_row_group(p : &ScanPlan, g : i32, first_row : i64, rows : i64, offset0 
 
 // In a plan of every column, the chunks tile the file's data: each ends where the next one in
 // the file starts, and the last ends where the metadata starts.
-fn check_chunks_tile(s : &Scan, p : &ScanPlan) -> void {
-  let mut next : u64 = 4u64;
-  let mut g : i32 = 0;
-  let mut sum : u64 = 0u64;
+fn check_chunks_tile(s: &Scan, p: &ScanPlan) -> void {
+  let mut next: u64 = 4u64;
+  let mut g: i32 = 0;
+  let mut sum: u64 = 0u64;
   while g < p.row_groups.len() {
     let rg = p.row_groups.get_ref(g);
-    let mut c : i32 = 0;
+    let mut c: i32 = 0;
     while c < rg.chunks.len() {
       let ch = rg.chunks.get(c);
       if ch.len > 0u64 {
@@ -178,7 +187,7 @@ fn check_chunks_tile(s : &Scan, p : &ScanPlan) -> void {
   check(sum == p.read_bytes, "read_bytes is not the sum of the chunk lengths");
 }
 
-fn whole_file_plans(files : &Files) -> void {
+fn whole_file_plans(files: &Files) -> void {
   let s = open(files, "fixtures/generated/multi_page_groups.parquet");
   check_schema_columns(&s);
   let p = planned(&s, Engine::Cpu);
@@ -217,7 +226,7 @@ fn whole_file_plans(files : &Files) -> void {
   check_schema_columns(&empty);
   let p0 = planned(&empty, Engine::Cpu);
   check(p0.num_rows == 0i64, "empty has no rows");
-  let mut g : i32 = 0;
+  let mut g: i32 = 0;
   while g < p0.row_groups.len() {
     check(p0.row_groups.get_ref(g).num_rows == 0i64, "an empty file's row group has no rows");
     g += 1;
@@ -225,7 +234,7 @@ fn whole_file_plans(files : &Files) -> void {
 }
 
 // The reference cases of fixtures/generated/*.reference.json, as plans.
-fn filtered_plans(files : &Files) -> void {
+fn filtered_plans(files: &Files) -> void {
   // float_gt_20_project_id: select id, filter value > 20.0 (bits 41a00000).
   let mut s = open(files, "fixtures/generated/multi_page_groups.parquet");
   s.select(names1("id"));
@@ -286,7 +295,7 @@ fn filtered_plans(files : &Files) -> void {
   check(pn.output.len() == 2 && pn.output.get(0) == 1 && pn.output.get(1) == 0, "output is select order");
 }
 
-fn wrong_requests(files : &Files) -> void {
+fn wrong_requests(files: &Files) -> void {
   let path = "fixtures/generated/single.parquet";
   let mut a = open(files, path);
   a.select(names1("temperature"));
@@ -319,12 +328,12 @@ fn wrong_requests(files : &Files) -> void {
 }
 
 // An unsupported file still shows its schema, and `explain` reports why it cannot be read.
-fn unsupported_files(files : &Files) -> void {
+fn unsupported_files(files: &Files) -> void {
   let s = open(files, "fixtures/generated/unsupported/byte_array.parquet");
   match s.schema() {
     Result<Schema, ParseError>::Ok(schema) => {
       let mut found = false;
-      let mut i : i32 = 0;
+      let mut i: i32 = 0;
       while i < schema.columns.len() {
         if schema.columns.get_ref(i).physical_type == TYPE_BYTE_ARRAY {
           found = true;
@@ -360,7 +369,7 @@ fn unsupported_files(files : &Files) -> void {
   match nullable.schema() {
     Result<Schema, ParseError>::Ok(schema) => {
       let mut found = false;
-      let mut i : i32 = 0;
+      let mut i: i32 = 0;
       while i < schema.columns.len() {
         if schema.columns.get_ref(i).repetition == REPETITION_OPTIONAL {
           found = true;
@@ -385,7 +394,7 @@ fn unsupported_files(files : &Files) -> void {
   }
 }
 
-fn explain_text(files : &Files) -> void {
+fn explain_text(files: &Files) -> void {
   let mut s = open(files, "fixtures/generated/single.parquet");
   s.select(names1("id"));
   s.filter(compare(text("value"), CompareOp::Gt, float32_bits(0x41a0_0000u32)));
@@ -411,7 +420,7 @@ fn explain_text(files : &Files) -> void {
 
 // Two malformed fixtures keep a valid footer but cut the pages short. The plan refuses them
 // from the chunk ranges alone, before any page is read.
-fn short_chunks(files : &Files) -> void {
+fn short_chunks(files: &Files) -> void {
   let a = open(files, "fixtures/generated/malformed/truncated_page_header.parquet");
   plan_fails(&a, BAD_LENGTH, "a column chunk lies outside the file's data");
   let b = open(files, "fixtures/generated/malformed/truncated_payload.parquet");
@@ -420,7 +429,7 @@ fn short_chunks(files : &Files) -> void {
 }
 
 // The byte range of file column `c` in row group 0, from the metadata.
-fn chunk_of(s : &Scan, c : i32) -> ColumnMetaData {
+fn chunk_of(s: &Scan, c: i32) -> ColumnMetaData {
   match s.meta.row_groups.get_ref(0).columns.get_ref(c).meta_data {
     Option<ColumnMetaData>::Some(m) => {
       return m;
@@ -435,7 +444,7 @@ fn chunk_of(s : &Scan, c : i32) -> ColumnMetaData {
 // packed (Snappy INT32). A scan that skips packed plans on the CPU; one that reads note is refused
 // on the Apple GPU, which does not decode definition levels yet. A scan that reads packed is
 // refused for Snappy.
-fn mixed_file(files : &Files) -> void {
+fn mixed_file(files: &Files) -> void {
   let path = "fixtures/generated/unsupported/mixed.parquet";
   let mut s = open(files, path);
   s.select(names2("id", "value"));
@@ -453,7 +462,7 @@ fn mixed_file(files : &Files) -> void {
   check(chunks.get(0).offset == value.data_page_offset as u64, "the first chunk is value's");
   check(chunks.get(1).offset == id.data_page_offset as u64, "the second chunk is id's");
   check(p.read_bytes == (value.total_compressed_size + id.total_compressed_size) as u64,
-  "the mixed scan reads only the bytes of id and value");
+    "the mixed scan reads only the bytes of id and value");
 
   // Every column, as when nothing is selected: packed is the one Vinyl does not read.
   let all = open(files, path);
@@ -481,8 +490,8 @@ fn mixed_file(files : &Files) -> void {
     }
     Result<ScanPlan, ParseError>::Err(e) => {
       check(error_kind_code(e.kind) == UNSUPPORTED &&
-      same_text(e.reason, "the Apple GPU does not read optional columns yet") &&
-      e.offset == s.meta.schema.get_ref(4).offset, "the Apple GPU refuses note with the wrong error");
+        same_text(e.reason, "the Apple GPU does not read optional columns yet") &&
+        e.offset == s.meta.schema.get_ref(4).offset, "the Apple GPU refuses note with the wrong error");
     }
   }
   // A filter column is checked, also when it is not output, and an unsupported one is refused
@@ -505,7 +514,7 @@ fn mixed_file(files : &Files) -> void {
 
 // The dictionary fixture (alpha step A4): each chunk's range starts at its dictionary page, the
 // plan marks the dictionary columns, `explain` shows them, and the Apple GPU refuses them.
-fn dictionary_file(files : &Files) -> void {
+fn dictionary_file(files: &Files) -> void {
   let path = "fixtures/generated/dictionary.parquet";
   let mut s = open(files, path);
   s.select(names2("id", "flag"));
@@ -515,7 +524,7 @@ fn dictionary_file(files : &Files) -> void {
   check_column(&p, 1, "id", 0, TYPE_INT32, 0);
   check_column(&p, 2, "flag", 5, TYPE_BOOLEAN, 0);
   check(p.columns.get_ref(0).dictionary && p.columns.get_ref(1).dictionary && !p.columns.get_ref(2).dictionary,
-  "small and id have dictionaries, flag none");
+    "small and id have dictionaries, flag none");
   let small = chunk_of(&s, 1);
   let flag = chunk_of(&s, 5);
   let d = match small.dictionary_page_offset {
@@ -549,13 +558,13 @@ fn dictionary_file(files : &Files) -> void {
     }
     Result<ScanPlan, ParseError>::Err(e) => {
       check(error_kind_code(e.kind) == UNSUPPORTED &&
-      same_text(e.reason, "the Apple GPU does not read dictionary-encoded columns yet") &&
-      e.offset == s.meta.schema.get_ref(5).offset, "the Apple GPU refuses real with the wrong error");
+        same_text(e.reason, "the Apple GPU does not read dictionary-encoded columns yet") &&
+        e.offset == s.meta.schema.get_ref(5).offset, "the Apple GPU refuses real with the wrong error");
     }
   }
 }
 
-fn main(root : Root) -> i32 {
+fn main(root: Root) -> i32 {
   let files = &root.files;
   whole_file_plans(files);
   filtered_plans(files);

@@ -712,6 +712,17 @@ and acceptance conditions before assigning them to a milestone.
 - [#111][111] Add Parquet writing after the read milestones. Define its scope (types, encodings,
       codecs, row-group and page sizing, statistics) and check its files against the
       reader, pyarrow, and the parquet-testing corpus.
+- Done: Apply the vx-idioms skill ([minzyfox/vx-skills](https://github.com/minzyfox/vx-skills),
+      kept in `.claude/skills/vx-idioms/`) to Vinyl's Vx code. ([#135][135].) The CLI prints
+      only with the `&Stdout` or `&Stderr` that `main` lends it. `src/zeroed.vx` makes vectors of
+      zeros safely, so the library's trusted code drops from 51 sites to 38, and each `unsafe`
+      block left has a comment that names the check that makes it safe. The test helpers'
+      `check` takes `at : Caller`, so a failure names the line of the check. Every public
+      function has a `///` comment. `vx-format.toml` (Vx's settings, with `name: Type`) formats
+      src/, cli/, tests/ and benchmarks/; probes/ and repros/ keep the lines FRICTION.md cites.
+      Not taken: `requires` on public API, as contracts stay where they prove unchecked index
+      arithmetic. Unused imports could not be checked: names reach a module through other
+      modules' imports, so a program still compiles without one it uses.
 
 ## Out of scope for now
 
@@ -810,3 +821,4 @@ Tracking issue: [#48][48].
 [114]: https://github.com/minzyfox/vinyl/issues/114
 [115]: https://github.com/minzyfox/vinyl/issues/115
 [116]: https://github.com/minzyfox/vinyl/issues/116
+[135]: https://github.com/minzyfox/vinyl/issues/135

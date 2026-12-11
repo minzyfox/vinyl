@@ -4,6 +4,7 @@
 // every value with pyarrow's. Run with
 // scripts/test-vx.sh. It prints "collect_reference: ok".
 // (From scripts/collect_reference_main.vx.in.)
+import core::panic;
 import core::option;
 import core::result;
 import std::fs;
@@ -15,17 +16,18 @@ import vinyl::arrow;
 import vinyl::exec::executor;
 import vinyl::exec::cpu;
 
-fn check(ok : bool, what : *const i8) -> void {
+// Stop the program with `what` when `ok` is false, naming the line of the check that failed.
+fn check(ok: bool, what: *const i8, at: Caller) -> void {
   if !ok {
-    panic(what);
+    panic(what, at);
   }
 }
 
-fn text(s : *const i8) -> String {
+fn text(s: *const i8) -> String {
   return unsafe { String::from_c_str(s) };
 }
 
-fn open(files : &Files, path : *const i8) -> Scan {
+fn open(files: &Files, path: *const i8) -> Scan {
   match scan(files, &text(path)) {
     Result<Scan, ParseError>::Ok(s) => {
       return s;
@@ -38,7 +40,7 @@ fn open(files : &Files, path : *const i8) -> Scan {
 
 // Collect `s` on the CPU, with its output columns decoded as `decode` says: chosen, every row,
 // or only the selected rows (DECODE_AUTO, DECODE_ALL, DECODE_SELECTED in src/exec/cpu.vx).
-fn run(s : &mut Scan, decode : i32) -> HostBatch {
+fn run(s: &mut Scan, decode: i32) -> HostBatch {
   let mut cpu = ForcedCpuExecutor {
     decode: decode
   };
@@ -52,15 +54,15 @@ fn run(s : &mut Scan, decode : i32) -> HostBatch {
   }
 }
 
-fn hex_digit(v : u32) -> u8 {
+fn hex_digit(v: u32) -> u8 {
   if v < 10u32 {
     return 48u8 + v as u8;
   }
   return 87u8 + v as u8;
 }
 
-fn push_hex32(s : &mut String, bits : u32) -> void {
-  let mut shift : u32 = 28u32;
+fn push_hex32(s: &mut String, bits: u32) -> void {
+  let mut shift: u32 = 28u32;
   loop {
     s.push_ascii(hex_digit((bits >> shift) & 15u32));
     if shift == 0u32 {
@@ -74,11 +76,11 @@ fn push_hex32(s : &mut String, bits : u32) -> void {
 // INT64 in decimal, FLOAT and DOUBLE as 8 and 16 lowercase hexadecimal digits of their bits,
 // BOOLEAN as `true` or `false`, and a null as `null`. The nulls must add up to the array's
 // null count, and a null's slot must hold 0, as the CPU driver writes it.
-fn render(a : &HostArray) -> String {
+fn render(a: &HostArray) -> String {
   let mut s = String::new();
   let n = a.len();
-  let mut nulls : i32 = 0;
-  let mut i : i32 = 0;
+  let mut nulls: i32 = 0;
+  let mut i: i32 = 0;
   while i < n {
     if i > 0 {
       s.push_ascii(32u8);
@@ -115,7 +117,7 @@ fn render(a : &HostArray) -> String {
 }
 
 // True when slot `i` of `a` holds 0, or false for a BOOLEAN.
-fn is_zero(a : &HostArray, i : i32) -> bool {
+fn is_zero(a: &HostArray, i: i32) -> bool {
   match a {
     HostArray::Int32(x) => {
       return x.values[i] == 0;
@@ -135,13 +137,13 @@ fn is_zero(a : &HostArray, i : i32) -> bool {
   }
 }
 
-fn batch_is(b : &HostBatch, rows : i64, columns : i32, what : *const i8) -> void {
+fn batch_is(b: &HostBatch, rows: i64, columns: i32, what: *const i8) -> void {
   check(b.num_rows == rows, what);
   check(b.num_columns() == columns, what);
 }
 
 // Column `k` of `b` is called `name` and holds `values`, as the reference writes them.
-fn column_is(b : &HostBatch, k : i32, name : *const i8, values : *const i8, what : *const i8) -> void {
+fn column_is(b: &HostBatch, k: i32, name: *const i8, values: *const i8, what: *const i8) -> void {
   check(b.names.get_ref(k).eq(&text(name)), what);
   let got = render(b.arrays.get_ref(k));
   if !got.eq(&text(values)) {
@@ -150,26 +152,26 @@ fn column_is(b : &HostBatch, k : i32, name : *const i8, values : *const i8, what
   }
 }
 
-fn names1(a : *const i8) -> Vec<String> {
+fn names1(a: *const i8) -> Vec<String> {
   let mut v = Vec<String>::new();
   let _a = v.push(text(a));
   return v;
 }
 
-fn names2(a : *const i8, b : *const i8) -> Vec<String> {
+fn names2(a: *const i8, b: *const i8) -> Vec<String> {
   let mut v = names1(a);
   let _b = v.push(text(b));
   return v;
 }
 
-fn names3(a : *const i8, b : *const i8, c : *const i8) -> Vec<String> {
+fn names3(a: *const i8, b: *const i8, c: *const i8) -> Vec<String> {
   let mut v = names2(a, b);
   let _c = v.push(text(c));
   return v;
 }
 
 // empty.parquet: float_gt_20_project_id
-fn case_0(files : &Files, decode : i32) -> void {
+fn case_0(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/empty.parquet");
   s.select(names1("id"));
   s.filter(compare(text("value"), CompareOp::Gt, float32_bits(0x41a0_0000u32)));
@@ -179,7 +181,7 @@ fn case_0(files : &Files, decode : i32) -> void {
 }
 
 // empty.parquet: float_gt_zero
-fn case_1(files : &Files, decode : i32) -> void {
+fn case_1(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/empty.parquet");
   s.filter(compare(text("value"), CompareOp::Gt, float32_bits(0u32)));
   let b = run(&mut s, decode);
@@ -189,7 +191,7 @@ fn case_1(files : &Files, decode : i32) -> void {
 }
 
 // empty.parquet: full
-fn case_2(files : &Files, decode : i32) -> void {
+fn case_2(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/empty.parquet");
   let b = run(&mut s, decode);
   batch_is(&b, 0i64, 2, "empty.parquet full");
@@ -198,7 +200,7 @@ fn case_2(files : &Files, decode : i32) -> void {
 }
 
 // empty.parquet: no_matches
-fn case_3(files : &Files, decode : i32) -> void {
+fn case_3(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/empty.parquet");
   s.filter(compare(text("id"), CompareOp::Gt, int32(2147483647)));
   let b = run(&mut s, decode);
@@ -208,7 +210,7 @@ fn case_3(files : &Files, decode : i32) -> void {
 }
 
 // empty.parquet: project_id
-fn case_4(files : &Files, decode : i32) -> void {
+fn case_4(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/empty.parquet");
   s.select(names1("id"));
   let b = run(&mut s, decode);
@@ -217,7 +219,7 @@ fn case_4(files : &Files, decode : i32) -> void {
 }
 
 // single.parquet: float_gt_20_project_id
-fn case_5(files : &Files, decode : i32) -> void {
+fn case_5(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/single.parquet");
   s.select(names1("id"));
   s.filter(compare(text("value"), CompareOp::Gt, float32_bits(0x41a0_0000u32)));
@@ -227,7 +229,7 @@ fn case_5(files : &Files, decode : i32) -> void {
 }
 
 // single.parquet: float_gt_zero
-fn case_6(files : &Files, decode : i32) -> void {
+fn case_6(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/single.parquet");
   s.filter(compare(text("value"), CompareOp::Gt, float32_bits(0u32)));
   let b = run(&mut s, decode);
@@ -237,7 +239,7 @@ fn case_6(files : &Files, decode : i32) -> void {
 }
 
 // single.parquet: full
-fn case_7(files : &Files, decode : i32) -> void {
+fn case_7(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/single.parquet");
   let b = run(&mut s, decode);
   batch_is(&b, 1i64, 2, "single.parquet full");
@@ -246,7 +248,7 @@ fn case_7(files : &Files, decode : i32) -> void {
 }
 
 // single.parquet: no_matches
-fn case_8(files : &Files, decode : i32) -> void {
+fn case_8(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/single.parquet");
   s.filter(compare(text("id"), CompareOp::Gt, int32(2147483647)));
   let b = run(&mut s, decode);
@@ -256,7 +258,7 @@ fn case_8(files : &Files, decode : i32) -> void {
 }
 
 // single.parquet: project_id
-fn case_9(files : &Files, decode : i32) -> void {
+fn case_9(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/single.parquet");
   s.select(names1("id"));
   let b = run(&mut s, decode);
@@ -265,7 +267,7 @@ fn case_9(files : &Files, decode : i32) -> void {
 }
 
 // edges.parquet: float_gt_20_project_id
-fn case_10(files : &Files, decode : i32) -> void {
+fn case_10(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/edges.parquet");
   s.select(names1("id"));
   s.filter(compare(text("value"), CompareOp::Gt, float32_bits(0x41a0_0000u32)));
@@ -275,7 +277,7 @@ fn case_10(files : &Files, decode : i32) -> void {
 }
 
 // edges.parquet: float_gt_zero
-fn case_11(files : &Files, decode : i32) -> void {
+fn case_11(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/edges.parquet");
   s.filter(compare(text("value"), CompareOp::Gt, float32_bits(0u32)));
   let b = run(&mut s, decode);
@@ -285,7 +287,7 @@ fn case_11(files : &Files, decode : i32) -> void {
 }
 
 // edges.parquet: full
-fn case_12(files : &Files, decode : i32) -> void {
+fn case_12(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/edges.parquet");
   let b = run(&mut s, decode);
   batch_is(&b, 36i64, 2, "edges.parquet full");
@@ -294,7 +296,7 @@ fn case_12(files : &Files, decode : i32) -> void {
 }
 
 // edges.parquet: no_matches
-fn case_13(files : &Files, decode : i32) -> void {
+fn case_13(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/edges.parquet");
   s.filter(compare(text("id"), CompareOp::Gt, int32(2147483647)));
   let b = run(&mut s, decode);
@@ -304,7 +306,7 @@ fn case_13(files : &Files, decode : i32) -> void {
 }
 
 // edges.parquet: project_id
-fn case_14(files : &Files, decode : i32) -> void {
+fn case_14(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/edges.parquet");
   s.select(names1("id"));
   let b = run(&mut s, decode);
@@ -313,7 +315,7 @@ fn case_14(files : &Files, decode : i32) -> void {
 }
 
 // multi_page_groups.parquet: float_gt_20_project_id
-fn case_15(files : &Files, decode : i32) -> void {
+fn case_15(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/multi_page_groups.parquet");
   s.select(names1("id"));
   s.filter(compare(text("value"), CompareOp::Gt, float32_bits(0x41a0_0000u32)));
@@ -323,7 +325,7 @@ fn case_15(files : &Files, decode : i32) -> void {
 }
 
 // multi_page_groups.parquet: float_gt_zero
-fn case_16(files : &Files, decode : i32) -> void {
+fn case_16(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/multi_page_groups.parquet");
   s.filter(compare(text("value"), CompareOp::Gt, float32_bits(0u32)));
   let b = run(&mut s, decode);
@@ -333,7 +335,7 @@ fn case_16(files : &Files, decode : i32) -> void {
 }
 
 // multi_page_groups.parquet: full
-fn case_17(files : &Files, decode : i32) -> void {
+fn case_17(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/multi_page_groups.parquet");
   let b = run(&mut s, decode);
   batch_is(&b, 1025i64, 2, "multi_page_groups.parquet full");
@@ -342,7 +344,7 @@ fn case_17(files : &Files, decode : i32) -> void {
 }
 
 // multi_page_groups.parquet: no_matches
-fn case_18(files : &Files, decode : i32) -> void {
+fn case_18(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/multi_page_groups.parquet");
   s.filter(compare(text("id"), CompareOp::Gt, int32(2147483647)));
   let b = run(&mut s, decode);
@@ -352,7 +354,7 @@ fn case_18(files : &Files, decode : i32) -> void {
 }
 
 // multi_page_groups.parquet: project_id
-fn case_19(files : &Files, decode : i32) -> void {
+fn case_19(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/multi_page_groups.parquet");
   s.select(names1("id"));
   let b = run(&mut s, decode);
@@ -361,7 +363,7 @@ fn case_19(files : &Files, decode : i32) -> void {
 }
 
 // types.parquet: bool_eq_true_project_id
-fn case_20(files : &Files, decode : i32) -> void {
+fn case_20(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/types.parquet");
   s.select(names1("id"));
   s.filter(compare(text("flag"), CompareOp::Eq, boolean(true)));
@@ -371,7 +373,7 @@ fn case_20(files : &Files, decode : i32) -> void {
 }
 
 // types.parquet: bool_lt_true
-fn case_21(files : &Files, decode : i32) -> void {
+fn case_21(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/types.parquet");
   s.filter(compare(text("flag"), CompareOp::Lt, boolean(true)));
   let b = run(&mut s, decode);
@@ -384,7 +386,7 @@ fn case_21(files : &Files, decode : i32) -> void {
 }
 
 // types.parquet: double_gt_20_project_id_real
-fn case_22(files : &Files, decode : i32) -> void {
+fn case_22(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/types.parquet");
   s.select(names2("id", "real"));
   s.filter(compare(text("real"), CompareOp::Gt, float64_bits(0x4034_0000_0000_0000u64)));
@@ -395,7 +397,7 @@ fn case_22(files : &Files, decode : i32) -> void {
 }
 
 // types.parquet: double_ne_zero_project_real
-fn case_23(files : &Files, decode : i32) -> void {
+fn case_23(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/types.parquet");
   s.select(names1("real"));
   s.filter(compare(text("real"), CompareOp::Ne, float64_bits(0u64)));
@@ -405,7 +407,7 @@ fn case_23(files : &Files, decode : i32) -> void {
 }
 
 // types.parquet: full
-fn case_24(files : &Files, decode : i32) -> void {
+fn case_24(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/types.parquet");
   let b = run(&mut s, decode);
   batch_is(&b, 1025i64, 5, "types.parquet full");
@@ -417,7 +419,7 @@ fn case_24(files : &Files, decode : i32) -> void {
 }
 
 // types.parquet: int64_eq_max_project_id
-fn case_25(files : &Files, decode : i32) -> void {
+fn case_25(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/types.parquet");
   s.select(names1("id"));
   s.filter(compare(text("big"), CompareOp::Eq, int64(9223372036854775807i64)));
@@ -427,7 +429,7 @@ fn case_25(files : &Files, decode : i32) -> void {
 }
 
 // types.parquet: int64_lt_zero
-fn case_26(files : &Files, decode : i32) -> void {
+fn case_26(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/types.parquet");
   s.filter(compare(text("big"), CompareOp::Lt, int64(0i64)));
   let b = run(&mut s, decode);
@@ -440,7 +442,7 @@ fn case_26(files : &Files, decode : i32) -> void {
 }
 
 // types.parquet: project_big_real_flag
-fn case_27(files : &Files, decode : i32) -> void {
+fn case_27(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/types.parquet");
   s.select(names3("big", "real", "flag"));
   let b = run(&mut s, decode);
@@ -451,7 +453,7 @@ fn case_27(files : &Files, decode : i32) -> void {
 }
 
 // nullable.parquet: big_ne_zero_project_id_big
-fn case_28(files : &Files, decode : i32) -> void {
+fn case_28(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/nullable.parquet");
   s.select(names2("id", "big"));
   s.filter(compare(text("big"), CompareOp::Ne, int64(0i64)));
@@ -462,7 +464,7 @@ fn case_28(files : &Files, decode : i32) -> void {
 }
 
 // nullable.parquet: flag_eq_false_project_id_flag
-fn case_29(files : &Files, decode : i32) -> void {
+fn case_29(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/nullable.parquet");
   s.select(names2("id", "flag"));
   s.filter(compare(text("flag"), CompareOp::Eq, boolean(false)));
@@ -473,7 +475,7 @@ fn case_29(files : &Files, decode : i32) -> void {
 }
 
 // nullable.parquet: full
-fn case_30(files : &Files, decode : i32) -> void {
+fn case_30(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/nullable.parquet");
   let b = run(&mut s, decode);
   batch_is(&b, 1025i64, 7, "nullable.parquet full");
@@ -487,7 +489,7 @@ fn case_30(files : &Files, decode : i32) -> void {
 }
 
 // nullable.parquet: gone_eq_zero
-fn case_31(files : &Files, decode : i32) -> void {
+fn case_31(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/nullable.parquet");
   s.filter(compare(text("gone"), CompareOp::Eq, int32(0)));
   let b = run(&mut s, decode);
@@ -502,7 +504,7 @@ fn case_31(files : &Files, decode : i32) -> void {
 }
 
 // nullable.parquet: id_lt_100_project_note_value_flag
-fn case_32(files : &Files, decode : i32) -> void {
+fn case_32(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/nullable.parquet");
   s.select(names3("note", "value", "flag"));
   s.filter(compare(text("id"), CompareOp::Lt, int32(100)));
@@ -514,7 +516,7 @@ fn case_32(files : &Files, decode : i32) -> void {
 }
 
 // nullable.parquet: note_gt_zero
-fn case_33(files : &Files, decode : i32) -> void {
+fn case_33(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/nullable.parquet");
   s.filter(compare(text("note"), CompareOp::Gt, int32(0)));
   let b = run(&mut s, decode);
@@ -529,7 +531,7 @@ fn case_33(files : &Files, decode : i32) -> void {
 }
 
 // nullable.parquet: project_flag_gone_note
-fn case_34(files : &Files, decode : i32) -> void {
+fn case_34(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/nullable.parquet");
   s.select(names3("flag", "gone", "note"));
   let b = run(&mut s, decode);
@@ -540,7 +542,7 @@ fn case_34(files : &Files, decode : i32) -> void {
 }
 
 // nullable.parquet: real_lt_zero_project_real
-fn case_35(files : &Files, decode : i32) -> void {
+fn case_35(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/nullable.parquet");
   s.select(names1("real"));
   s.filter(compare(text("real"), CompareOp::Lt, float64_bits(0u64)));
@@ -550,7 +552,7 @@ fn case_35(files : &Files, decode : i32) -> void {
 }
 
 // nullable.parquet: value_le_20_project_value_id
-fn case_36(files : &Files, decode : i32) -> void {
+fn case_36(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/nullable.parquet");
   s.select(names2("value", "id"));
   s.filter(compare(text("value"), CompareOp::Le, float32_bits(0x41a0_0000u32)));
@@ -561,7 +563,7 @@ fn case_36(files : &Files, decode : i32) -> void {
 }
 
 // dictionary.parquet: big_ne_zero_project_id_big
-fn case_37(files : &Files, decode : i32) -> void {
+fn case_37(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary.parquet");
   s.select(names2("id", "big"));
   s.filter(compare(text("big"), CompareOp::Ne, int64(0i64)));
@@ -572,7 +574,7 @@ fn case_37(files : &Files, decode : i32) -> void {
 }
 
 // dictionary.parquet: flag_eq_true_project_small_flag
-fn case_38(files : &Files, decode : i32) -> void {
+fn case_38(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary.parquet");
   s.select(names2("small", "flag"));
   s.filter(compare(text("flag"), CompareOp::Eq, boolean(true)));
@@ -583,7 +585,7 @@ fn case_38(files : &Files, decode : i32) -> void {
 }
 
 // dictionary.parquet: full
-fn case_39(files : &Files, decode : i32) -> void {
+fn case_39(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary.parquet");
   let b = run(&mut s, decode);
   batch_is(&b, 1025i64, 8, "dictionary.parquet full");
@@ -598,7 +600,7 @@ fn case_39(files : &Files, decode : i32) -> void {
 }
 
 // dictionary.parquet: gone_eq_zero
-fn case_40(files : &Files, decode : i32) -> void {
+fn case_40(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary.parquet");
   s.filter(compare(text("gone"), CompareOp::Eq, int32(0)));
   let b = run(&mut s, decode);
@@ -614,7 +616,7 @@ fn case_40(files : &Files, decode : i32) -> void {
 }
 
 // dictionary.parquet: id_lt_300_project_id_value
-fn case_41(files : &Files, decode : i32) -> void {
+fn case_41(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary.parquet");
   s.select(names2("id", "value"));
   s.filter(compare(text("id"), CompareOp::Lt, int32(300)));
@@ -625,7 +627,7 @@ fn case_41(files : &Files, decode : i32) -> void {
 }
 
 // dictionary.parquet: project_gone_small_value
-fn case_42(files : &Files, decode : i32) -> void {
+fn case_42(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary.parquet");
   s.select(names3("gone", "small", "value"));
   let b = run(&mut s, decode);
@@ -636,7 +638,7 @@ fn case_42(files : &Files, decode : i32) -> void {
 }
 
 // dictionary.parquet: real_le_zero_project_id_real
-fn case_43(files : &Files, decode : i32) -> void {
+fn case_43(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary.parquet");
   s.select(names2("id", "real"));
   s.filter(compare(text("real"), CompareOp::Le, float64_bits(0u64)));
@@ -647,7 +649,7 @@ fn case_43(files : &Files, decode : i32) -> void {
 }
 
 // dictionary.parquet: small_eq_7_project_id_small
-fn case_44(files : &Files, decode : i32) -> void {
+fn case_44(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary.parquet");
   s.select(names2("id", "small"));
   s.filter(compare(text("small"), CompareOp::Eq, int32(7)));
@@ -658,7 +660,7 @@ fn case_44(files : &Files, decode : i32) -> void {
 }
 
 // dictionary.parquet: value_gt_20_project_value
-fn case_45(files : &Files, decode : i32) -> void {
+fn case_45(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary.parquet");
   s.select(names1("value"));
   s.filter(compare(text("value"), CompareOp::Gt, float32_bits(0x41a0_0000u32)));
@@ -668,7 +670,7 @@ fn case_45(files : &Files, decode : i32) -> void {
 }
 
 // dictionary.parquet: wide_gt_zero_project_wide_small
-fn case_46(files : &Files, decode : i32) -> void {
+fn case_46(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary.parquet");
   s.select(names2("wide", "small"));
   s.filter(compare(text("wide"), CompareOp::Gt, int64(0i64)));
@@ -679,7 +681,7 @@ fn case_46(files : &Files, decode : i32) -> void {
 }
 
 // dictionary_v1.parquet: big_ne_zero_project_id_big
-fn case_47(files : &Files, decode : i32) -> void {
+fn case_47(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary_v1.parquet");
   s.select(names2("id", "big"));
   s.filter(compare(text("big"), CompareOp::Ne, int64(0i64)));
@@ -690,7 +692,7 @@ fn case_47(files : &Files, decode : i32) -> void {
 }
 
 // dictionary_v1.parquet: flag_eq_true_project_small_flag
-fn case_48(files : &Files, decode : i32) -> void {
+fn case_48(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary_v1.parquet");
   s.select(names2("small", "flag"));
   s.filter(compare(text("flag"), CompareOp::Eq, boolean(true)));
@@ -701,7 +703,7 @@ fn case_48(files : &Files, decode : i32) -> void {
 }
 
 // dictionary_v1.parquet: full
-fn case_49(files : &Files, decode : i32) -> void {
+fn case_49(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary_v1.parquet");
   let b = run(&mut s, decode);
   batch_is(&b, 1025i64, 8, "dictionary_v1.parquet full");
@@ -716,7 +718,7 @@ fn case_49(files : &Files, decode : i32) -> void {
 }
 
 // dictionary_v1.parquet: gone_eq_zero
-fn case_50(files : &Files, decode : i32) -> void {
+fn case_50(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary_v1.parquet");
   s.filter(compare(text("gone"), CompareOp::Eq, int32(0)));
   let b = run(&mut s, decode);
@@ -732,7 +734,7 @@ fn case_50(files : &Files, decode : i32) -> void {
 }
 
 // dictionary_v1.parquet: id_lt_300_project_id_value
-fn case_51(files : &Files, decode : i32) -> void {
+fn case_51(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary_v1.parquet");
   s.select(names2("id", "value"));
   s.filter(compare(text("id"), CompareOp::Lt, int32(300)));
@@ -743,7 +745,7 @@ fn case_51(files : &Files, decode : i32) -> void {
 }
 
 // dictionary_v1.parquet: project_gone_small_value
-fn case_52(files : &Files, decode : i32) -> void {
+fn case_52(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary_v1.parquet");
   s.select(names3("gone", "small", "value"));
   let b = run(&mut s, decode);
@@ -754,7 +756,7 @@ fn case_52(files : &Files, decode : i32) -> void {
 }
 
 // dictionary_v1.parquet: real_le_zero_project_id_real
-fn case_53(files : &Files, decode : i32) -> void {
+fn case_53(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary_v1.parquet");
   s.select(names2("id", "real"));
   s.filter(compare(text("real"), CompareOp::Le, float64_bits(0u64)));
@@ -765,7 +767,7 @@ fn case_53(files : &Files, decode : i32) -> void {
 }
 
 // dictionary_v1.parquet: small_eq_7_project_id_small
-fn case_54(files : &Files, decode : i32) -> void {
+fn case_54(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary_v1.parquet");
   s.select(names2("id", "small"));
   s.filter(compare(text("small"), CompareOp::Eq, int32(7)));
@@ -776,7 +778,7 @@ fn case_54(files : &Files, decode : i32) -> void {
 }
 
 // dictionary_v1.parquet: value_gt_20_project_value
-fn case_55(files : &Files, decode : i32) -> void {
+fn case_55(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary_v1.parquet");
   s.select(names1("value"));
   s.filter(compare(text("value"), CompareOp::Gt, float32_bits(0x41a0_0000u32)));
@@ -786,7 +788,7 @@ fn case_55(files : &Files, decode : i32) -> void {
 }
 
 // dictionary_v1.parquet: wide_gt_zero_project_wide_small
-fn case_56(files : &Files, decode : i32) -> void {
+fn case_56(files: &Files, decode: i32) -> void {
   let mut s = open(files, "fixtures/generated/dictionary_v1.parquet");
   s.select(names2("wide", "small"));
   s.filter(compare(text("wide"), CompareOp::Gt, int64(0i64)));
@@ -796,10 +798,10 @@ fn case_56(files : &Files, decode : i32) -> void {
   column_is(&b, 1, "small", "-1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0 -1 2147483647 -2147483648 7 42 -17 256 0", "dictionary_v1.parquet wide_gt_zero_project_wide_small");
 }
 
-fn main(root : Root) -> i32 {
+fn main(root: Root) -> i32 {
   // Each case with its output columns decoded each way: chosen, every row, and only the
   // selected rows.
-  let mut decode : i32 = 0;
+  let mut decode: i32 = 0;
   while decode < 3 {
     case_0(&root.files, decode);
     case_1(&root.files, decode);

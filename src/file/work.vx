@@ -17,20 +17,20 @@ import vinyl::scan;
 import vinyl::file::pages;
 
 struct WorkList {
-  plan : ScanPlan,
+  plan: ScanPlan,
   // `pages[c][g]` holds the spans of planned column `c` in planned row group `g`, in page order.
-  pages : Vec<Vec<Vec<PageSpan>>>,
+  pages: Vec<Vec<Vec<PageSpan>>>,
 }
 
-// The work list of `plan`, with the pages of each column chunk of `file` walked and checked.
-pub fn work_list(plan : ScanPlan, file : &MappedFile) -> Result<WorkList, ParseError> {
+/// The work list of `plan`, with the pages of each column chunk of `file` walked and checked.
+pub fn work_list(plan: ScanPlan, file: &MappedFile) -> Result<WorkList, ParseError> {
   let mut pages = Vec<Vec<Vec<PageSpan>>>::new();
-  let mut c : i32 = 0;
+  let mut c: i32 = 0;
   while c < plan.columns.len() {
     let column = plan.columns.get_ref(c).column;
     let t = plan.columns.get_ref(c).physical_type;
     let mut groups = Vec<Vec<PageSpan>>::new();
-    let mut g : i32 = 0;
+    let mut g: i32 = 0;
     while g < plan.row_groups.len() {
       let range = plan.row_groups.get_ref(g).chunks.get(c);
       // `file` outlives `r`, which is used only in this iteration.
@@ -48,12 +48,13 @@ pub fn work_list(plan : ScanPlan, file : &MappedFile) -> Result<WorkList, ParseE
 }
 
 impl WorkList {
-  pub fn plan(self : &WorkList) -> &ScanPlan {
+  /// The plan whose pages this list holds.
+  pub fn plan(self: &WorkList) -> &ScanPlan {
     return &self.plan;
   }
 
-  // The spans of planned column `c` in planned row group `g`.
-  pub fn spans(self : &WorkList, g : i32, c : i32) -> &Vec<PageSpan> {
+  /// The spans of planned column `c` in planned row group `g`.
+  pub fn spans(self: &WorkList, g: i32, c: i32) -> &Vec<PageSpan> {
     return self.pages.get_ref(c).get_ref(g);
   }
 }

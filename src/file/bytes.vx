@@ -16,36 +16,36 @@ import std::vec;
 import vinyl::error;
 
 struct ByteReader {
-  data : *const u8,
-  len : u64,
-  pos : u64,
-  base : u64,
+  data: *const u8,
+  len: u64,
+  pos: u64,
+  base: u64,
 }
 
 impl Copy for ByteReader {}
 
-// A reader over the `len` bytes at `data`.
-//
-// Unsafe because `data` must point at `len` bytes, and they must stay valid and unchanged while
-// the reader or any reader made from it is in use.
-pub unsafe fn byte_reader(data : *const u8, len : u64, base : u64) -> ByteReader {
+/// A reader over the `len` bytes at `data`.
+///
+/// Unsafe because `data` must point at `len` bytes, and they must stay valid and unchanged while
+/// the reader or any reader made from it is in use.
+pub unsafe fn byte_reader(data: *const u8, len: u64, base: u64) -> ByteReader {
   return ByteReader {
     data: data, len: len, pos: 0, base: base
   };
 }
 
-// A reader over all the bytes of `v`.
-//
-// Unsafe because `v` must outlive the reader and must not change while it is in use: the reader
-// does not borrow `v`.
-pub unsafe fn vec_reader(v : &Vec<u8>, base : u64) -> ByteReader {
+/// A reader over all the bytes of `v`.
+///
+/// Unsafe because `v` must outlive the reader and must not change while it is in use: the reader
+/// does not borrow `v`.
+pub unsafe fn vec_reader(v: &Vec<u8>, base: u64) -> ByteReader {
   return unsafe {
     byte_reader(v.as_mut_ptr() as *const u8, v.len() as u64, base)
   };
 }
 
-// True when `offset + count` fits inside `total`. It does not overflow for any input.
-pub fn range_fits(offset : u64, count : u64, total : u64) -> bool {
+/// True when `offset + count` fits inside `total`. It does not overflow for any input.
+pub fn range_fits(offset: u64, count: u64, total: u64) -> bool {
   if offset > total {
     return false;
   }
@@ -55,36 +55,39 @@ pub fn range_fits(offset : u64, count : u64, total : u64) -> bool {
 // Outcomes of the `_status` reads, which report failure in a code rather than a `Result`. A
 // caller that keeps its own error state uses them, so it does not pay for a
 // `Result<_, ParseError>` on every read (F13). `read_error` makes the `ParseError`.
-const READ_OK : u32 = 0u32;
-const READ_TRUNCATED : u32 = 1u32;
-const READ_OVERFLOW : u32 = 2u32;
-const READ_TOO_LONG : u32 = 3u32;
+const READ_OK: u32 = 0u32;
+const READ_TRUNCATED: u32 = 1u32;
+const READ_OVERFLOW: u32 = 2u32;
+const READ_TOO_LONG: u32 = 3u32;
 
-fn truncated(r : &ByteReader) -> ParseError {
+fn truncated(r: &ByteReader) -> ParseError {
   return parse_error(ErrorKind::Truncated, r.base + r.pos, "the input ended before a declared value");
 }
 
 impl ByteReader {
-  pub fn remaining(self : &ByteReader) -> u64 {
+  /// The bytes not read yet.
+  pub fn remaining(self: &ByteReader) -> u64 {
     return self.len - self.pos;
   }
 
-  // True when the unread bytes of `self` are the unread bytes of `other`. Neither position moves.
-  pub fn same_bytes(self : &ByteReader, other : &ByteReader) -> bool {
+  /// True when the unread bytes of `self` are the unread bytes of `other`. Neither position moves.
+  pub fn same_bytes(self: &ByteReader, other: &ByteReader) -> bool {
     let n = self.remaining();
     if n != other.remaining() {
       return false;
     }
     let a = add(self.data, self.pos as usize);
     let b = add(other.data, other.pos as usize);
+    // Each reader has `n` unread bytes at its position, which its owner keeps valid.
     return unsafe { compare_bytes(a, b, n as usize) } == 0;
   }
 
-  // The unread bytes as a new `String`, or `None` when they are not UTF-8. The position does not
-  // move. A `String` holds fewer than 2^31 bytes, so a longer reader stops the program.
-  pub fn to_utf8_string(self : &ByteReader) -> Option<String> {
+  /// The unread bytes as a new `String`, or `None` when they are not UTF-8. The position does not
+  /// move. A `String` holds fewer than 2^31 bytes, so a longer reader stops the program.
+  pub fn to_utf8_string(self: &ByteReader) -> Option<String> {
     assert(self.remaining() <= 0x7FFF_FFFFu64, "to_utf8_string of 2^31 bytes or more");
     let p = add(self.data, self.pos as usize);
+    // The reader's unread bytes start at `p`, and the assert above keeps their count an `i32`.
     match unsafe { String::from_bytes(p, self.remaining() as i32) } {
       Result<String, Utf8Error>::Ok(s) => {
         return Option<String>::Some(s);
@@ -95,44 +98,49 @@ impl ByteReader {
     }
   }
 
-  // The first unread byte. Reading through it needs `unsafe`; `remaining()` bytes follow it.
-  pub fn as_ptr(self : &ByteReader) -> *const u8 {
+  /// The first unread byte. Reading through it needs `unsafe`; `remaining()` bytes follow it.
+  pub fn as_ptr(self: &ByteReader) -> *const u8 {
     return add(self.data, self.pos as usize);
   }
 
-  // The file offset of the next byte.
-  pub fn file_offset(self : &ByteReader) -> u64 {
+  /// The file offset of the next byte.
+  pub fn file_offset(self: &ByteReader) -> u64 {
     return self.base + self.pos;
   }
 
-  // `read_u8` with the outcome in `status`, and 0 on failure.
-  pub fn read_u8_status(self : &mut ByteReader, status : &mut u32) -> u8 {
+  /// `read_u8` with the outcome in `status`, and 0 on failure.
+  pub fn read_u8_status(self: &mut ByteReader, status: &mut u32) -> u8 {
     if self.pos >= self.len {
       *status = READ_TRUNCATED;
       return 0u8;
     }
+    // `pos < len`, checked above, so the byte is inside the reader's bytes.
     let b = unsafe { *add(self.data, self.pos as usize) };
     self.pos += 1;
     return b;
   }
 
-  pub fn read_u8(self : &mut ByteReader) -> Result<u8, ParseError> {
+  /// The next byte, or `Truncated` when none is left.
+  pub fn read_u8(self: &mut ByteReader) -> Result<u8, ParseError> {
     if self.pos >= self.len {
       return Result<u8, ParseError>::Err(truncated(self));
     }
+    // `pos < len`, checked above, so the byte is inside the reader's bytes.
     let b = unsafe { *add(self.data, self.pos as usize) };
     self.pos += 1;
     return Result<u8, ParseError>::Ok(b);
   }
 
-  pub fn read_u32_le(self : &mut ByteReader) -> Result<u32, ParseError> {
+  /// The next 4 bytes as a little-endian `u32`, or `Truncated`.
+  pub fn read_u32_le(self: &mut ByteReader) -> Result<u32, ParseError> {
     if self.remaining() < 4 {
       return Result<u32, ParseError>::Err(truncated(self));
     }
     let p = add(self.data, self.pos as usize);
-    let mut v : u32 = 0;
-    let mut i : u64 = 0;
+    let mut v: u32 = 0;
+    let mut i: u64 = 0;
     while i < 4 {
+      // At least 4 bytes remain, checked above.
       let b = unsafe { *add(p, i as usize) } as u32;
       v |= b << ((i * 8) as u32);
       i += 1;
@@ -141,19 +149,22 @@ impl ByteReader {
     return Result<u32, ParseError>::Ok(v);
   }
 
-  pub fn read_i32_le(self : &mut ByteReader) -> Result<i32, ParseError> {
+  /// The next 4 bytes as a little-endian `i32`, or `Truncated`.
+  pub fn read_i32_le(self: &mut ByteReader) -> Result<i32, ParseError> {
     let v = self.read_u32_le()?;
     return Result<i32, ParseError>::Ok(v as i32);
   }
 
-  pub fn read_u64_le(self : &mut ByteReader) -> Result<u64, ParseError> {
+  /// The next 8 bytes as a little-endian `u64`, or `Truncated`.
+  pub fn read_u64_le(self: &mut ByteReader) -> Result<u64, ParseError> {
     if self.remaining() < 8 {
       return Result<u64, ParseError>::Err(truncated(self));
     }
     let p = add(self.data, self.pos as usize);
-    let mut v : u64 = 0;
-    let mut i : u64 = 0;
+    let mut v: u64 = 0;
+    let mut i: u64 = 0;
     while i < 8 {
+      // At least 8 bytes remain, checked above.
       let b = unsafe { *add(p, i as usize) } as u64;
       v |= b << (i * 8);
       i += 1;
@@ -162,15 +173,15 @@ impl ByteReader {
     return Result<u64, ParseError>::Ok(v);
   }
 
-  // An unsigned LEB128 varint: 7 bits per byte, low bits first, with the high bit set on every
-  // byte but the last. Thrift's compact protocol and Parquet's RLE headers use it.
-  //
-  // At most `max_bytes` bytes (1 to 10) are read. A varint still going after `max_bytes` bytes
-  // is `Malformed`. A 10th byte may hold only bit 63, so the value never wraps. The bounds are
-  // checked once, before the loop. An error reports the offset of the first byte and leaves the
-  // position there.
-  pub fn read_uleb128(self : &mut ByteReader, max_bytes : u64) -> Result<u64, ParseError> {
-    let mut status : u32 = 0u32;
+  /// An unsigned LEB128 varint: 7 bits per byte, low bits first, with the high bit set on every
+  /// byte but the last. Thrift's compact protocol and Parquet's RLE headers use it.
+  ///
+  /// At most `max_bytes` bytes (1 to 10) are read. A varint still going after `max_bytes` bytes
+  /// is `Malformed`. A 10th byte may hold only bit 63, so the value never wraps. The bounds are
+  /// checked once, before the loop. An error reports the offset of the first byte and leaves the
+  /// position there.
+  pub fn read_uleb128(self: &mut ByteReader, max_bytes: u64) -> Result<u64, ParseError> {
+    let mut status: u32 = 0u32;
     let v = self.read_uleb128_status(max_bytes, &mut status);
     if status != READ_OK {
       return Result<u64, ParseError>::Err(self.read_error(status));
@@ -178,14 +189,15 @@ impl ByteReader {
     return Result<u64, ParseError>::Ok(v);
   }
 
-  // `read_uleb128` with the outcome in `status`, and 0 on failure.
-  pub fn read_uleb128_status(self : &mut ByteReader, max_bytes : u64, status : &mut u32) -> u64 {
+  /// `read_uleb128` with the outcome in `status`, and 0 on failure.
+  pub fn read_uleb128_status(self: &mut ByteReader, max_bytes: u64, status: &mut u32) -> u64 {
     let avail = self.len - self.pos;
     if avail == 0 {
       *status = READ_TRUNCATED;
       return 0u64;
     }
     let p = add(self.data, self.pos as usize);
+    // At least 1 byte remains, checked above.
     let first = unsafe { *p };
     if first < 128u8 {
       self.pos += 1;
@@ -196,9 +208,10 @@ impl ByteReader {
     } else {
       max_bytes
     };
-    let mut v : u64 = (first & 0x7Fu8) as u64;
-    let mut i : u64 = 1;
+    let mut v: u64 = (first & 0x7Fu8) as u64;
+    let mut i: u64 = 1;
     while i < limit {
+      // `i < limit <= avail`, the bytes that remain.
       let b = unsafe { *add(p, i as usize) };
       if b < 128u8 {
         if i == 9 && b > 1u8 {
@@ -220,9 +233,9 @@ impl ByteReader {
     return 0u64;
   }
 
-  // The error for a failed `_status` read. The position has not moved, so the offset is that
-  // of the value's first byte.
-  pub fn read_error(self : &ByteReader, status : u32) -> ParseError {
+  /// The error for a failed `_status` read. The position has not moved, so the offset is that
+  /// of the value's first byte.
+  pub fn read_error(self: &ByteReader, status: u32) -> ParseError {
     if status == READ_OVERFLOW {
       return parse_error(ErrorKind::Malformed, self.base + self.pos, "a varint does not fit in 64 bits");
     }
@@ -232,8 +245,8 @@ impl ByteReader {
     return truncated(self);
   }
 
-  // `skip` with the outcome in `status`.
-  pub fn skip_status(self : &mut ByteReader, count : u64, status : &mut u32) -> void {
+  /// `skip` with the outcome in `status`.
+  pub fn skip_status(self: &mut ByteReader, count: u64, status: &mut u32) -> void {
     if count > self.remaining() {
       *status = READ_TRUNCATED;
       return;
@@ -241,7 +254,8 @@ impl ByteReader {
     self.pos += count;
   }
 
-  pub fn skip(self : &mut ByteReader, count : u64) -> Result<u64, ParseError> {
+  /// Moves past `count` bytes and gives `count`, or `Truncated` when fewer are left.
+  pub fn skip(self: &mut ByteReader, count: u64) -> Result<u64, ParseError> {
     if count > self.remaining() {
       return Result<u64, ParseError>::Err(truncated(self));
     }
@@ -249,12 +263,14 @@ impl ByteReader {
     return Result<u64, ParseError>::Ok(count);
   }
 
-  // Take the next `count` bytes as a separate reader and move past them.
-  // The new reader cannot read outside those bytes.
-  pub fn take(self : &mut ByteReader, count : u64) -> Result<ByteReader, ParseError> {
+  /// Take the next `count` bytes as a separate reader and move past them.
+  /// The new reader cannot read outside those bytes.
+  pub fn take(self: &mut ByteReader, count: u64) -> Result<ByteReader, ParseError> {
     if count > self.remaining() {
       return Result<ByteReader, ParseError>::Err(truncated(self));
     }
+    // `count <= remaining`, checked above: the new reader's bytes lie inside this one's, whose
+    // owner keeps them valid.
     let sub = unsafe {
       byte_reader(add(self.data, self.pos as usize), count, self.base + self.pos)
     };
@@ -262,12 +278,14 @@ impl ByteReader {
     return Result<ByteReader, ParseError>::Ok(sub);
   }
 
-  // `take`, but an empty reader at the current position when fewer than `count` bytes remain.
-  // For a caller that keeps its own error state.
-  pub fn take_or_empty(self : &mut ByteReader, count : u64) -> ByteReader {
+  /// `take`, but an empty reader at the current position when fewer than `count` bytes remain.
+  /// For a caller that keeps its own error state.
+  pub fn take_or_empty(self: &mut ByteReader, count: u64) -> ByteReader {
     if count > self.remaining() {
       return self.empty_here();
     }
+    // `count <= remaining`, checked above: the new reader's bytes lie inside this one's, whose
+    // owner keeps them valid.
     let sub = unsafe {
       byte_reader(add(self.data, self.pos as usize), count, self.base + self.pos)
     };
@@ -275,24 +293,27 @@ impl ByteReader {
     return sub;
   }
 
-  // An empty reader at the current position, for a value that could not be read.
-  pub fn empty_here(self : &ByteReader) -> ByteReader {
+  /// An empty reader at the current position, for a value that could not be read.
+  pub fn empty_here(self: &ByteReader) -> ByteReader {
+    // A reader of no bytes reads nothing, and `pos <= len` keeps its pointer inside or at the
+    // end of this reader's bytes.
     return unsafe {
       byte_reader(add(self.data, self.pos as usize), 0, self.base + self.pos)
     };
   }
 
-  // A reader over bytes `offset .. offset + count` of this reader. The position does not change.
-  pub fn region(self : &ByteReader, offset : u64, count : u64) -> Result<ByteReader, ParseError> {
+  /// A reader over bytes `offset .. offset + count` of this reader. The position does not change.
+  pub fn region(self: &ByteReader, offset: u64, count: u64) -> Result<ByteReader, ParseError> {
     if !range_fits(offset, count, self.len) {
       return Result<ByteReader, ParseError>::Err(
-      parse_error(ErrorKind::BadLength, self.base + offset, "a region lies outside its input")
+        parse_error(ErrorKind::BadLength, self.base + offset, "a region lies outside its input")
       );
     }
+    // `range_fits`, checked above: the region lies inside this reader's bytes.
     return Result<ByteReader, ParseError>::Ok(
-    unsafe {
-      byte_reader(add(self.data, offset as usize), count, self.base + offset)
-    }
+      unsafe {
+        byte_reader(add(self.data, offset as usize), count, self.base + offset)
+      }
     );
   }
 }

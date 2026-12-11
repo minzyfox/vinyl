@@ -1,0 +1,60 @@
+// Capabilities: `main` gets every right in `root`, and gives each function only the rights it
+// needs. `parse_line` gets no right, so a bug in it cannot open a file or print. `report` gets
+// only the right to print. `with_admin` lends a right of its own for the length of one call.
+//
+// Run from this folder: vxc capabilities.vx
+// It prints:
+//   value 42
+//   admin action 7
+
+import core::result;
+import std::io;
+import std::root;
+import std::string;
+
+// A right that only this file can make. `invariant true` states no fact, but it stops other
+// files from building an `AdminCap` with a struct literal.
+struct AdminCap {
+  invariant true,
+}
+
+// Lend the right for one call. `f` gets a reference, and a `fn` captures nothing, so it has no
+// place to keep the right after the call.
+fn with_admin(password : i32, f : fn(&AdminCap) -> i32) -> i32 {
+  if password != 1234 {
+    return -1;
+  }
+  let cap = AdminCap {};
+  return f(&cap);
+}
+
+fn admin_action(_cap : &AdminCap) -> i32 {
+  return 7;
+}
+
+// No right: it reads its input and gives a value or an error.
+fn parse_line(digits : i64) -> Result<i64, i64> {
+  if digits < 0 {
+    return Result<i64, i64>::Err(digits);
+  }
+  return Result<i64, i64>::Ok(digits);
+}
+
+// Only the right to print, and only to standard output.
+fn report(out : &Stdout, value : i64) -> void {
+  println_s!(out, "value {}", value);
+}
+
+fn main(root : Root) -> i32 {
+  match parse_line(42) {
+    Result<i64, i64>::Ok(v) => {
+      report(&root.stdout, v);
+    }
+    Result<i64, i64>::Err(e) => {
+      println_s!(root.stderr, "bad input {}", e);
+      return 1;
+    }
+  }
+  println_s!(root.stdout, "admin action {}", with_admin(1234, admin_action));
+  return 0;
+}

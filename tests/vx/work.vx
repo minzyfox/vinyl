@@ -6,6 +6,7 @@
 // `decode_chunk` gives over the read bytes. For files that fail inside a chunk, `collect`, which
 // walks every page before it decodes, must fail with the error that decoding chunk by chunk, in
 // planned order, meets first. Run with scripts/test-vx.sh. It prints "work: ok".
+import core::panic;
 import core::ptr;
 import core::option;
 import core::result;
@@ -23,18 +24,19 @@ import vinyl::arrow;
 import vinyl::exec::executor;
 import vinyl::exec::cpu;
 
-fn check(ok : bool, what : *const i8) -> void {
+// Stop the program with `what` when `ok` is false, naming the line of the check that failed.
+fn check(ok: bool, what: *const i8, at: Caller) -> void {
   if !ok {
-    panic(what);
+    panic(what, at);
   }
 }
 
-fn text(s : *const i8) -> String {
+fn text(s: *const i8) -> String {
   return unsafe { String::from_c_str(s) };
 }
 
-fn same_text(a : *const i8, b : *const i8) -> bool {
-  let mut i : u64 = 0u64;
+fn same_text(a: *const i8, b: *const i8) -> bool {
+  let mut i: u64 = 0u64;
   loop {
     let x = unsafe { *add(a, i as usize) } as u8;
     let y = unsafe { *add(b, i as usize) } as u8;
@@ -48,7 +50,7 @@ fn same_text(a : *const i8, b : *const i8) -> bool {
   }
 }
 
-fn open(files : &Files, path : *const i8) -> Scan {
+fn open(files: &Files, path: *const i8) -> Scan {
   match scan(files, &text(path)) {
     Result<Scan, ParseError>::Ok(s) => {
       return s;
@@ -59,7 +61,7 @@ fn open(files : &Files, path : *const i8) -> Scan {
   }
 }
 
-fn plan_of(s : &Scan) -> ScanPlan {
+fn plan_of(s: &Scan) -> ScanPlan {
   match s.plan(Engine::Cpu) {
     Result<ScanPlan, ParseError>::Ok(p) => {
       return p;
@@ -70,7 +72,7 @@ fn plan_of(s : &Scan) -> ScanPlan {
   }
 }
 
-fn map_of(s : &Scan) -> MappedFile {
+fn map_of(s: &Scan) -> MappedFile {
   match s.file.map() {
     Result<MappedFile, ParseError>::Ok(m) => {
       return m;
@@ -81,7 +83,7 @@ fn map_of(s : &Scan) -> MappedFile {
   }
 }
 
-fn spans_of(r : Result<Vec<PageSpan>, ParseError>) -> Vec<PageSpan> {
+fn spans_of(r: Result<Vec<PageSpan>, ParseError>) -> Vec<PageSpan> {
   match r {
     Result<Vec<PageSpan>, ParseError>::Ok(v) => {
       return v;
@@ -92,7 +94,7 @@ fn spans_of(r : Result<Vec<PageSpan>, ParseError>) -> Vec<PageSpan> {
   }
 }
 
-fn decoded_of(r : Result<Decoded, ParseError>) -> Decoded {
+fn decoded_of(r: Result<Decoded, ParseError>) -> Decoded {
   match r {
     Result<Decoded, ParseError>::Ok(d) => {
       return d;
@@ -104,7 +106,7 @@ fn decoded_of(r : Result<Decoded, ParseError>) -> Decoded {
 }
 
 // The two decodes have the same type, values, validity and null count.
-fn same_decoded(a : &Decoded, b : &Decoded) -> bool {
+fn same_decoded(a: &Decoded, b: &Decoded) -> bool {
   if a.nulls != b.nulls || !(a.valid == b.valid) {
     return false;
   }
@@ -163,7 +165,7 @@ fn same_decoded(a : &Decoded, b : &Decoded) -> bool {
 }
 
 // Check the work list of `path` against the chunk-by-chunk path. Returns the number of spans.
-fn walks_fixture(files : &Files, path : *const i8) -> i32 {
+fn walks_fixture(files: &Files, path: *const i8) -> i32 {
   let mut s = open(files, path);
   let m = map_of(&s);
   let w = match work_list(plan_of(&s), &m) {
@@ -175,10 +177,10 @@ fn walks_fixture(files : &Files, path : *const i8) -> i32 {
     }
   };
   let p = w.plan();
-  let mut count : i32 = 0;
-  let mut g : i32 = 0;
+  let mut count: i32 = 0;
+  let mut g: i32 = 0;
   while g < p.row_groups.len() {
-    let mut c : i32 = 0;
+    let mut c: i32 = 0;
     while c < p.columns.len() {
       let range = p.row_groups.get_ref(g).chunks.get(c);
       let pc = p.columns.get_ref(c);
@@ -192,25 +194,25 @@ fn walks_fixture(files : &Files, path : *const i8) -> i32 {
         }
       };
       let want = spans_of(pages_of(unsafe { vec_reader(&bytes, range.offset) }, range.num_values, pc.physical_type,
-      pc.nullable, pc.column));
+        pc.nullable, pc.column));
       check(got.len() == want.len(), "the work list has another number of pages");
-      let mut held : i64 = 0;
-      let mut k : i32 = 0;
+      let mut held: i64 = 0;
+      let mut k: i32 = 0;
       while k < got.len() {
         let a = got.get_ref(k);
         let b = want.get_ref(k);
         check(a.body_offset == b.body_offset && a.byte_len == b.byte_len &&
-        a.num_values == b.num_values && a.first_value == b.first_value &&
-        a.levels_offset == b.levels_offset && a.levels_len == b.levels_len && a.present == b.present,
-        "a span of the work list differs from the page walk");
+          a.num_values == b.num_values && a.first_value == b.first_value &&
+          a.levels_offset == b.levels_offset && a.levels_len == b.levels_len && a.present == b.present,
+          "a span of the work list differs from the page walk");
         check(a.body_offset >= range.offset && a.body_offset - range.offset <= range.len &&
-        a.byte_len <= range.len - (a.body_offset - range.offset), "a span leaves its chunk");
+          a.byte_len <= range.len - (a.body_offset - range.offset), "a span leaves its chunk");
         check(i64::from(a.first_value) == held, "a span does not start where the last one ended");
         held += i64::from(a.num_values);
         k += 1;
       }
       check(held == range.num_values, "the spans do not hold the chunk's values");
-      let pv : *const u8 = match unsafe {
+      let pv: *const u8 = match unsafe {
         m.range_ptr(range.offset, range.len)
       } {
         Result<*const u8, ParseError>::Ok(pv) => {
@@ -225,7 +227,7 @@ fn walks_fixture(files : &Files, path : *const i8) -> i32 {
       let read = decoded_of(decode_column_chunk(unsafe {
         vec_reader(&bytes, range.offset)
       },
-      range.num_values, pc.physical_type, pc.nullable, pc.column));
+        range.num_values, pc.physical_type, pc.nullable, pc.column));
       check(same_decoded(&mapped, &read), "the mapped file decodes other values");
       count += got.len();
       c += 1;
@@ -237,19 +239,21 @@ fn walks_fixture(files : &Files, path : *const i8) -> i32 {
 
 // The first error of decoding `path` chunk by chunk, in planned order: column by column, every
 // row group, as the CPU driver did before the work list. None when every chunk decodes.
-fn chunk_by_chunk_error(files : &Files, path : *const i8) -> Option<ParseError> {
+fn chunk_by_chunk_error(files: &Files, path: *const i8) -> Option<ParseError> {
   let mut s = open(files, path);
   let p = plan_of(&s);
-  let mut c : i32 = 0;
+  let mut c: i32 = 0;
   while c < p.columns.len() {
     let pc = p.columns.get_ref(c);
-    let mut g : i32 = 0;
+    let mut g: i32 = 0;
     while g < p.row_groups.len() {
       let range = p.row_groups.get_ref(g).chunks.get(c);
       match s.file.read_range(range.offset, range.len) {
         Result<Vec<u8>, ParseError>::Ok(bytes) => {
-          match decode_column_chunk(unsafe { vec_reader(&bytes, range.offset) }, range.num_values,
-          pc.physical_type, pc.nullable, pc.column) {
+          match decode_column_chunk(unsafe {
+            vec_reader(&bytes, range.offset)
+          }, range.num_values,
+            pc.physical_type, pc.nullable, pc.column) {
             Result<Decoded, ParseError>::Ok(_v) => {}
             Result<Decoded, ParseError>::Err(e) => {
               return Option<ParseError>::Some(e);
@@ -267,7 +271,7 @@ fn chunk_by_chunk_error(files : &Files, path : *const i8) -> Option<ParseError> 
   return Option<ParseError>::None();
 }
 
-fn same_option(a : Option<i32>, b : Option<i32>) -> bool {
+fn same_option(a: Option<i32>, b: Option<i32>) -> bool {
   match a {
     Option<i32>::Some(x) => {
       match b {
@@ -287,7 +291,7 @@ fn same_option(a : Option<i32>, b : Option<i32>) -> bool {
 
 // `collect` on `path` fails with the error that decoding chunk by chunk meets first. Returns
 // false when the file plans and decodes, so the caller knows the fixture was not a page failure.
-fn same_first_error(files : &Files, path : *const i8) -> bool {
+fn same_first_error(files: &Files, path: *const i8) -> bool {
   let want = match chunk_by_chunk_error(files, path) {
     Option<ParseError>::Some(e) => {
       e
@@ -307,14 +311,14 @@ fn same_first_error(files : &Files, path : *const i8) -> bool {
       check(e.offset == want.offset, "collect fails at another offset");
       check(same_text(e.reason, want.reason), "collect fails for another reason");
       check(same_option(e.column, want.column) && same_option(e.page, want.page),
-      "collect fails in another column or page");
+        "collect fails in another column or page");
     }
   }
   return true;
 }
 
 // True when `path` opens and plans for the CPU, so its failure, if any, is inside a chunk.
-fn plans(files : &Files, path : *const i8) -> bool {
+fn plans(files: &Files, path: *const i8) -> bool {
   match scan(files, &text(path)) {
     Result<Scan, ParseError>::Ok(s) => {
       return s.plan(Engine::Cpu).is_ok();
@@ -325,31 +329,31 @@ fn plans(files : &Files, path : *const i8) -> bool {
   }
 }
 
-fn main(root : Root) -> i32 {
+fn main(root: Root) -> i32 {
   let files = &root.files;
   check(walks_fixture(files, "fixtures/generated/empty.parquet") == 0, "empty has pages");
   check(walks_fixture(files, "fixtures/generated/single.parquet") > 0, "single has no pages");
   check(walks_fixture(files, "fixtures/generated/edges.parquet") > 0, "edges has no pages");
   check(walks_fixture(files, "fixtures/generated/multi_page_groups.parquet") > 4,
-  "multi_page_groups has too few pages");
+    "multi_page_groups has too few pages");
   check(walks_fixture(files, "fixtures/generated/types.parquet") > 4, "types has too few pages");
   check(walks_fixture(files, "fixtures/generated/nullable.parquet") > 4, "nullable has too few pages");
 
   // Each fixture that plans but fails inside a chunk fails in the same place through `collect`.
-  let mut failing : i32 = 0;
+  let mut failing: i32 = 0;
   if plans(files, "fixtures/generated/malformed/truncated_page_header.parquet") {
     check(same_first_error(files, "fixtures/generated/malformed/truncated_page_header.parquet"),
-    "truncated_page_header decodes");
+      "truncated_page_header decodes");
     failing += 1;
   }
   if plans(files, "fixtures/generated/malformed/truncated_payload.parquet") {
     check(same_first_error(files, "fixtures/generated/malformed/truncated_payload.parquet"),
-    "truncated_payload decodes");
+      "truncated_payload decodes");
     failing += 1;
   }
   if plans(files, "fixtures/generated/unsupported/page_v2.parquet") {
     check(same_first_error(files, "fixtures/generated/unsupported/page_v2.parquet"),
-    "page_v2 decodes");
+      "page_v2 decodes");
     failing += 1;
   }
   check(failing > 0, "no fixture fails inside a chunk, so the error order is not checked");

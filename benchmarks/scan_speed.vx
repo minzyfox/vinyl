@@ -29,9 +29,11 @@ import vinyl::arrow;
 import vinyl::exec::executor;
 import vinyl::exec::cpu;
 
-extern { fn getrusage(who : i32, usage : *mut u8) -> i32; }
+extern {
+  fn getrusage(who: i32, usage: *mut u8) -> i32;
+}
 
-const SCAN_RUNS : i32 = 5;
+const SCAN_RUNS: i32 = 5;
 
 // The peak resident memory of this process, in bytes: `ru_maxrss`, at byte 32 of macOS's
 // `struct rusage`, after two `struct timeval`s, in bytes.
@@ -39,8 +41,8 @@ fn peak_bytes() -> i64 {
   let mut buf = unsafe { Vec<u8>::zeroed(256) };
   let rc = unsafe { getrusage(0, buf.as_mut_ptr()) };
   assert(rc == 0, "getrusage failed");
-  let mut v : i64 = 0;
-  let mut k : i32 = 7;
+  let mut v: i64 = 0;
+  let mut k: i32 = 7;
   while k >= 0 {
     v = (v << 8) | (buf.get(32 + k) as i64);
     k -= 1;
@@ -48,16 +50,16 @@ fn peak_bytes() -> i64 {
   return v;
 }
 
-fn text(s : *const i8) -> String {
+fn text(s: *const i8) -> String {
   return unsafe { String::from_c_str(s) };
 }
 
-fn ms_since(t : Instant) -> i64 {
+fn ms_since(t: Instant) -> i64 {
   return (t.elapsed().as_nanos() / 1000u64) as i64;
 }
 
 // The scan of `path` named `which`.
-fn scan_of(files : &Files, path : &String, which : &String) -> Scan {
+fn scan_of(files: &Files, path: &String, which: &String) -> Scan {
   let mut s = match scan(files, path) {
     Result<Scan, ParseError>::Ok(s) => {
       s
@@ -82,14 +84,14 @@ fn scan_of(files : &Files, path : &String, which : &String) -> Scan {
 
 // The rows, the sum of `id`, and the wrapping sum of the bits of `value`, over batches.
 struct Checksum {
-  rows : i64,
-  id_sum : i64,
-  bits : u64,
+  rows: i64,
+  id_sum: i64,
+  bits: u64,
 }
 
-fn add_batch(c : &mut Checksum, b : &HostBatch) -> void {
+fn add_batch(c: &mut Checksum, b: &HostBatch) -> void {
   c.rows += b.num_rows;
-  let mut k : i32 = 0;
+  let mut k: i32 = 0;
   while k < b.num_columns() {
     match b.arrays.get_ref(k) {
       HostArray::Int32(a) => {
@@ -110,9 +112,9 @@ fn add_batch(c : &mut Checksum, b : &HostBatch) -> void {
   }
 }
 
-fn sorted_median(v : &mut Vec<i64>) -> i64 {
+fn sorted_median(v: &mut Vec<i64>) -> i64 {
   let n = v.len();
-  let mut i : i32 = 1;
+  let mut i: i32 = 1;
   while i < n {
     let x = v.get(i);
     let mut j = i - 1;
@@ -127,7 +129,7 @@ fn sorted_median(v : &mut Vec<i64>) -> i64 {
 }
 
 // One run of `collect`. Returns microseconds; the checksum is of the last run.
-fn collect_once(files : &Files, path : &String, which : &String, c : &mut Checksum) -> i64 {
+fn collect_once(files: &Files, path: &String, which: &String, c: &mut Checksum) -> i64 {
   let mut s = scan_of(files, path, which);
   let t = Instant::now();
   let b = match collect(&mut s, &mut CpuExecutor {}) {
@@ -147,7 +149,15 @@ fn collect_once(files : &Files, path : &String, which : &String, c : &mut Checks
 }
 
 // One run of `batches`: microseconds to the last batch, and to the first in `first`.
-fn batches_once(files : &Files, path : &String, which : &String, budget : u64, c : &mut Checksum, first : &mut i64, count : &mut i32) -> i64 {
+fn batches_once(
+  files: &Files,
+  path: &String,
+  which: &String,
+  budget: u64,
+  c: &mut Checksum,
+  first: &mut i64,
+  count: &mut i32
+) -> i64 {
   let mut s = scan_of(files, path, which);
   *c = Checksum {
     rows: 0i64, id_sum: 0i64, bits: 0u64
@@ -163,8 +173,8 @@ fn batches_once(files : &Files, path : &String, which : &String, budget : u64, c
     }
   };
   // The checksums are not timed: their time is taken out of every later reading.
-  let mut total : i64 = 0;
-  let mut untimed : i64 = 0;
+  let mut total: i64 = 0;
+  let mut untimed: i64 = 0;
   for r in it {
     match r {
       Result<HostBatch, ParseError>::Ok(b) => {
@@ -185,14 +195,14 @@ fn batches_once(files : &Files, path : &String, which : &String, budget : u64, c
   return total;
 }
 
-fn main(root : Root, args : Vec<String>) -> i32 {
+fn main(root: Root, args: Vec<String>) -> i32 {
   if args.len() < 4 {
     panic("give the file, the scan (full, id, lt1, lt50) and the mode (collect, batches)");
   }
   let path = args.get_ref(1);
   let which = args.get_ref(2);
   let mode = args.get_ref(3);
-  let budget_mib : u64 = 256u64;
+  let budget_mib: u64 = 256u64;
   let budget = budget_mib * 1048576u64;
   let base = peak_bytes();
   let mut times = Vec<i64>::new();
@@ -200,13 +210,13 @@ fn main(root : Root, args : Vec<String>) -> i32 {
   let mut c = Checksum {
     rows: 0i64, id_sum: 0i64, bits: 0u64
   };
-  let mut count : i32 = 0;
-  let mut run : i32 = 0;
+  let mut count: i32 = 0;
+  let mut run: i32 = 0;
   while run <= SCAN_RUNS {
     if mode.eq(&text("collect")) {
       let _t = times.push(collect_once(&root.files, path, which, &mut c));
     } else if mode.eq(&text("batches")) {
-      let mut first : i64 = 0;
+      let mut first: i64 = 0;
       let _t = times.push(batches_once(&root.files, path, which, budget, &mut c, &mut first, &mut count));
       let _f = firsts.push(first);
     } else {
@@ -218,7 +228,7 @@ fn main(root : Root, args : Vec<String>) -> i32 {
   let first_us = times.get(0);
   let mut rest = Vec<i64>::new();
   let mut firsts_rest = Vec<i64>::new();
-  let mut i : i32 = 1;
+  let mut i: i32 = 1;
   while i < times.len() {
     let _r = rest.push(times.get(i));
     if firsts.len() > 0 {

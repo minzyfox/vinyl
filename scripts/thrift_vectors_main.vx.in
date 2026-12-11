@@ -7,7 +7,7 @@ import vinyl::error;
 import vinyl::file::bytes;
 import vinyl::file::thrift;
 
-fn hex_digit(c : u8) -> u8 {
+fn hex_digit(c: u8) -> u8 {
   if c >= 48u8 && c <= 57u8 {
     return c - 48u8;
   }
@@ -18,9 +18,9 @@ fn hex_digit(c : u8) -> u8 {
 }
 
 // The bytes written as hex pairs in `s`, separated by spaces.
-fn hex(s : *const i8) -> Vec<u8> {
+fn hex(s: *const i8) -> Vec<u8> {
   let mut v = Vec<u8>::new();
-  let mut i : u64 = 0;
+  let mut i: u64 = 0;
   loop {
     let c = unsafe { *add(s, i as usize) } as u8;
     if c == 0u8 {
@@ -38,30 +38,30 @@ fn hex(s : *const i8) -> Vec<u8> {
 }
 
 // FNV-1a over 64-bit words, as `Digest` in the generator.
-fn fold(h : u64, w : u64) -> u64 {
+fn fold(h: u64, w: u64) -> u64 {
   return (h ^ w) * 1099511628211u64;
 }
 
-fn fold2(h : u64, a : u64, b : u64) -> u64 {
+fn fold2(h: u64, a: u64, b: u64) -> u64 {
   return fold(fold(h, a), b);
 }
 
-fn fold4(h : u64, a : u64, b : u64, c : u64, d : u64) -> u64 {
+fn fold4(h: u64, a: u64, b: u64, c: u64, d: u64) -> u64 {
   return fold2(fold2(h, a, b), c, d);
 }
 
-fn bit(b : bool) -> u64 {
+fn bit(b: bool) -> u64 {
   return if b { 1u64 } else { 0u64 };
 }
 
 // A bool is one kind in the digest; the wire has two codes for it.
-fn kind_of(kind : u8) -> u64 {
+fn kind_of(kind: u8) -> u64 {
   return if kind == T_FALSE { T_TRUE as u64 } else { kind as u64 };
 }
 
 // Fold one value of `kind` into `h`, reading it as a list element or map entry would be read.
 // After a read fails the reader returns zeros, and `vector` checks `status()` at the end.
-fn digest_value(r : &mut CompactReader, kind : u8, h : u64) -> u64 {
+fn digest_value(r: &mut CompactReader, kind: u8, h: u64) -> u64 {
   let mut d = h;
   if is_bool(kind) {
     d = fold2(d, 5u64, bit(r.read_bool_element()));
@@ -91,7 +91,7 @@ fn digest_value(r : &mut CompactReader, kind : u8, h : u64) -> u64 {
   } else if kind == T_LIST || kind == T_SET {
     let lh = r.list_header();
     d = fold4(d, 8u64, kind as u64, kind_of(lh.elem), lh.size as u64);
-    let mut i : u32 = 0u32;
+    let mut i: u32 = 0u32;
     while i < lh.size {
       d = digest_value(r, lh.elem, d);
       i += 1u32;
@@ -100,7 +100,7 @@ fn digest_value(r : &mut CompactReader, kind : u8, h : u64) -> u64 {
     // An empty map has key and value 0, as the generator folds it.
     let mh = r.map_header();
     d = fold4(d, 9u64, mh.size as u64, kind_of(mh.key), kind_of(mh.value));
-    let mut i : u32 = 0u32;
+    let mut i: u32 = 0u32;
     while i < mh.size {
       d = digest_value(r, mh.key, d);
       d = digest_value(r, mh.value, d);
@@ -123,7 +123,7 @@ fn digest_value(r : &mut CompactReader, kind : u8, h : u64) -> u64 {
   return d;
 }
 
-fn vector(n : i32, s : *const i8, want : u64) -> void {
+fn vector(n: i32, s: *const i8, want: u64) -> void {
   let v = hex(s);
   let len = v.len() as u64;
   let mut r = compact_reader(byte_reader(v.as_mut_ptr() as *const u8, len, 0u64));

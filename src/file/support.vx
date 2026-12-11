@@ -25,20 +25,20 @@ import vinyl::error;
 import vinyl::file::bytes;
 import vinyl::file::metadata;
 
-fn unsupported(offset : u64, reason : *const i8) -> ParseError {
+fn unsupported(offset: u64, reason: *const i8) -> ParseError {
   return parse_error(ErrorKind::Unsupported, offset, reason);
 }
 
-fn malformed(offset : u64, reason : *const i8) -> ParseError {
+fn malformed(offset: u64, reason: *const i8) -> ParseError {
   return parse_error(ErrorKind::Malformed, offset, reason);
 }
 
-fn refuse(offset : u64, reason : *const i8) -> Result<u32, ParseError> {
+fn refuse(offset: u64, reason: *const i8) -> Result<u32, ParseError> {
   return Result<u32, ParseError>::Err(unsupported(offset, reason));
 }
 
 // The reason for a physical type that Vinyl does not read.
-fn type_reason(t : i32) -> *const i8 {
+fn type_reason(t: i32) -> *const i8 {
   if t == TYPE_BYTE_ARRAY || t == TYPE_FIXED_LEN_BYTE_ARRAY {
     return "BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY columns need milestone 4";
   }
@@ -49,7 +49,7 @@ fn type_reason(t : i32) -> *const i8 {
 }
 
 // The reason for a codec other than UNCOMPRESSED.
-fn codec_reason(c : i32) -> *const i8 {
+fn codec_reason(c: i32) -> *const i8 {
   if c == CODEC_SNAPPY {
     return "SNAPPY compression needs milestone 3";
   }
@@ -68,7 +68,7 @@ fn codec_reason(c : i32) -> *const i8 {
 // The shape of the schema: a root with only leaf children, each with a physical type and a
 // repetition. A nested schema is refused for the whole file: its leaves need repetition levels,
 // and the leaf indices that `check_column` takes assume a flat schema.
-fn check_schema_shape(m : &FileMetaData) -> Result<u32, ParseError> {
+fn check_schema_shape(m: &FileMetaData) -> Result<u32, ParseError> {
   let n = m.schema.len();
   if n == 0 {
     return Result<u32, ParseError>::Err(malformed(0u64, "the schema has no root element"));
@@ -82,7 +82,7 @@ fn check_schema_shape(m : &FileMetaData) -> Result<u32, ParseError> {
       0
     }
   };
-  let mut i : i32 = 1;
+  let mut i: i32 = 1;
   while i < n {
     let e = m.schema.get(i);
     match e.num_children {
@@ -109,14 +109,14 @@ fn check_schema_shape(m : &FileMetaData) -> Result<u32, ParseError> {
   }
   if children != n - 1 {
     return Result<u32, ParseError>::Err(
-    malformed(root.offset, "the root's num_children does not match the schema")
+      malformed(root.offset, "the root's num_children does not match the schema")
     );
   }
   return Result<u32, ParseError>::Ok(0u32);
 }
 
 // True when the path of `c` is exactly the name of `leaf`: one part, the same bytes.
-fn path_is_leaf(c : &ColumnMetaData, leaf : &SchemaElement) -> bool {
+fn path_is_leaf(c: &ColumnMetaData, leaf: &SchemaElement) -> bool {
   if c.path_len != 1u32 {
     return false;
   }
@@ -124,7 +124,7 @@ fn path_is_leaf(c : &ColumnMetaData, leaf : &SchemaElement) -> bool {
 }
 
 // The metadata of chunk `c`, which `check_chunk_shape` has checked is there.
-fn chunk_meta(c : &ColumnChunk) -> ColumnMetaData {
+fn chunk_meta(c: &ColumnChunk) -> ColumnMetaData {
   match c.meta_data {
     Option<ColumnMetaData>::Some(m) => {
       return m;
@@ -137,7 +137,7 @@ fn chunk_meta(c : &ColumnChunk) -> ColumnMetaData {
 
 // The shape of one column chunk, against the schema leaf it stores: not encrypted, with
 // metadata of the leaf's type and the leaf's name as its path.
-fn check_chunk_shape(c : &ColumnChunk, leaf : &SchemaElement) -> Result<u32, ParseError> {
+fn check_chunk_shape(c: &ColumnChunk, leaf: &SchemaElement) -> Result<u32, ParseError> {
   if c.encrypted {
     return refuse(c.offset, "encrypted columns are not supported");
   }
@@ -159,35 +159,35 @@ fn check_chunk_shape(c : &ColumnChunk, leaf : &SchemaElement) -> Result<u32, Par
   };
   if m.physical_type != leaf_type {
     return Result<u32, ParseError>::Err(
-    malformed(c.offset, "a column chunk's type is not its column's type")
+      malformed(c.offset, "a column chunk's type is not its column's type")
     );
   }
   if !path_is_leaf(&m, leaf) {
     return Result<u32, ParseError>::Err(
-    malformed(c.offset, "a column chunk's path_in_schema is not its column's name")
+      malformed(c.offset, "a column chunk's path_in_schema is not its column's name")
     );
   }
   return Result<u32, ParseError>::Ok(0u32);
 }
 
-// Refuse a file that no scan of milestone 1 can read, or whose metadata contradicts itself,
-// whatever columns the scan reads. `Ok` means the schema is flat and every row group has one
-// checked chunk per column, so `check_column` can run on any column.
-pub fn check_file_shape(m : &FileMetaData) -> Result<u32, ParseError> {
+/// Refuse a file that no scan of milestone 1 can read, or whose metadata contradicts itself,
+/// whatever columns the scan reads. `Ok` means the schema is flat and every row group has one
+/// checked chunk per column, so `check_column` can run on any column.
+pub fn check_file_shape(m: &FileMetaData) -> Result<u32, ParseError> {
   if m.encrypted_columns {
     return refuse(0u64, "encrypted columns are not supported");
   }
   let _schema = check_schema_shape(m)?;
   let leaves = m.schema.len() - 1;
-  let mut g : i32 = 0;
+  let mut g: i32 = 0;
   while g < m.row_groups.len() {
     let rg = m.row_groups.get_ref(g);
     if rg.columns.len() != leaves {
       return Result<u32, ParseError>::Err(
-      malformed(rg.offset, "a row group does not have one column chunk per column")
+        malformed(rg.offset, "a row group does not have one column chunk per column")
       );
     }
-    let mut c : i32 = 0;
+    let mut c: i32 = 0;
     while c < leaves {
       let _chunk = check_chunk_shape(rg.columns.get_ref(c), m.schema.get_ref(c + 1))?;
       c += 1;
@@ -200,7 +200,7 @@ pub fn check_file_shape(m : &FileMetaData) -> Result<u32, ParseError> {
 // One leaf of the schema: a required or optional INT32, INT64, FLOAT, DOUBLE or BOOLEAN column
 // with no logical type. A leaf of a flat schema has a maximum definition level of 0 when
 // required and 1 when optional.
-fn check_leaf(e : &SchemaElement) -> Result<u32, ParseError> {
+fn check_leaf(e: &SchemaElement) -> Result<u32, ParseError> {
   let rep = match e.repetition {
     Option<i32>::Some(rep) => {
       rep
@@ -244,14 +244,14 @@ fn check_leaf(e : &SchemaElement) -> Result<u32, ParseError> {
 // writes no levels, but writers still list one), and dictionary indexes, by either of their
 // names (PLAIN_DICTIONARY, RLE_DICTIONARY). A page whose definition levels are BIT_PACKED is
 // refused when it is walked (src/file/pages.vx).
-const READ_ENCODINGS : u32 = 285u32;
+const READ_ENCODINGS: u32 = 285u32;
 
 // Dictionary pages, by either encoding name.
-const DICTIONARY_ENCODINGS : u32 = 260u32;
+const DICTIONARY_ENCODINGS: u32 = 260u32;
 
-// True when chunk metadata `m` says its chunk has a dictionary page: a dictionary_page_offset,
-// or a dictionary encoding among its encodings.
-pub fn chunk_has_dictionary(m : &ColumnMetaData) -> bool {
+/// True when chunk metadata `m` says its chunk has a dictionary page: a dictionary_page_offset,
+/// or a dictionary encoding among its encodings.
+pub fn chunk_has_dictionary(m: &ColumnMetaData) -> bool {
   let offset = match m.dictionary_page_offset {
     Option<i64>::Some(_d) => {
       true
@@ -264,7 +264,7 @@ pub fn chunk_has_dictionary(m : &ColumnMetaData) -> bool {
 }
 
 // One column chunk: in this file, uncompressed, and with only the encodings Vinyl reads.
-fn check_chunk_reads(c : &ColumnChunk) -> Result<u32, ParseError> {
+fn check_chunk_reads(c: &ColumnChunk) -> Result<u32, ParseError> {
   if c.has_file_path {
     return refuse(c.offset, "a column chunk stored in another file is not supported");
   }
@@ -278,13 +278,13 @@ fn check_chunk_reads(c : &ColumnChunk) -> Result<u32, ParseError> {
   return Result<u32, ParseError>::Ok(0u32);
 }
 
-// Refuse column `column` (0 for the first leaf) unless milestone 1 reads it: its schema leaf,
-// then its chunk in each row group. Call it only after `check_file_shape` accepted the file.
-pub fn check_column(m : &FileMetaData, column : i32) -> Result<u32, ParseError> {
+/// Refuse column `column` (0 for the first leaf) unless milestone 1 reads it: its schema leaf,
+/// then its chunk in each row group. Call it only after `check_file_shape` accepted the file.
+pub fn check_column(m: &FileMetaData, column: i32) -> Result<u32, ParseError> {
   let leaves = m.schema.len() - 1;
   assert(column >= 0 && column < leaves, "check_column: no such column");
   let _leaf = check_leaf(m.schema.get_ref(column + 1))?;
-  let mut g : i32 = 0;
+  let mut g: i32 = 0;
   while g < m.row_groups.len() {
     let _chunk = check_chunk_reads(m.row_groups.get_ref(g).columns.get_ref(column))?;
     g += 1;
@@ -292,12 +292,12 @@ pub fn check_column(m : &FileMetaData, column : i32) -> Result<u32, ParseError> 
   return Result<u32, ParseError>::Ok(0u32);
 }
 
-// Refuse a file unless milestone 1 reads every column of it. `Ok` means every column chunk is
-// one milestone 1 reads; each page header still goes through `check_page`.
-pub fn check_file(m : &FileMetaData) -> Result<u32, ParseError> {
+/// Refuse a file unless milestone 1 reads every column of it. `Ok` means every column chunk is
+/// one milestone 1 reads; each page header still goes through `check_page`.
+pub fn check_file(m: &FileMetaData) -> Result<u32, ParseError> {
   let _shape = check_file_shape(m)?;
   let leaves = m.schema.len() - 1;
-  let mut c : i32 = 0;
+  let mut c: i32 = 0;
   while c < leaves {
     let _column = check_column(m, c)?;
     c += 1;
@@ -305,10 +305,10 @@ pub fn check_file(m : &FileMetaData) -> Result<u32, ParseError> {
   return Result<u32, ParseError>::Ok(0u32);
 }
 
-// Refuse a page that Vinyl cannot read: anything but a dictionary page or a V1 data page of
-// PLAIN values or dictionary indexes. The page walk checks a dictionary page's own header
-// (src/file/pages.vx). `offset` is the page header's file offset.
-pub fn check_page(h : &PageHeader, offset : u64) -> Result<u32, ParseError> {
+/// Refuse a page that Vinyl cannot read: anything but a dictionary page or a V1 data page of
+/// PLAIN values or dictionary indexes. The page walk checks a dictionary page's own header
+/// (src/file/pages.vx). `offset` is the page header's file offset.
+pub fn check_page(h: &PageHeader, offset: u64) -> Result<u32, ParseError> {
   if h.page_type == PAGE_DATA_V2 {
     return refuse(offset, "data page V2 needs milestone 2");
   }

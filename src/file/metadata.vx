@@ -24,98 +24,99 @@ import vinyl::file::thrift;
 import vinyl::file::footer;
 
 // `Type`, the physical type.
-const TYPE_BOOLEAN : i32 = 0;
-const TYPE_INT32 : i32 = 1;
-const TYPE_INT64 : i32 = 2;
-const TYPE_INT96 : i32 = 3;
-const TYPE_FLOAT : i32 = 4;
-const TYPE_DOUBLE : i32 = 5;
-const TYPE_BYTE_ARRAY : i32 = 6;
-const TYPE_FIXED_LEN_BYTE_ARRAY : i32 = 7;
+const TYPE_BOOLEAN: i32 = 0;
+const TYPE_INT32: i32 = 1;
+const TYPE_INT64: i32 = 2;
+const TYPE_INT96: i32 = 3;
+const TYPE_FLOAT: i32 = 4;
+const TYPE_DOUBLE: i32 = 5;
+const TYPE_BYTE_ARRAY: i32 = 6;
+const TYPE_FIXED_LEN_BYTE_ARRAY: i32 = 7;
 
 // `FieldRepetitionType`.
-const REPETITION_REQUIRED : i32 = 0;
-const REPETITION_OPTIONAL : i32 = 1;
-const REPETITION_REPEATED : i32 = 2;
+const REPETITION_REQUIRED: i32 = 0;
+const REPETITION_OPTIONAL: i32 = 1;
+const REPETITION_REPEATED: i32 = 2;
 
 // `CompressionCodec`.
-const CODEC_UNCOMPRESSED : i32 = 0;
-const CODEC_SNAPPY : i32 = 1;
-const CODEC_GZIP : i32 = 2;
-const CODEC_LZO : i32 = 3;
-const CODEC_BROTLI : i32 = 4;
-const CODEC_LZ4 : i32 = 5;
-const CODEC_ZSTD : i32 = 6;
-const CODEC_LZ4_RAW : i32 = 7;
+const CODEC_UNCOMPRESSED: i32 = 0;
+const CODEC_SNAPPY: i32 = 1;
+const CODEC_GZIP: i32 = 2;
+const CODEC_LZO: i32 = 3;
+const CODEC_BROTLI: i32 = 4;
+const CODEC_LZ4: i32 = 5;
+const CODEC_ZSTD: i32 = 6;
+const CODEC_LZ4_RAW: i32 = 7;
 
 // `PageType`.
-const PAGE_DATA : i32 = 0;
-const PAGE_INDEX : i32 = 1;
-const PAGE_DICTIONARY : i32 = 2;
-const PAGE_DATA_V2 : i32 = 3;
+const PAGE_DATA: i32 = 0;
+const PAGE_INDEX: i32 = 1;
+const PAGE_DICTIONARY: i32 = 2;
+const PAGE_DATA_V2: i32 = 3;
 
 // `Encoding`. 1 is unused.
-const ENCODING_PLAIN : i32 = 0;
-const ENCODING_PLAIN_DICTIONARY : i32 = 2;
-const ENCODING_RLE : i32 = 3;
-const ENCODING_BIT_PACKED : i32 = 4;
-const ENCODING_DELTA_BINARY_PACKED : i32 = 5;
-const ENCODING_DELTA_LENGTH_BYTE_ARRAY : i32 = 6;
-const ENCODING_DELTA_BYTE_ARRAY : i32 = 7;
-const ENCODING_RLE_DICTIONARY : i32 = 8;
-const ENCODING_BYTE_STREAM_SPLIT : i32 = 9;
-const ENCODING_ALP : i32 = 10;
+const ENCODING_PLAIN: i32 = 0;
+const ENCODING_PLAIN_DICTIONARY: i32 = 2;
+const ENCODING_RLE: i32 = 3;
+const ENCODING_BIT_PACKED: i32 = 4;
+const ENCODING_DELTA_BINARY_PACKED: i32 = 5;
+const ENCODING_DELTA_LENGTH_BYTE_ARRAY: i32 = 6;
+const ENCODING_DELTA_BYTE_ARRAY: i32 = 7;
+const ENCODING_RLE_DICTIONARY: i32 = 8;
+const ENCODING_BYTE_STREAM_SPLIT: i32 = 9;
+const ENCODING_ALP: i32 = 10;
 
 // One element of the flattened schema: a group (with `num_children`) or a leaf column (with
 // `physical_type`). The first element is the root.
 struct SchemaElement {
-  name : ByteReader,
-  physical_type : Option<i32>,
-  type_length : Option<i32>,
-  repetition : Option<i32>,
-  num_children : Option<i32>,
-  converted_type : Option<i32>,
+  name: ByteReader,
+  physical_type: Option<i32>,
+  type_length: Option<i32>,
+  repetition: Option<i32>,
+  num_children: Option<i32>,
+  converted_type: Option<i32>,
   // The field id of the `LogicalType` union's one field (1 STRING, 5 DECIMAL, 8 TIMESTAMP and
   // so on), or 0 when the element has no logical type. The union's value is not read.
-  logical_type : i32,
+  logical_type: i32,
   // The file offset of the element, for errors about it.
-  offset : u64,
+  offset: u64,
 }
 
 impl Copy for SchemaElement {}
 
 // The bit of `encodings` for an encoding id that has no bit of its own: 31 or more, or negative.
-const ENCODING_OTHER_BIT : u32 = 0x8000_0000u32;
+const ENCODING_OTHER_BIT: u32 = 0x8000_0000u32;
 
 // `ColumnMetaData`: where a column chunk's pages are and how they are written.
 struct ColumnMetaData {
-  physical_type : i32,
+  physical_type: i32,
   // The encodings the chunk uses, as a set: bit `e` for encoding `e` below 31, and
   // `ENCODING_OTHER_BIT` for any other id. Each page names its own encoding as well.
-  encodings : u32,
+  encodings: u32,
   // `path_in_schema`: `path_len` strings, written back to back as in the list. `path_part`
   // reads one. Not copied, like every binary value.
-  path : ByteReader,
-  path_len : u32,
-  codec : i32,
-  num_values : i64,
-  total_uncompressed_size : i64,
-  total_compressed_size : i64,
-  data_page_offset : i64,
-  dictionary_page_offset : Option<i64>,
+  path: ByteReader,
+  path_len: u32,
+  codec: i32,
+  num_values: i64,
+  total_uncompressed_size: i64,
+  total_compressed_size: i64,
+  data_page_offset: i64,
+  dictionary_page_offset: Option<i64>,
 }
 
 impl Copy for ColumnMetaData {}
 
 impl ColumnMetaData {
-  pub fn has_encoding(self : &ColumnMetaData, e : i32) -> bool {
+  /// True when the chunk lists encoding `e` among its encodings.
+  pub fn has_encoding(self: &ColumnMetaData, e: i32) -> bool {
     return (self.encodings & encoding_bit(e)) != 0u32;
   }
 
-  // Part `k` of the path, or an empty reader when `k >= path_len`.
-  pub fn path_part(self : &ColumnMetaData, k : u32) -> ByteReader {
+  /// Part `k` of the path, or an empty reader when `k >= path_len`.
+  pub fn path_part(self: &ColumnMetaData, k: u32) -> ByteReader {
     let mut r = compact_reader(self.path);
-    let mut i : u32 = 0u32;
+    let mut i: u32 = 0u32;
     while i < k {
       let _skipped = r.read_binary();
       i += 1u32;
@@ -124,7 +125,7 @@ impl ColumnMetaData {
   }
 }
 
-fn encoding_bit(e : i32) -> u32 {
+fn encoding_bit(e: i32) -> u32 {
   if e < 0 || e > 30 {
     return ENCODING_OTHER_BIT;
   }
@@ -133,38 +134,38 @@ fn encoding_bit(e : i32) -> u32 {
 
 // `ColumnChunk`: one column of one row group.
 struct ColumnChunk {
-  meta_data : Option<ColumnMetaData>,
+  meta_data: Option<ColumnMetaData>,
   // `file_path` is present: the chunk is stored in another file.
-  has_file_path : bool,
+  has_file_path: bool,
   // `crypto_metadata` or `encrypted_column_metadata` is present: the chunk is encrypted.
-  encrypted : bool,
-  offset : u64,
+  encrypted: bool,
+  offset: u64,
 }
 
 impl Copy for ColumnChunk {}
 
 struct RowGroup {
-  columns : Vec<ColumnChunk>,
-  num_rows : i64,
-  offset : u64,
+  columns: Vec<ColumnChunk>,
+  num_rows: i64,
+  offset: u64,
 }
 
 struct FileMetaData {
-  version : i32,
-  schema : Vec<SchemaElement>,
-  num_rows : i64,
-  row_groups : Vec<RowGroup>,
+  version: i32,
+  schema: Vec<SchemaElement>,
+  num_rows: i64,
+  row_groups: Vec<RowGroup>,
   // `encryption_algorithm` is present: some columns are encrypted, and the footer may be
   // followed by a signature.
-  encrypted_columns : bool,
+  encrypted_columns: bool,
 }
 
 // `DataPageHeader`, the header of a V1 data page.
 struct DataPageHeader {
-  num_values : i32,
-  encoding : i32,
-  definition_level_encoding : i32,
-  repetition_level_encoding : i32,
+  num_values: i32,
+  encoding: i32,
+  definition_level_encoding: i32,
+  repetition_level_encoding: i32,
 }
 
 impl Copy for DataPageHeader {}
@@ -172,31 +173,31 @@ impl Copy for DataPageHeader {}
 // `DictionaryPageHeader`, the header of a dictionary page: its values and their encoding.
 // `is_sorted` is skipped.
 struct DictionaryPageHeader {
-  num_values : i32,
-  encoding : i32,
+  num_values: i32,
+  encoding: i32,
 }
 
 impl Copy for DictionaryPageHeader {}
 
 struct PageHeader {
-  page_type : i32,
-  uncompressed_page_size : i32,
-  compressed_page_size : i32,
-  data_page_header : Option<DataPageHeader>,
-  dictionary_page_header : Option<DictionaryPageHeader>,
+  page_type: i32,
+  uncompressed_page_size: i32,
+  compressed_page_size: i32,
+  data_page_header: Option<DataPageHeader>,
+  dictionary_page_header: Option<DictionaryPageHeader>,
   // The bytes the header takes; the page's data follows it.
-  header_len : u64,
+  header_len: u64,
 }
 
 impl Copy for PageHeader {}
 
-fn malformed(offset : u64, reason : *const i8) -> ParseError {
+fn malformed(offset: u64, reason: *const i8) -> ParseError {
   return parse_error(ErrorKind::Malformed, offset, reason);
 }
 
 // The size of the list in field `f`, after its header, when the field is a list of `elem`;
 // else a sticky error with `reason`, and 0. Every list we read is a required field.
-fn list_of(r : &mut CompactReader, f : FieldHeader, elem : u8, reason : *const i8) -> u32 {
+fn list_of(r: &mut CompactReader, f: FieldHeader, elem: u8, reason: *const i8) -> u32 {
   if !f.has_kind(T_LIST) {
     r.wrong_kind(f, true, reason);
     return 0u32;
@@ -214,7 +215,7 @@ fn list_of(r : &mut CompactReader, f : FieldHeader, elem : u8, reason : *const i
 
 // The value of an optional i32 field, or `None` (and the field skipped) when it has another
 // wire type.
-fn optional_i32(r : &mut CompactReader, f : FieldHeader) -> Option<i32> {
+fn optional_i32(r: &mut CompactReader, f: FieldHeader) -> Option<i32> {
   if !f.has_kind(T_I32) {
     r.wrong_kind(f, false, "unused");
     return Option<i32>::None();
@@ -223,7 +224,7 @@ fn optional_i32(r : &mut CompactReader, f : FieldHeader) -> Option<i32> {
 }
 
 // The value of a required i32 field, or 0 and a sticky error with `reason`.
-fn required_i32(r : &mut CompactReader, f : FieldHeader, reason : *const i8) -> i32 {
+fn required_i32(r: &mut CompactReader, f: FieldHeader, reason: *const i8) -> i32 {
   if !f.has_kind(T_I32) {
     r.wrong_kind(f, true, reason);
     return 0;
@@ -231,7 +232,7 @@ fn required_i32(r : &mut CompactReader, f : FieldHeader, reason : *const i8) -> 
   return r.read_i32();
 }
 
-fn required_i64(r : &mut CompactReader, f : FieldHeader, reason : *const i8) -> i64 {
+fn required_i64(r: &mut CompactReader, f: FieldHeader, reason: *const i8) -> i64 {
   if !f.has_kind(T_I64) {
     r.wrong_kind(f, true, reason);
     return 0i64;
@@ -241,10 +242,10 @@ fn required_i64(r : &mut CompactReader, f : FieldHeader, reason : *const i8) -> 
 
 // The field id of a union's one field. The union is read as a struct and its fields are
 // skipped. An empty union reads as 0; more than one field is an error.
-fn union_field(r : &mut CompactReader, at : u64, reason : *const i8) -> i32 {
+fn union_field(r: &mut CompactReader, at: u64, reason: *const i8) -> i32 {
   let saved = r.begin_struct();
-  let mut id : i32 = 0;
-  let mut count : i32 = 0;
+  let mut id: i32 = 0;
+  let mut count: i32 = 0;
   loop {
     let f = r.field_header();
     if f.is_stop() {
@@ -262,7 +263,7 @@ fn union_field(r : &mut CompactReader, at : u64, reason : *const i8) -> i32 {
   return id;
 }
 
-fn schema_element(r : &mut CompactReader) -> SchemaElement {
+fn schema_element(r: &mut CompactReader) -> SchemaElement {
   let at = r.file_offset();
   let saved = r.begin_struct();
   let mut has_name = false;
@@ -272,7 +273,7 @@ fn schema_element(r : &mut CompactReader) -> SchemaElement {
   let mut repetition = Option<i32>::None();
   let mut num_children = Option<i32>::None();
   let mut converted_type = Option<i32>::None();
-  let mut logical_type : i32 = 0;
+  let mut logical_type: i32 = 0;
   loop {
     let f = r.field_header();
     if f.is_stop() {
@@ -318,9 +319,9 @@ fn schema_element(r : &mut CompactReader) -> SchemaElement {
 
 // type, encodings, path_in_schema, codec, num_values, total_uncompressed_size,
 // total_compressed_size and data_page_offset.
-const REQUIRED_COLUMN_META_DATA : u64 = 766u64;
+const REQUIRED_COLUMN_META_DATA: u64 = 766u64;
 
-fn column_meta_data_missing(id : i32) -> *const i8 {
+fn column_meta_data_missing(id: i32) -> *const i8 {
   if id == 1 {
     return "ColumnMetaData.type is missing";
   }
@@ -345,19 +346,19 @@ fn column_meta_data_missing(id : i32) -> *const i8 {
   return "ColumnMetaData.data_page_offset is missing";
 }
 
-fn column_meta_data(r : &mut CompactReader) -> ColumnMetaData {
+fn column_meta_data(r: &mut CompactReader) -> ColumnMetaData {
   let at = r.file_offset();
   let saved = r.begin_struct();
-  let mut seen : u64 = 0u64;
-  let mut physical_type : i32 = 0;
-  let mut encodings : u32 = 0u32;
+  let mut seen: u64 = 0u64;
+  let mut physical_type: i32 = 0;
+  let mut encodings: u32 = 0u32;
   let mut path = r.empty_binary();
-  let mut path_len : u32 = 0u32;
-  let mut codec : i32 = 0;
-  let mut num_values : i64 = 0i64;
-  let mut total_uncompressed_size : i64 = 0i64;
-  let mut total_compressed_size : i64 = 0i64;
-  let mut data_page_offset : i64 = 0i64;
+  let mut path_len: u32 = 0u32;
+  let mut codec: i32 = 0;
+  let mut num_values: i64 = 0i64;
+  let mut total_uncompressed_size: i64 = 0i64;
+  let mut total_compressed_size: i64 = 0i64;
+  let mut data_page_offset: i64 = 0i64;
   let mut dictionary_page_offset = Option<i64>::None();
   loop {
     let f = r.field_header();
@@ -369,7 +370,7 @@ fn column_meta_data(r : &mut CompactReader) -> ColumnMetaData {
     } else if f.id == 2 {
       let n = list_of(r, f, T_I32, "ColumnMetaData.encodings is not a list of i32");
       encodings = 0u32;
-      let mut i : u32 = 0u32;
+      let mut i: u32 = 0u32;
       while i < n && !r.failed() {
         encodings = encodings | encoding_bit(r.read_i32());
         i += 1u32;
@@ -378,7 +379,7 @@ fn column_meta_data(r : &mut CompactReader) -> ColumnMetaData {
       let n = list_of(r, f, T_BINARY, "ColumnMetaData.path_in_schema is not a list of strings");
       let mut parts = r.bytes_here();
       let start = r.file_offset();
-      let mut i : u32 = 0u32;
+      let mut i: u32 = 0u32;
       while i < n && !r.failed() {
         let _part = r.read_binary();
         i += 1u32;
@@ -420,7 +421,7 @@ fn column_meta_data(r : &mut CompactReader) -> ColumnMetaData {
   };
 }
 
-fn column_chunk(r : &mut CompactReader) -> ColumnChunk {
+fn column_chunk(r: &mut CompactReader) -> ColumnChunk {
   let at = r.file_offset();
   let saved = r.begin_struct();
   let mut meta_data = Option<ColumnMetaData>::None();
@@ -453,13 +454,13 @@ fn column_chunk(r : &mut CompactReader) -> ColumnChunk {
   };
 }
 
-fn row_group(r : &mut CompactReader) -> RowGroup {
+fn row_group(r: &mut CompactReader) -> RowGroup {
   let at = r.file_offset();
   let saved = r.begin_struct();
   let mut has_columns = false;
   let mut has_num_rows = false;
   let mut columns = Vec<ColumnChunk>::new();
-  let mut num_rows : i64 = 0i64;
+  let mut num_rows: i64 = 0i64;
   loop {
     let f = r.field_header();
     if f.is_stop() {
@@ -468,7 +469,7 @@ fn row_group(r : &mut CompactReader) -> RowGroup {
     if f.id == 1 {
       let n = list_of(r, f, T_STRUCT, "RowGroup.columns is not a list of structs");
       columns = Vec<ColumnChunk>::with_capacity(n as i32);
-      let mut i : u32 = 0u32;
+      let mut i: u32 = 0u32;
       while i < n && !r.failed() {
         columns.push(column_chunk(r));
         i += 1u32;
@@ -493,9 +494,9 @@ fn row_group(r : &mut CompactReader) -> RowGroup {
 }
 
 // version, schema, num_rows and row_groups.
-const REQUIRED_FILE_META_DATA : u64 = 30u64;
+const REQUIRED_FILE_META_DATA: u64 = 30u64;
 
-fn file_meta_data_missing(id : i32) -> *const i8 {
+fn file_meta_data_missing(id: i32) -> *const i8 {
   if id == 1 {
     return "FileMetaData.version is missing";
   }
@@ -511,17 +512,17 @@ fn file_meta_data_missing(id : i32) -> *const i8 {
 // The footer signature that may follow FileMetaData when its columns are encrypted and the
 // footer is not: a 12-byte nonce and a 16-byte tag (Parquet Modular Encryption, "Plaintext
 // footer mode").
-const FOOTER_SIGNATURE : u64 = 28u64;
+const FOOTER_SIGNATURE: u64 = 28u64;
 
-// Decode `FileMetaData` from `r`, which must hold exactly that struct. With encrypted columns
-// (`encryption_algorithm`), it may be followed by the 28-byte footer signature.
-pub fn decode_file_meta_data(r : &mut CompactReader) -> Result<FileMetaData, ParseError> {
+/// Decode `FileMetaData` from `r`, which must hold exactly that struct. With encrypted columns
+/// (`encryption_algorithm`), it may be followed by the 28-byte footer signature.
+pub fn decode_file_meta_data(r: &mut CompactReader) -> Result<FileMetaData, ParseError> {
   let at = r.file_offset();
   let saved = r.begin_struct();
-  let mut seen : u64 = 0u64;
-  let mut version : i32 = 0;
+  let mut seen: u64 = 0u64;
+  let mut version: i32 = 0;
   let mut schema = Vec<SchemaElement>::new();
-  let mut num_rows : i64 = 0i64;
+  let mut num_rows: i64 = 0i64;
   let mut row_groups = Vec<RowGroup>::new();
   let mut encrypted_columns = false;
   loop {
@@ -534,7 +535,7 @@ pub fn decode_file_meta_data(r : &mut CompactReader) -> Result<FileMetaData, Par
     } else if f.id == 2 {
       let n = list_of(r, f, T_STRUCT, "FileMetaData.schema is not a list of structs");
       schema = Vec<SchemaElement>::with_capacity(n as i32);
-      let mut i : u32 = 0u32;
+      let mut i: u32 = 0u32;
       while i < n && !r.failed() {
         schema.push(schema_element(r));
         i += 1u32;
@@ -544,7 +545,7 @@ pub fn decode_file_meta_data(r : &mut CompactReader) -> Result<FileMetaData, Par
     } else if f.id == 4 {
       let n = list_of(r, f, T_STRUCT, "FileMetaData.row_groups is not a list of structs");
       row_groups = Vec<RowGroup>::with_capacity(n as i32);
-      let mut i : u32 = 0u32;
+      let mut i: u32 = 0u32;
       while i < n && !r.failed() {
         row_groups.push(row_group(r));
         i += 1u32;
@@ -568,7 +569,7 @@ pub fn decode_file_meta_data(r : &mut CompactReader) -> Result<FileMetaData, Par
   let left = r.remaining();
   if left != 0 && !(encrypted_columns && left == FOOTER_SIGNATURE) {
     return Result<FileMetaData, ParseError>::Err(
-    malformed(r.file_offset(), "bytes follow FileMetaData in the footer")
+      malformed(r.file_offset(), "bytes follow FileMetaData in the footer")
     );
   }
   return Result<FileMetaData, ParseError>::Ok(FileMetaData {
@@ -577,23 +578,23 @@ pub fn decode_file_meta_data(r : &mut CompactReader) -> Result<FileMetaData, Par
   });
 }
 
-// Decode the `FileMetaData` of a footer. The result borrows the footer's bytes.
-pub fn read_file_meta_data(footer : &Footer) -> Result<FileMetaData, ParseError> {
+/// Decode the `FileMetaData` of a footer. The result borrows the footer's bytes.
+pub fn read_file_meta_data(footer: &Footer) -> Result<FileMetaData, ParseError> {
   let mut r = compact_reader(footer.reader());
   return decode_file_meta_data(&mut r);
 }
 
 // num_values, encoding, definition_level_encoding and repetition_level_encoding.
-const REQUIRED_DATA_PAGE_HEADER : u64 = 30u64;
+const REQUIRED_DATA_PAGE_HEADER: u64 = 30u64;
 
-fn data_page_header(r : &mut CompactReader) -> DataPageHeader {
+fn data_page_header(r: &mut CompactReader) -> DataPageHeader {
   let at = r.file_offset();
   let saved = r.begin_struct();
-  let mut seen : u64 = 0u64;
-  let mut num_values : i32 = 0;
-  let mut encoding : i32 = 0;
-  let mut definition_level_encoding : i32 = 0;
-  let mut repetition_level_encoding : i32 = 0;
+  let mut seen: u64 = 0u64;
+  let mut num_values: i32 = 0;
+  let mut encoding: i32 = 0;
+  let mut definition_level_encoding: i32 = 0;
+  let mut repetition_level_encoding: i32 = 0;
   loop {
     let f = r.field_header();
     if f.is_stop() {
@@ -632,14 +633,14 @@ fn data_page_header(r : &mut CompactReader) -> DataPageHeader {
 }
 
 // num_values and encoding.
-const REQUIRED_DICTIONARY_PAGE_HEADER : u64 = 6u64;
+const REQUIRED_DICTIONARY_PAGE_HEADER: u64 = 6u64;
 
-fn dictionary_page_header(r : &mut CompactReader) -> DictionaryPageHeader {
+fn dictionary_page_header(r: &mut CompactReader) -> DictionaryPageHeader {
   let at = r.file_offset();
   let saved = r.begin_struct();
-  let mut seen : u64 = 0u64;
-  let mut num_values : i32 = 0;
-  let mut encoding : i32 = 0;
+  let mut seen: u64 = 0u64;
+  let mut num_values: i32 = 0;
+  let mut encoding: i32 = 0;
   loop {
     let f = r.field_header();
     if f.is_stop() {
@@ -668,16 +669,16 @@ fn dictionary_page_header(r : &mut CompactReader) -> DictionaryPageHeader {
 }
 
 // type, uncompressed_page_size and compressed_page_size.
-const REQUIRED_PAGE_HEADER : u64 = 14u64;
+const REQUIRED_PAGE_HEADER: u64 = 14u64;
 
-// Decode the page header at the start of `r`. Its data follows it, `header_len` bytes on.
-pub fn decode_page_header(r : &mut CompactReader) -> Result<PageHeader, ParseError> {
+/// Decode the page header at the start of `r`. Its data follows it, `header_len` bytes on.
+pub fn decode_page_header(r: &mut CompactReader) -> Result<PageHeader, ParseError> {
   let at = r.file_offset();
   let saved = r.begin_struct();
-  let mut seen : u64 = 0u64;
-  let mut page_type : i32 = 0;
-  let mut uncompressed_page_size : i32 = 0;
-  let mut compressed_page_size : i32 = 0;
+  let mut seen: u64 = 0u64;
+  let mut page_type: i32 = 0;
+  let mut uncompressed_page_size: i32 = 0;
+  let mut compressed_page_size: i32 = 0;
   let mut data_page = Option<DataPageHeader>::None();
   let mut dictionary_page = Option<DictionaryPageHeader>::None();
   loop {
