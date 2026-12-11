@@ -179,6 +179,35 @@ corpus files `alltypes_dictionary.parquet`, `alltypes_plain.parquet` (Impala) an
 the CLI, and `column_chunk_key_value_metadata.parquet` (a dictionary page and no data page) is
 now in scope.
 
+## Decoding only the selected rows
+
+With a filter, each output column other than the filter column is decoded one of two ways,
+chunk by chunk (`gather_column` in src/exec/cpu.vx):
+
+- **Every row, then the selected ones:** `decode_spans`, then a gather at the selection.
+- **Only the selected rows:** `decode_rows` (src/file/pages.vx) gives one value for each
+  selected row, in order. It skips a page with no selected row. A PLAIN page is read only at its
+  selected values. An optional page's levels are read up to its last selected row, to find each
+  selected value's rank among the page's present values. A dictionary-encoded page's indexes are
+  read run by run up to it, and a bit-packed index only where a row wants it (`pick_indices`,
+  src/values/hybrid.vx).
+
+`CpuExecutor` chooses by the chunk's selectivity: only the selected rows when at most 1 row in
+4 is selected, or 1 in 2 in a chunk whose first data page holds dictionary indexes, except in a
+chunk of PLAIN BOOLEAN pages. The thresholds come from `benchmarks/selective_decode.vx`
+([BENCHMARKS.md](BENCHMARKS.md#decoding-only-the-selected-rows)), and also keep the selective
+decode within what `cost` counts (the comment of `SELECTIVE_RATIO`). `ForcedCpuExecutor
+{ decode: .. }` forces either way, for tests and benchmarks.
+
+The filter column is still decoded whole, as each of its values is compared, but a
+dictionary-encoded filter column compares each entry once (above).
+
+The tests: tests/vx/collect_reference.vx runs every reference query of every fixture in all
+three modes (chosen, every row, only the selected rows); tests/vx/decode.vx checks `decode_rows`
+against `decode_spans` gathered at 11 selections (every step from 1 to 4 at each phase, and none)
+of hand-built PLAIN, optional, dictionary and mixed chunks; tests/vx/hybrid.vx checks
+`pick_indices` at random ascending ranks, with nulls among them, at every bit width.
+
 ## Step 1: decode one chunk
 
 Input: a `ByteReader` over the chunk's bytes (`base` = the chunk's file offset), the chunk's

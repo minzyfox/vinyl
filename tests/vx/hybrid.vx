@@ -447,6 +447,58 @@ fn indices_round_trip(rng : &mut Rng) -> void {
   }
 }
 
+// `pick_indices` at random ranks, ascending with -1s (nulls) among them, gives the values that
+// `decode_values` gives at those ranks, at every width.
+fn picks_round_trip(rng : &mut Rng) -> void {
+  let mut width : u32 = 0u32;
+  while width <= 32u32 {
+    let mut trial : i32 = 0;
+    while trial < 40 {
+      let limit = if mask(width) + 1u64 < 0x8000_0000u64 { mask(width) + 1u64 } else { 0x8000_0000u64 };
+      let e = encode_random(rng, width, limit);
+      let b = unsafe { tensor_view_1d(e.bytes.as_mut_ptr() as *const u8, i64::from(e.bytes.len())) };
+      let mut ranks = Vec<i32>::new();
+      let mut i : i64 = 0i64;
+      while i < e.n {
+        let roll = rng.below(4u64);
+        if roll == 0u64 {
+          let _null = ranks.push(-1);
+        }
+        if roll >= 2u64 {
+          let _pushed = ranks.push(i as i32);
+        }
+        i += 1i64;
+      }
+      let mut out = Vec<i32>::new();
+      let mut k : i32 = 0;
+      while k < ranks.len() + 1 {
+        let _pushed = out.push(-7);
+        k += 1;
+      }
+      match pick_indices(&b, BASE, AT, e.len, e.n, width, &ranks, &mut out, 1) {
+        Result<i64, ParseError>::Ok(_n) => {}
+        Result<i64, ParseError>::Err(_e) => {
+          println!("width {} trial {}", width, trial);
+          panic("picking refused a valid stream");
+        }
+      }
+      check(out.get(0) == -7, "picking wrote before its first slot");
+      k = 0;
+      while k < ranks.len() {
+        let r = ranks.get(k);
+        let want : i64 = if r < 0 { 0i64 } else { i64::from(e.vals.get(r)) };
+        if i64::from(out.get(k + 1)) != want {
+          println!("width {} trial {} rank {}: {} != {}", width, trial, r, out.get(k + 1), want);
+          panic("a pick gave another value");
+        }
+        k += 1;
+      }
+      trial += 1;
+    }
+    width += 1u32;
+  }
+}
+
 fn main() -> i32 {
   check(bit_width(0u32) == 0u32 && bit_width(1u32) == 1u32 && bit_width(2u32) == 2u32, "bit_width of small values");
   check(bit_width(3u32) == 2u32 && bit_width(4u32) == 3u32 && bit_width(0xFFFF_FFFFu32) == 32u32, "bit_width");
@@ -456,6 +508,7 @@ fn main() -> i32 {
   values_round_trip(&mut rng);
   levels_round_trip(&mut rng);
   indices_round_trip(&mut rng);
+  picks_round_trip(&mut rng);
   refusals();
   println!("hybrid: ok");
   return 0;

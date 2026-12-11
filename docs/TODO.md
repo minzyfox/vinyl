@@ -616,10 +616,19 @@ Tracking issue: [#45][45].
 Basic projection and comparison filtering already ship in milestone 1.
 
 - [#92][92] Add row-group statistics pruning, column/offset indexes, and page pruning.
-- [#93][93] Evaluate dictionary predicates once per entry and decode selected rows where
-      beneficial. Compare prefiltering with full decoding across selectivities.
-      A4 ([#72][72]) evaluates the filter once per entry on the CPU; left: decoding only the
-      selected rows, and the comparison.
+- Done: Evaluate dictionary predicates once per entry and decode selected rows where
+      beneficial. Compare prefiltering with full decoding across selectivities. ([#93][93].)
+      A4 ([#72][72]) evaluates the filter once per entry. `decode_rows` (src/file/pages.vx)
+      decodes only the selected rows of an output column: pages with none are skipped, PLAIN
+      values are read at their rank, levels up to the last selected row, and dictionary indexes
+      run by run (`pick_indices`). `CpuExecutor` uses it for a chunk with at most 25% of its rows
+      selected, or 50% for dictionary indexes, from `benchmarks/selective_decode.vx` over
+      `scripts/generate-selective-file.py` (BENCHMARKS.md, "Decoding only the selected rows": the
+      two ways are equal at about 30% for PLAIN pages and 50 to 75% for dictionary indexes, and
+      the selective way halves the time of a dictionary column at 1% and below).
+      `ForcedCpuExecutor` forces either way; every reference query runs in all three modes, and
+      `decode_rows` and `pick_indices` have tests of their own. On the CPU only; the GPU reads
+      each output row by its own lane already.
 - [#94][94] Tune CPU scheduling across columns, row groups, and pages. Measure 1-to-N
       thread scaling and preserve bounded memory and output order.
 - [#95][95] Tune GPU page batching and overlap input with execution. Measure scheduling,

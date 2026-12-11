@@ -684,6 +684,7 @@ fn decodes_optional_chunks() -> void {
   got.get(5) == 0 && got.get(7) == 0, "an optional INT32 chunk's values, with 0 for each null");
   check(d.valid.get(0) == 1u8 && d.valid.get(1) == 0u8 && d.valid.get(3) == 1u8 && d.valid.get(4) == 0u8 &&
   d.valid.get(5) == 0u8 && d.valid.get(7) == 0u8, "an optional INT32 chunk's validity");
+  selected_rows_agree(&v, 8, true, "decode_rows of the optional PLAIN chunk");
   // The same column read as required is refused: its page is not the size of 5 values.
   check(fails(decode(&v, 8, TYPE_INT32), MALFORMED, CHUNK_BASE, 0, "a page's size is not the size of its values"),
   "an optional page read as required");
@@ -742,6 +743,65 @@ fn decodes_optional_chunks() -> void {
   let _e0 = push_optional(&mut extra, 5, 3, 2u32, &bytes2(0x03u8, 0x0Du8), &more);
   check(fails(values_or_error(decode_optional(&extra, 5, TYPE_INT32)), MALFORMED, CHUNK_BASE, 0,
   "a page's size is not the size of its values"), "more values than the levels count");
+}
+
+// `decode_rows` of chunk `v` (INT32, `n` rows) agrees with `decode_spans` gathered at the same
+// rows, value and validity, for each selection of the rows `i` with `i % step == phase`, steps 1
+// to 4, and for the empty selection.
+fn selected_rows_agree(v : &Vec<u8>, n : i64, nullable : bool, what : *const i8) -> void {
+  let r = unsafe { vec_reader(v, CHUNK_BASE) };
+  let spans = match pages_of(r, n, TYPE_INT32, nullable, CHUNK_COLUMN) {
+    Result<Vec<PageSpan>, ParseError>::Ok(s) => {
+      s
+    }
+    Result<Vec<PageSpan>, ParseError>::Err(_e) => {
+      panic("a chunk for decode_rows does not walk");
+    }
+  };
+  let bytes = unsafe { tensor_view_1d(r.as_ptr(), r.remaining() as i64) };
+  let whole = decode_spans(&bytes, CHUNK_BASE, &spans, n, TYPE_INT32, nullable);
+  let all_valid = whole.valid;
+  let all = ints(Result<ColumnValues, ParseError>::Ok(whole.values));
+  let mut step : i32 = 1;
+  while step <= 5 {
+    let mut phase : i32 = 0;
+    while phase < step {
+      let mut sel = Vec<i32>::new();
+      let mut i : i32 = 0;
+      // Step 5 selects nothing.
+      while step < 5 && i64::from(i) < n {
+        if i % step == phase {
+          let _pushed = sel.push(i);
+        }
+        i += 1;
+      }
+      let d = decode_rows(&bytes, CHUNK_BASE, &spans, TYPE_INT32, nullable, &sel);
+      let valid = d.valid;
+      let nulls = d.nulls;
+      let got = ints(Result<ColumnValues, ParseError>::Ok(d.values));
+      check(got.len() == sel.len(), what);
+      check(valid.len() == if nullable { sel.len() } else { 0 }, what);
+      let mut want_nulls : i32 = 0;
+      let mut k : i32 = 0;
+      while k < sel.len() {
+        let row = sel.get(k);
+        if got.get(k) != all.get(row) {
+          println!("step {} phase {} row {}: {} != {}", step, phase, row, got.get(k), all.get(row));
+          panic(what);
+        }
+        if nullable {
+          check(valid.get(k) == all_valid.get(row), what);
+          if all_valid.get(row) == 0u8 {
+            want_nulls += 1;
+          }
+        }
+        k += 1;
+      }
+      check(nulls == want_nulls, what);
+      phase += 1;
+    }
+    step += 1;
+  }
 }
 
 // Dictionary encoding (alpha step A4): a dictionary page, then pages of indexes, and PLAIN pages
@@ -806,6 +866,16 @@ fn decodes_dictionary_chunks() -> void {
   let oi = od2.indices;
   check(oi.get(0) == 1 && oi.get(1) == 0 && oi.get(2) == 0 && oi.get(3) == 2 && oi.get(4) == 0 && oi.get(7) == 0,
   "an optional dictionary chunk's indexes, with 0 for each null");
+
+  // Only the selected rows (docs/DECODE.md, "Decoding only the selected rows"), of the mixed
+  // chunk, the optional one, the run of width 0, and a chunk of PLAIN pages.
+  selected_rows_agree(&v, 10, false, "decode_rows of the mixed dictionary chunk");
+  selected_rows_agree(&o, 8, true, "decode_rows of the optional dictionary chunk");
+  selected_rows_agree(&runs, 100, false, "decode_rows of one run of width 0");
+  let mut plain3 = Vec<u8>::new();
+  push_page(&mut plain3, &words3(5u32, 6u32, 7u32));
+  push_page(&mut plain3, &words2(8u32, 9u32));
+  selected_rows_agree(&plain3, 5, false, "decode_rows of PLAIN pages");
 
   // Refusals. The dictionary page's header is at CHUNK_BASE, and the data page is page 1.
   let mut dict_len = Vec<u8>::new();

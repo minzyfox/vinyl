@@ -44,6 +44,51 @@ const CPU_MAX_VALUES : i64 = 0x7FFF_FFFF;
 
 struct CpuExecutor {}
 
+// How the CPU driver decodes an output column other than the filter column, chunk by chunk
+// (docs/DECODE.md, "Decoding only the selected rows"): `DECODE_AUTO` chooses, `DECODE_ALL`
+// decodes every row and gathers the selected ones, and `DECODE_SELECTED` decodes only the
+// selected rows. With no filter, every row is decoded.
+const DECODE_AUTO : i32 = 0;
+const DECODE_ALL : i32 = 1;
+const DECODE_SELECTED : i32 = 2;
+
+// The CPU driver with its decode chosen: for tests, which hold both ways to the same rows, and
+// for benchmarks. `CpuExecutor` is `ForcedCpuExecutor { decode: DECODE_AUTO }`. Its `cost` is
+// `CpuExecutor`'s, which counts what `DECODE_AUTO` holds.
+struct ForcedCpuExecutor {
+  decode : i32,
+}
+
+// `DECODE_AUTO` decodes only the selected rows of a chunk when at most 1 row in
+// `SELECTIVE_RATIO` is selected, or 1 in `SELECTIVE_RATIO_INDEXED` in a chunk whose first page
+// holds dictionary indexes. benchmarks/selective_decode.vx found the two ways equal at about 30%
+// of the rows for PLAIN pages and at 50 to 75% for dictionary indexes (docs/BENCHMARKS.md,
+// "Decoding only the selected rows").
+//
+// These ratios also keep the selective decode within what `cost` counts for the decode of every
+// row. For `S` selected rows of a chunk of `m`, with `w` bytes a decoded value, it holds `S w`
+// values, `S` validity bytes and up to `m` level bytes in an optional chunk (`n` = 1), and 4
+// bytes of rank and 4 of index for each selected row in a dictionary-encoded one (`d` = 1):
+// at most `S (w + n + 4 + 4 d) + n m`, against `m (w + n + 4 d)` counted. With `S <= m / 4` that
+// holds when `n + 4 <= 3 w + 12 d`, and with `S <= m / 2` when `n <= w`. A BOOLEAN value takes 1
+// byte, so a chunk of PLAIN BOOLEAN pages is always decoded whole: it is also the cheapest.
+const SELECTIVE_RATIO : i64 = 4;
+const SELECTIVE_RATIO_INDEXED : i64 = 2;
+
+// True when `decode` reads only the `selected` rows of a chunk of `rows` rows of type `t` whose
+// pages are `spans`.
+fn decodes_selected(decode : i32, selected : i32, rows : i64, t : i32, spans : &Vec<PageSpan>) -> bool {
+  if decode == DECODE_AUTO {
+    let indexed = spans.len() > 0 && is_indexed(spans.get_ref(0));
+    if t == TYPE_BOOLEAN && !indexed {
+      return false;
+    }
+    let ratio = if indexed { SELECTIVE_RATIO_INDEXED } else { SELECTIVE_RATIO };
+    return i64::from(selected) * ratio <= rows;
+  }
+  return decode == DECODE_SELECTED;
+}
+
 // The values of planned column `c` in row group `g`, one for each row, and which rows have one.
 fn decode_planned(work : &WorkList, file : &MappedFile, g : i32, c : i32) -> Result<Decoded, ParseError> {
   let plan = work.plan();
@@ -54,6 +99,19 @@ fn decode_planned(work : &WorkList, file : &MappedFile, g : i32, c : i32) -> Res
   let bytes = unsafe { tensor_view_1d(p, range.len as i64) };
   return Result<Decoded, ParseError>::Ok(
   decode_spans(&bytes, range.offset, work.spans(g, c), range.num_values, pc.physical_type, pc.nullable)
+  );
+}
+
+// Only the rows `sel` of planned column `c` in row group `g`, one value for each, in order.
+fn decode_selected(work : &WorkList, file : &MappedFile, g : i32, c : i32, sel : &Vec<i32>) -> Result<Decoded, ParseError> {
+  let plan = work.plan();
+  let range = plan.row_groups.get_ref(g).chunks.get(c);
+  let pc = plan.columns.get_ref(c);
+  // `file` outlives the view, which is dropped when this function returns.
+  let p = unsafe { file.range_ptr(range.offset, range.len) }?;
+  let bytes = unsafe { tensor_view_1d(p, range.len as i64) };
+  return Result<Decoded, ParseError>::Ok(
+  decode_rows(&bytes, range.offset, work.spans(g, c), pc.physical_type, pc.nullable, sel)
   );
 }
 
@@ -573,7 +631,7 @@ fn validity_of(nullable : bool, bits : Tensor<u8, [?]>, len : i32) -> Validity {
 // every row when `all`, straight into a tensor of `n` values, with its validity bitmap when the
 // column is optional. `n` is exact: step 1 counted the selected rows, and `plan` checked that
 // every chunk holds its row group's `num_rows`, which add up to the file's.
-fn gather_column(work : &WorkList, file : &MappedFile, c : i32, sels : &Vec<Vec<i32>>, all : bool, n : i64) -> Result<HostArray, ParseError> {
+fn gather_column(work : &WorkList, file : &MappedFile, c : i32, sels : &Vec<Vec<i32>>, all : bool, n : i64, decode : i32) -> Result<HostArray, ParseError> {
   let plan = work.plan();
   if n > CPU_MAX_VALUES {
     return Result<HostArray, ParseError>::Err(too_many(plan, 0, c));
@@ -601,26 +659,36 @@ fn gather_column(work : &WorkList, file : &MappedFile, c : i32, sels : &Vec<Vec<
   let mut at : i32 = 0;
   let mut g : i32 = 0;
   while g < plan.row_groups.len() {
-    let sel = if all { &none } else { sels.get_ref(g) };
-    let decoded = decode_planned(work, file, g, c)?;
+    let mut sel = if all { &none } else { sels.get_ref(g) };
+    let mut every = all;
+    let decoded = if !all && decodes_selected(decode, sel.len(), plan.row_groups.get_ref(g).num_rows, t, work.spans(g, c)) {
+      // The values come one for each selected row, in order: place them all.
+      every = true;
+      decode_selected(work, file, g, c, sels.get_ref(g))?
+    } else {
+      decode_planned(work, file, g, c)?
+    };
+    if every {
+      sel = &none;
+    }
     if nullable {
-      let _placed = place_bits(&mut valid_bits, len, at, &decoded.valid, sel, all);
+      let _placed = place_bits(&mut valid_bits, len, at, &decoded.valid, sel, every);
     }
     match decoded.values {
       ColumnValues::Int32(v) => {
-        at = place(&mut ints, len, at, &v, sel, all);
+        at = place(&mut ints, len, at, &v, sel, every);
       }
       ColumnValues::Int64(v) => {
-        at = place(&mut longs, len, at, &v, sel, all);
+        at = place(&mut longs, len, at, &v, sel, every);
       }
       ColumnValues::Float32Bits(v) => {
-        at = place(&mut floats, len, at, &v, sel, all);
+        at = place(&mut floats, len, at, &v, sel, every);
       }
       ColumnValues::Float64Bits(v) => {
-        at = place(&mut doubles, len, at, &v, sel, all);
+        at = place(&mut doubles, len, at, &v, sel, every);
       }
       ColumnValues::Boolean(v) => {
-        at = place_bits(&mut bits, len, at, &v, sel, all);
+        at = place_bits(&mut bits, len, at, &v, sel, every);
       }
     }
     g += 1;
@@ -677,6 +745,48 @@ fn copy_string(s : &String) -> String {
   let mut out = String::new();
   out.push_str(s);
   return out;
+}
+
+// Steps 1 and 2 of the driver, with output columns decoded as `decode` says.
+fn run_cpu(work : &WorkList, file : &MappedFile, decode : i32) -> Result<HostBatch, ParseError> {
+  let plan = work.plan();
+  let mut filtered = Filtered {
+    sels: Vec<Vec<i32>>::new(), count: plan.num_rows, array: Option<HostArray>::None()
+  };
+  let mut all = true;
+  let mut filter_column : i32 = -1;
+  match plan.predicate {
+    Option<Predicate>::Some(p) => {
+      filtered = filter_rows(work, file, p, is_output(plan.columns.get_ref(p.column).role))?;
+      filter_column = p.column;
+      all = false;
+    }
+    Option<Predicate>::None() => {}
+  }
+  let mut names = Vec<String>::new();
+  let mut arrays = Vec<HostArray>::new();
+  let mut k : i32 = 0;
+  while k < plan.output.len() {
+    let c = plan.output.get(k);
+    let _named = names.push(copy_string(&plan.columns.get_ref(c).name));
+    if c == filter_column {
+      match filtered.array.take() {
+        Option<HostArray>::Some(a) => {
+          let _pushed = arrays.push(a);
+        }
+        Option<HostArray>::None() => {
+          panic("run: the filter column is output twice");
+        }
+      }
+    } else {
+      let a = gather_column(work, file, c, &filtered.sels, all, filtered.count, decode)?;
+      let _pushed = arrays.push(a);
+    }
+    k += 1;
+  }
+  return Result<HostBatch, ParseError>::Ok(HostBatch {
+    names: names, arrays: arrays, num_rows: filtered.count
+  });
 }
 
 impl Executor for CpuExecutor {
@@ -750,43 +860,23 @@ impl Executor for CpuExecutor {
   }
 
   fn run(self : &mut CpuExecutor, work : &WorkList, file : &MappedFile) -> Result<HostBatch, ParseError> {
-    let plan = work.plan();
-    let mut filtered = Filtered {
-      sels: Vec<Vec<i32>>::new(), count: plan.num_rows, array: Option<HostArray>::None()
-    };
-    let mut all = true;
-    let mut filter_column : i32 = -1;
-    match plan.predicate {
-      Option<Predicate>::Some(p) => {
-        filtered = filter_rows(work, file, p, is_output(plan.columns.get_ref(p.column).role))?;
-        filter_column = p.column;
-        all = false;
-      }
-      Option<Predicate>::None() => {}
-    }
-    let mut names = Vec<String>::new();
-    let mut arrays = Vec<HostArray>::new();
-    let mut k : i32 = 0;
-    while k < plan.output.len() {
-      let c = plan.output.get(k);
-      let _named = names.push(copy_string(&plan.columns.get_ref(c).name));
-      if c == filter_column {
-        match filtered.array.take() {
-          Option<HostArray>::Some(a) => {
-            let _pushed = arrays.push(a);
-          }
-          Option<HostArray>::None() => {
-            panic("run: the filter column is output twice");
-          }
-        }
-      } else {
-        let a = gather_column(work, file, c, &filtered.sels, all, filtered.count)?;
-        let _pushed = arrays.push(a);
-      }
-      k += 1;
-    }
-    return Result<HostBatch, ParseError>::Ok(HostBatch {
-      names: names, arrays: arrays, num_rows: filtered.count
-    });
+    return run_cpu(work, file, DECODE_AUTO);
+  }
+
+}
+
+impl Executor for ForcedCpuExecutor {
+  type Output = HostBatch;
+
+  fn engine(self : &ForcedCpuExecutor) -> Engine {
+    return Engine::Cpu;
+  }
+
+  fn cost(self : &ForcedCpuExecutor, plan : &ScanPlan, g0 : i32, g1 : i32) -> u64 {
+    return CpuExecutor {}.cost(plan, g0, g1);
+  }
+
+  fn run(self : &mut ForcedCpuExecutor, work : &WorkList, file : &MappedFile) -> Result<HostBatch, ParseError> {
+    return run_cpu(work, file, self.decode);
   }
 }

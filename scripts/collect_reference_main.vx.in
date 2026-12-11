@@ -31,8 +31,12 @@ fn open(files : &Files, path : *const i8) -> Scan {
   }
 }
 
-fn run(s : &mut Scan) -> HostBatch {
-  let mut cpu = CpuExecutor {};
+// Collect `s` on the CPU, with its output columns decoded as `decode` says: chosen, every row,
+// or only the selected rows (DECODE_AUTO, DECODE_ALL, DECODE_SELECTED in src/exec/cpu.vx).
+fn run(s : &mut Scan, decode : i32) -> HostBatch {
+  let mut cpu = ForcedCpuExecutor {
+    decode: decode
+  };
   match collect(s, &mut cpu) {
     Result<HostBatch, ParseError>::Ok(b) => {
       return b;
