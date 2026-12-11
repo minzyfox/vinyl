@@ -5,6 +5,7 @@
 // field id, checked against pyarrow. The test decodes the same files with
 // src/file/metadata.vx and checks every value. It prints "metadata_reference: ok".
 // (From scripts/metadata_reference_main.vx.in.)
+import core::panic;
 import core::ptr;
 import core::option;
 import core::result;
@@ -18,25 +19,26 @@ import vinyl::file::footer;
 import vinyl::file::thrift;
 import vinyl::file::metadata;
 
-fn check(ok : bool, what : *const i8) -> void {
+// Stop the program with `what` when `ok` is false, naming the line of the check that failed.
+fn check(ok: bool, what: *const i8, at: Caller) -> void {
   if !ok {
-    panic(what);
+    panic(what, at);
   }
 }
 
-fn text(s : *const i8) -> String {
+fn text(s: *const i8) -> String {
   return unsafe { String::from_c_str(s) };
 }
 
 // One decoded fixture, with the bytes of the whole file for its page headers. `meta` borrows
 // `footer`'s bytes.
 struct Fixture {
-  footer : Footer,
-  meta : FileMetaData,
-  data : Vec<u8>,
+  footer: Footer,
+  meta: FileMetaData,
+  data: Vec<u8>,
 }
 
-fn open(files : &Files, path : *const i8) -> LocalFile {
+fn open(files: &Files, path: *const i8) -> LocalFile {
   match open_local(files, &text(path)) {
     Result<LocalFile, ParseError>::Ok(f) => {
       return f;
@@ -47,7 +49,7 @@ fn open(files : &Files, path : *const i8) -> LocalFile {
   }
 }
 
-fn load(files : &Files, path : *const i8) -> Fixture {
+fn load(files: &Files, path: *const i8) -> Fixture {
   let mut file = open(files, path);
   let footer = match read_footer(&mut file) {
     Result<Footer, ParseError>::Ok(f) => {
@@ -79,7 +81,7 @@ fn load(files : &Files, path : *const i8) -> Fixture {
 }
 
 // The metadata of `path` frames but must not decode.
-fn decode_fails(files : &Files, path : *const i8) -> void {
+fn decode_fails(files: &Files, path: *const i8) -> void {
   let mut file = open(files, path);
   match read_footer(&mut file) {
     Result<Footer, ParseError>::Ok(footer) => {
@@ -100,9 +102,9 @@ fn decode_fails(files : &Files, path : *const i8) -> void {
 }
 
 // True when the bytes of `b` are the C string `s`.
-fn bytes_are(b : ByteReader, s : *const i8) -> bool {
+fn bytes_are(b: ByteReader, s: *const i8) -> bool {
   let mut r = b;
-  let mut i : u64 = 0u64;
+  let mut i: u64 = 0u64;
   loop {
     let c = unsafe { *add(s, i as usize) } as u8;
     if c == 0u8 {
@@ -123,9 +125,9 @@ fn bytes_are(b : ByteReader, s : *const i8) -> bool {
 }
 
 // True when the path parts of `m`, joined with ".", are `s`.
-fn path_is(m : &ColumnMetaData, s : *const i8) -> bool {
-  let mut i : u64 = 0u64;
-  let mut part : u32 = 0u32;
+fn path_is(m: &ColumnMetaData, s: *const i8) -> bool {
+  let mut i: u64 = 0u64;
+  let mut part: u32 = 0u32;
   while part < m.path_len {
     if part > 0u32 {
       if unsafe { *add(s, i as usize) } as u8 != 46u8 {
@@ -155,9 +157,9 @@ fn path_is(m : &ColumnMetaData, s : *const i8) -> bool {
 
 // True when the encodings of `m` are the set of decimal numbers in `s`, separated by spaces:
 // bit `e` for each encoding `e`, all below 31 in the fixtures.
-fn encodings_are(m : &ColumnMetaData, s : *const i8) -> bool {
-  let mut i : u64 = 0u64;
-  let mut want : u32 = 0u32;
+fn encodings_are(m: &ColumnMetaData, s: *const i8) -> bool {
+  let mut i: u64 = 0u64;
+  let mut want: u32 = 0u32;
   loop {
     let mut c = unsafe { *add(s, i as usize) } as u8;
     if c == 0u8 {
@@ -167,7 +169,7 @@ fn encodings_are(m : &ColumnMetaData, s : *const i8) -> bool {
       i += 1u64;
       continue;
     }
-    let mut n : i32 = 0;
+    let mut n: i32 = 0;
     while c >= 48u8 && c <= 57u8 {
       n = n * 10 + ((c - 48u8) as i32);
       i += 1u64;
@@ -178,7 +180,7 @@ fn encodings_are(m : &ColumnMetaData, s : *const i8) -> bool {
 }
 
 // `want` is -1 for an absent field.
-fn opt_is(o : Option<i32>, want : i32) -> bool {
+fn opt_is(o: Option<i32>, want: i32) -> bool {
   match o {
     Option<i32>::Some(v) => {
       return want >= 0 && v == want;
@@ -189,8 +191,8 @@ fn opt_is(o : Option<i32>, want : i32) -> bool {
   }
 }
 
-fn file_is(f : &Fixture, version : i32, num_rows : i64, schema : i32, row_groups : i32,
-encrypted : bool) -> void {
+fn file_is(f: &Fixture, version: i32, num_rows: i64, schema: i32, row_groups: i32,
+encrypted: bool) -> void {
   check(f.meta.version == version, "FileMetaData.version");
   check(f.meta.num_rows == num_rows, "FileMetaData.num_rows");
   check(f.meta.schema.len() == schema, "the number of schema elements");
@@ -198,8 +200,8 @@ encrypted : bool) -> void {
   check(f.meta.encrypted_columns == encrypted, "FileMetaData.encryption_algorithm");
 }
 
-fn element_is(f : &Fixture, k : i32, name : *const i8, physical_type : i32, type_length : i32,
-repetition : i32, num_children : i32, converted_type : i32, logical_type : i32) -> void {
+fn element_is(f: &Fixture, k: i32, name: *const i8, physical_type: i32, type_length: i32,
+repetition: i32, num_children: i32, converted_type: i32, logical_type: i32) -> void {
   let e = f.meta.schema.get_ref(k);
   check(bytes_are(e.name, name), "SchemaElement.name");
   check(opt_is(e.physical_type, physical_type), "SchemaElement.type");
@@ -210,15 +212,15 @@ repetition : i32, num_children : i32, converted_type : i32, logical_type : i32) 
   check(e.logical_type == logical_type, "SchemaElement.logicalType");
 }
 
-fn row_group_is(f : &Fixture, g : i32, num_rows : i64, columns : i32) -> void {
+fn row_group_is(f: &Fixture, g: i32, num_rows: i64, columns: i32) -> void {
   let rg = f.meta.row_groups.get_ref(g);
   check(rg.num_rows == num_rows, "RowGroup.num_rows");
   check(rg.columns.len() == columns, "the number of column chunks");
 }
 
-fn column_is(f : &Fixture, g : i32, c : i32, physical_type : i32, encodings : *const i8,
-path : *const i8, path_len : i32, codec : i32, num_values : i64, total_uncompressed_size : i64,
-total_compressed_size : i64, data_page_offset : i64, dictionary_page_offset : i64) -> void {
+fn column_is(f: &Fixture, g: i32, c: i32, physical_type: i32, encodings: *const i8,
+path: *const i8, path_len: i32, codec: i32, num_values: i64, total_uncompressed_size: i64,
+total_compressed_size: i64, data_page_offset: i64, dictionary_page_offset: i64) -> void {
   let cc = f.meta.row_groups.get_ref(g).columns.get_ref(c);
   check(!cc.has_file_path && !cc.encrypted, "a fixture column chunk is external or encrypted");
   match &cc.meta_data {
@@ -248,14 +250,14 @@ total_compressed_size : i64, data_page_offset : i64, dictionary_page_offset : i6
 
 // A page header and where it starts in the file.
 struct PageAt {
-  offset : u64,
-  header : PageHeader,
+  offset: u64,
+  header: PageHeader,
 }
 
 impl Copy for PageAt {}
 
 // The page headers of a column chunk, from its first page to its compressed size.
-fn pages_of(f : &Fixture, g : i32, c : i32) -> Vec<PageAt> {
+fn pages_of(f: &Fixture, g: i32, c: i32) -> Vec<PageAt> {
   let cc = f.meta.row_groups.get_ref(g).columns.get_ref(c);
   let mut out = Vec<PageAt>::new();
   match &cc.meta_data {
@@ -306,14 +308,14 @@ fn pages_of(f : &Fixture, g : i32, c : i32) -> Vec<PageAt> {
   return out;
 }
 
-fn pages_are(f : &Fixture, g : i32, c : i32, count : i32) -> void {
+fn pages_are(f: &Fixture, g: i32, c: i32, count: i32) -> void {
   check(pages_of(f, g, c).len() == count, "the number of pages in a column chunk");
 }
 
 // `num_values` and the encodings are -1 for a page with no data_page_header.
-fn page_is(f : &Fixture, g : i32, c : i32, k : i32, offset : u64, page_type : i32,
-uncompressed : i32, compressed : i32, header_len : u64, num_values : i32, encoding : i32,
-definition_level_encoding : i32, repetition_level_encoding : i32) -> void {
+fn page_is(f: &Fixture, g: i32, c: i32, k: i32, offset: u64, page_type: i32,
+uncompressed: i32, compressed: i32, header_len: u64, num_values: i32, encoding: i32,
+definition_level_encoding: i32, repetition_level_encoding: i32) -> void {
   let p = pages_of(f, g, c).get(k);
   check(p.offset == offset, "the offset of a page");
   check(p.header.page_type == page_type, "PageHeader.type");
@@ -334,7 +336,7 @@ definition_level_encoding : i32, repetition_level_encoding : i32) -> void {
 }
 
 // Page `k` of chunk (g, c) is a dictionary page with `num_values` values in `encoding`.
-fn dictionary_page_is(f : &Fixture, g : i32, c : i32, k : i32, num_values : i32, encoding : i32) -> void {
+fn dictionary_page_is(f: &Fixture, g: i32, c: i32, k: i32, num_values: i32, encoding: i32) -> void {
   let p = pages_of(f, g, c).get(k);
   match p.header.dictionary_page_header {
     Option<DictionaryPageHeader>::Some(d) => {
@@ -348,7 +350,7 @@ fn dictionary_page_is(f : &Fixture, g : i32, c : i32, k : i32, num_values : i32,
 }
 
 // empty.parquet
-fn fixture_0(files : &Files) -> void {
+fn fixture_0(files: &Files) -> void {
   let f = load(files, "fixtures/generated/empty.parquet");
   file_is(&f, 1, 0i64, 3, 1, false);
   element_is(&f, 0, "schema", -1, -1, 0, 2, -1, 0);
@@ -362,7 +364,7 @@ fn fixture_0(files : &Files) -> void {
 }
 
 // single.parquet
-fn fixture_1(files : &Files) -> void {
+fn fixture_1(files: &Files) -> void {
   let f = load(files, "fixtures/generated/single.parquet");
   file_is(&f, 1, 1i64, 3, 1, false);
   element_is(&f, 0, "schema", -1, -1, 0, 2, -1, 0);
@@ -378,7 +380,7 @@ fn fixture_1(files : &Files) -> void {
 }
 
 // edges.parquet
-fn fixture_2(files : &Files) -> void {
+fn fixture_2(files: &Files) -> void {
   let f = load(files, "fixtures/generated/edges.parquet");
   file_is(&f, 1, 36i64, 3, 1, false);
   element_is(&f, 0, "schema", -1, -1, 0, 2, -1, 0);
@@ -396,7 +398,7 @@ fn fixture_2(files : &Files) -> void {
 }
 
 // multi_page_groups.parquet
-fn fixture_3(files : &Files) -> void {
+fn fixture_3(files: &Files) -> void {
   let f = load(files, "fixtures/generated/multi_page_groups.parquet");
   file_is(&f, 1, 1025i64, 3, 4, false);
   element_is(&f, 0, "schema", -1, -1, 0, 2, -1, 0);
@@ -495,7 +497,7 @@ fn fixture_3(files : &Files) -> void {
 }
 
 // types.parquet
-fn fixture_4(files : &Files) -> void {
+fn fixture_4(files: &Files) -> void {
   let f = load(files, "fixtures/generated/types.parquet");
   file_is(&f, 1, 1025i64, 6, 4, false);
   element_is(&f, 0, "schema", -1, -1, 0, 5, -1, 0);
@@ -1071,7 +1073,7 @@ fn fixture_4(files : &Files) -> void {
 }
 
 // nullable.parquet
-fn fixture_5(files : &Files) -> void {
+fn fixture_5(files: &Files) -> void {
   let f = load(files, "fixtures/generated/nullable.parquet");
   file_is(&f, 1, 1025i64, 8, 4, false);
   element_is(&f, 0, "schema", -1, -1, 0, 7, -1, 0);
@@ -1739,7 +1741,7 @@ fn fixture_5(files : &Files) -> void {
 }
 
 // dictionary.parquet
-fn fixture_6(files : &Files) -> void {
+fn fixture_6(files: &Files) -> void {
   let f = load(files, "fixtures/generated/dictionary.parquet");
   file_is(&f, 2, 1025i64, 9, 4, false);
   element_is(&f, 0, "schema", -1, -1, 0, 8, -1, 0);
@@ -2710,7 +2712,7 @@ fn fixture_6(files : &Files) -> void {
 }
 
 // dictionary_v1.parquet
-fn fixture_7(files : &Files) -> void {
+fn fixture_7(files: &Files) -> void {
   let f = load(files, "fixtures/generated/dictionary_v1.parquet");
   file_is(&f, 1, 1025i64, 9, 4, false);
   element_is(&f, 0, "schema", -1, -1, 0, 8, -1, 0);
@@ -3681,7 +3683,7 @@ fn fixture_7(files : &Files) -> void {
 }
 
 // unsupported/snappy.parquet
-fn fixture_8(files : &Files) -> void {
+fn fixture_8(files: &Files) -> void {
   let f = load(files, "fixtures/generated/unsupported/snappy.parquet");
   file_is(&f, 1, 4i64, 3, 1, false);
   element_is(&f, 0, "schema", -1, -1, 0, 2, -1, 0);
@@ -3697,7 +3699,7 @@ fn fixture_8(files : &Files) -> void {
 }
 
 // unsupported/page_v2.parquet
-fn fixture_9(files : &Files) -> void {
+fn fixture_9(files: &Files) -> void {
   let f = load(files, "fixtures/generated/unsupported/page_v2.parquet");
   file_is(&f, 1, 4i64, 3, 1, false);
   element_is(&f, 0, "schema", -1, -1, 0, 2, -1, 0);
@@ -3713,7 +3715,7 @@ fn fixture_9(files : &Files) -> void {
 }
 
 // unsupported/mixed.parquet
-fn fixture_10(files : &Files) -> void {
+fn fixture_10(files: &Files) -> void {
   let f = load(files, "fixtures/generated/unsupported/mixed.parquet");
   file_is(&f, 1, 4i64, 6, 1, false);
   element_is(&f, 0, "schema", -1, -1, 0, 5, -1, 0);
@@ -3741,7 +3743,7 @@ fn fixture_10(files : &Files) -> void {
 }
 
 // unsupported/byte_array.parquet
-fn fixture_11(files : &Files) -> void {
+fn fixture_11(files: &Files) -> void {
   let f = load(files, "fixtures/generated/unsupported/byte_array.parquet");
   file_is(&f, 1, 2i64, 2, 1, false);
   element_is(&f, 0, "schema", -1, -1, 0, 1, -1, 0);
@@ -3753,7 +3755,7 @@ fn fixture_11(files : &Files) -> void {
 }
 
 // unsupported/nested_list.parquet
-fn fixture_12(files : &Files) -> void {
+fn fixture_12(files: &Files) -> void {
   let f = load(files, "fixtures/generated/unsupported/nested_list.parquet");
   file_is(&f, 1, 2i64, 4, 1, false);
   element_is(&f, 0, "schema", -1, -1, 0, 1, -1, 0);
@@ -3767,16 +3769,16 @@ fn fixture_12(files : &Files) -> void {
 }
 
 // malformed/zero_footer_length.parquet
-fn fixture_13(files : &Files) -> void {
+fn fixture_13(files: &Files) -> void {
   decode_fails(files, "fixtures/generated/malformed/zero_footer_length.parquet");
 }
 
 // malformed/truncated_metadata.parquet
-fn fixture_14(files : &Files) -> void {
+fn fixture_14(files: &Files) -> void {
   decode_fails(files, "fixtures/generated/malformed/truncated_metadata.parquet");
 }
 
-fn main(root : Root) -> i32 {
+fn main(root: Root) -> i32 {
   fixture_0(&root.files);
   fixture_1(&root.files);
   fixture_2(&root.files);

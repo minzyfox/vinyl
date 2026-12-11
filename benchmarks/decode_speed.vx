@@ -15,10 +15,10 @@ import vinyl::file::bytes;
 import vinyl::file::metadata;
 import vinyl::file::pages;
 
-const PAGES : i32 = 64;
-const PAGE_VALUES : i32 = 262144;
+const PAGES: i32 = 64;
+const PAGE_VALUES: i32 = 262144;
 
-fn push_varint(v : &mut Vec<u8>, value : u64) -> void {
+fn push_varint(v: &mut Vec<u8>, value: u64) -> void {
   let mut x = value;
   while x >= 128u64 {
     let _pushed = v.push(((x & 127u64) as u8) | 128u8);
@@ -27,20 +27,20 @@ fn push_varint(v : &mut Vec<u8>, value : u64) -> void {
   let _pushed = v.push(x as u8);
 }
 
-fn push_i32_field(v : &mut Vec<u8>, x : i32) -> void {
+fn push_i32_field(v: &mut Vec<u8>, x: i32) -> void {
   let _pushed = v.push(0x15u8);
   push_varint(v, ((x << 1) ^ (x >> 31)) as u32 as u64);
 }
 
-fn ms(t : Instant) -> u64 {
+fn ms(t: Instant) -> u64 {
   return t.elapsed().as_nanos() / 1000000u64;
 }
 
-fn median5(a : &mut Vec<u64>) -> u64 {
+fn median5(a: &mut Vec<u64>) -> u64 {
   // Sort 5 values in place.
-  let mut i : i32 = 0;
+  let mut i: i32 = 0;
   while i < 5 {
-    let mut j : i32 = i + 1;
+    let mut j: i32 = i + 1;
     while j < 5 {
       if a.get(j) < a.get(i) {
         let t = a.get(i);
@@ -55,9 +55,9 @@ fn median5(a : &mut Vec<u64>) -> u64 {
 }
 
 fn main() -> i32 {
-  let n : i64 = (PAGES as i64) * (PAGE_VALUES as i64);
+  let n: i64 = (PAGES as i64) * (PAGE_VALUES as i64);
   let mut chunk = Vec<u8>::new();
-  let mut p : i32 = 0;
+  let mut p: i32 = 0;
   while p < PAGES {
     let size = PAGE_VALUES * 4;
     push_i32_field(&mut chunk, 0);
@@ -70,7 +70,7 @@ fn main() -> i32 {
     push_i32_field(&mut chunk, 3);
     let _e1 = chunk.push(0u8);
     let _e2 = chunk.push(0u8);
-    let mut i : i32 = 0;
+    let mut i: i32 = 0;
     while i < size {
       let _b = chunk.push((i * 7) as u8);
       i += 1;
@@ -80,9 +80,9 @@ fn main() -> i32 {
 
   let mut decode_ms = Vec<u64>::new();
   let mut copy_ms = Vec<u64>::new();
-  let mut sum_decode : i64 = 0;
-  let mut sum_copy : i64 = 0;
-  let mut run : i32 = 0;
+  let mut sum_decode: i64 = 0;
+  let mut sum_copy: i64 = 0;
+  let mut run: i32 = 0;
   while run < 5 {
     let t1 = Instant::now();
     let r = decode_chunk(unsafe { vec_reader(&chunk, 0u64) }, n, TYPE_INT32, 0);

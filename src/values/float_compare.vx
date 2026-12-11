@@ -1,43 +1,69 @@
 // IEEE binary32 predicates over encoded bits. Integer operations preserve subnormal
 // comparisons on Metal. NaNs are unordered; +0 and -0 compare equal.
 // Returns -1, 0, 1 for ordered values, or 2 when either operand is NaN.
-fn f32_bits_cmp(a : u32, b : u32) on Topology::Any -> i32
+fn f32_bits_cmp(a: u32, b: u32) on Topology::Any -> i32
 ensures writes_only()
 {
   let am = a & 0x7FFF_FFFFu32;
   let bm = b & 0x7FFF_FFFFu32;
-  if am > 0x7F80_0000u32 || bm > 0x7F80_0000u32 { return 2; }
-  if a == b || (am == 0u32 && bm == 0u32) { return 0; }
+  if am > 0x7F80_0000u32 || bm > 0x7F80_0000u32 {
+    return 2;
+  }
+  if a == b || (am == 0u32 && bm == 0u32) {
+    return 0;
+  }
   let an = (a & 0x8000_0000u32) != 0u32;
   let bn = (b & 0x8000_0000u32) != 0u32;
   if an != bn {
-    if an { return -1; }
+    if an {
+      return -1;
+    }
     return 1;
   }
   if an {
-    if a > b { return -1; }
+    if a > b {
+      return -1;
+    }
     return 1;
   }
-  if a < b { return -1; }
+  if a < b {
+    return -1;
+  }
   return 1;
 }
 
-pub fn f32_bits_eq(a : u32, b : u32) on Topology::Any -> bool
+/// `a == b` for the FLOAT values with these bits, by IEEE 754 rules.
+pub fn f32_bits_eq(a: u32, b: u32) on Topology::Any -> bool
 ensures writes_only()
-{ return f32_bits_cmp(a, b) == 0; }
-pub fn f32_bits_ne(a : u32, b : u32) on Topology::Any -> bool
+{
+  return f32_bits_cmp(a, b) == 0;
+}
+/// `a != b` for the FLOAT values with these bits, by IEEE 754 rules.
+pub fn f32_bits_ne(a: u32, b: u32) on Topology::Any -> bool
 ensures writes_only()
-{ return f32_bits_cmp(a, b) != 0; }
-pub fn f32_bits_lt(a : u32, b : u32) on Topology::Any -> bool
+{
+  return f32_bits_cmp(a, b) != 0;
+}
+/// `a < b` for the FLOAT values with these bits, by IEEE 754 rules.
+pub fn f32_bits_lt(a: u32, b: u32) on Topology::Any -> bool
 ensures writes_only()
-{ return f32_bits_cmp(a, b) == -1; }
-pub fn f32_bits_le(a : u32, b : u32) on Topology::Any -> bool
+{
+  return f32_bits_cmp(a, b) == -1;
+}
+/// `a <= b` for the FLOAT values with these bits, by IEEE 754 rules.
+pub fn f32_bits_le(a: u32, b: u32) on Topology::Any -> bool
 ensures writes_only()
-{ return f32_bits_cmp(a, b) <= 0; }
-pub fn f32_bits_gt(a : u32, b : u32) on Topology::Any -> bool
+{
+  return f32_bits_cmp(a, b) <= 0;
+}
+/// `a > b` for the FLOAT values with these bits, by IEEE 754 rules.
+pub fn f32_bits_gt(a: u32, b: u32) on Topology::Any -> bool
 ensures writes_only()
-{ return f32_bits_cmp(a, b) == 1; }
-pub fn f32_bits_ge(a : u32, b : u32) on Topology::Any -> bool
+{
+  return f32_bits_cmp(a, b) == 1;
+}
+/// `a >= b` for the FLOAT values with these bits, by IEEE 754 rules.
+pub fn f32_bits_ge(a: u32, b: u32) on Topology::Any -> bool
 ensures writes_only()
 {
   let c = f32_bits_cmp(a, b);
@@ -46,43 +72,69 @@ ensures writes_only()
 
 // The same predicates for IEEE binary64, over the encoded bits of two DOUBLE values. Metal has no
 // `double`, so the GPU compares DOUBLE values only this way, and the CPU uses the same functions.
-fn f64_bits_cmp(a : u64, b : u64) on Topology::Any -> i32
+fn f64_bits_cmp(a: u64, b: u64) on Topology::Any -> i32
 ensures writes_only()
 {
   let am = a & 0x7FFF_FFFF_FFFF_FFFFu64;
   let bm = b & 0x7FFF_FFFF_FFFF_FFFFu64;
-  if am > 0x7FF0_0000_0000_0000u64 || bm > 0x7FF0_0000_0000_0000u64 { return 2; }
-  if a == b || (am == 0u64 && bm == 0u64) { return 0; }
+  if am > 0x7FF0_0000_0000_0000u64 || bm > 0x7FF0_0000_0000_0000u64 {
+    return 2;
+  }
+  if a == b || (am == 0u64 && bm == 0u64) {
+    return 0;
+  }
   let an = (a & 0x8000_0000_0000_0000u64) != 0u64;
   let bn = (b & 0x8000_0000_0000_0000u64) != 0u64;
   if an != bn {
-    if an { return -1; }
+    if an {
+      return -1;
+    }
     return 1;
   }
   if an {
-    if a > b { return -1; }
+    if a > b {
+      return -1;
+    }
     return 1;
   }
-  if a < b { return -1; }
+  if a < b {
+    return -1;
+  }
   return 1;
 }
 
-pub fn f64_bits_eq(a : u64, b : u64) on Topology::Any -> bool
+/// `a == b` for the DOUBLE values with these bits, by IEEE 754 rules.
+pub fn f64_bits_eq(a: u64, b: u64) on Topology::Any -> bool
 ensures writes_only()
-{ return f64_bits_cmp(a, b) == 0; }
-pub fn f64_bits_ne(a : u64, b : u64) on Topology::Any -> bool
+{
+  return f64_bits_cmp(a, b) == 0;
+}
+/// `a != b` for the DOUBLE values with these bits, by IEEE 754 rules.
+pub fn f64_bits_ne(a: u64, b: u64) on Topology::Any -> bool
 ensures writes_only()
-{ return f64_bits_cmp(a, b) != 0; }
-pub fn f64_bits_lt(a : u64, b : u64) on Topology::Any -> bool
+{
+  return f64_bits_cmp(a, b) != 0;
+}
+/// `a < b` for the DOUBLE values with these bits, by IEEE 754 rules.
+pub fn f64_bits_lt(a: u64, b: u64) on Topology::Any -> bool
 ensures writes_only()
-{ return f64_bits_cmp(a, b) == -1; }
-pub fn f64_bits_le(a : u64, b : u64) on Topology::Any -> bool
+{
+  return f64_bits_cmp(a, b) == -1;
+}
+/// `a <= b` for the DOUBLE values with these bits, by IEEE 754 rules.
+pub fn f64_bits_le(a: u64, b: u64) on Topology::Any -> bool
 ensures writes_only()
-{ return f64_bits_cmp(a, b) <= 0; }
-pub fn f64_bits_gt(a : u64, b : u64) on Topology::Any -> bool
+{
+  return f64_bits_cmp(a, b) <= 0;
+}
+/// `a > b` for the DOUBLE values with these bits, by IEEE 754 rules.
+pub fn f64_bits_gt(a: u64, b: u64) on Topology::Any -> bool
 ensures writes_only()
-{ return f64_bits_cmp(a, b) == 1; }
-pub fn f64_bits_ge(a : u64, b : u64) on Topology::Any -> bool
+{
+  return f64_bits_cmp(a, b) == 1;
+}
+/// `a >= b` for the DOUBLE values with these bits, by IEEE 754 rules.
+pub fn f64_bits_ge(a: u64, b: u64) on Topology::Any -> bool
 ensures writes_only()
 {
   let c = f64_bits_cmp(a, b);

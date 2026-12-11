@@ -1,0 +1,37 @@
+// Vectors of zeros, made safely.
+//
+// `Vec<T>::zeroed` is `unsafe`, as all-zero bytes are not a valid value of every type. They are
+// a valid value of every number type, so each function here wraps it for one number type, and
+// the rest of Vinyl needs no `unsafe` to make a vector of zeros. One allocation and one fill,
+// as `zeroed` makes it.
+import std::vec;
+
+/// `len` bytes of 0.
+pub fn zeroed_u8(len: i32) -> Vec<u8> {
+  // All-zero bytes are the `u8` 0.
+  return unsafe { Vec<u8>::zeroed(len) };
+}
+
+/// `len` values of 0.
+pub fn zeroed_i32(len: i32) -> Vec<i32> {
+  // All-zero bytes are the `i32` 0.
+  return unsafe { Vec<i32>::zeroed(len) };
+}
+
+/// `len` values of 0.
+pub fn zeroed_i64(len: i32) -> Vec<i64> {
+  // All-zero bytes are the `i64` 0.
+  return unsafe { Vec<i64>::zeroed(len) };
+}
+
+/// `len` values of 0.
+pub fn zeroed_u32(len: i32) -> Vec<u32> {
+  // All-zero bytes are the `u32` 0.
+  return unsafe { Vec<u32>::zeroed(len) };
+}
+
+/// `len` values of 0.
+pub fn zeroed_u64(len: i32) -> Vec<u64> {
+  // All-zero bytes are the `u64` 0.
+  return unsafe { Vec<u64>::zeroed(len) };
+}

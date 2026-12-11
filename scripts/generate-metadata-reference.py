@@ -245,7 +245,7 @@ def text(b):
 
 def render_fixture(i, name, ref):
     path = f'fixtures/generated/{name}'
-    lines = [f'// {name}', f'fn fixture_{i}(files : &Files) -> void {{']
+    lines = [f'// {name}', f'fn fixture_{i}(files: &Files) -> void {{']
     if ref is None:
         lines += [f'  decode_fails(files, "{path}");', '}', '']
         return lines
@@ -295,7 +295,7 @@ def render():
     ]
     for i, (name, ref) in enumerate(cases):
         lines += render_fixture(i, name, ref)
-    lines += ['fn main(root : Root) -> i32 {']
+    lines += ['fn main(root: Root) -> i32 {']
     lines += [f'  fixture_{i}(&root.files);' for i in range(len(cases))]
     lines += ['  println!("metadata_reference: ok");', '  return 0;', '}', '']
     return '\n'.join(lines)

@@ -6,65 +6,113 @@
 // them. `op_code` in src/scan.vx gives the code of a `CompareOp`.
 import vinyl::values::float_compare;
 
-const OP_EQ : i32 = 0;
-const OP_NE : i32 = 1;
-const OP_LT : i32 = 2;
-const OP_LE : i32 = 3;
-const OP_GT : i32 = 4;
-const OP_GE : i32 = 5;
+const OP_EQ: i32 = 0;
+const OP_NE: i32 = 1;
+const OP_LT: i32 = 2;
+const OP_LE: i32 = 3;
+const OP_GT: i32 = 4;
+const OP_GE: i32 = 5;
 
-// `v op c`, as signed 32-bit integers. An unknown code matches nothing.
-pub fn i32_matches(v : i32, op : i32, c : i32) on Topology::Any -> bool
+/// `v op c`, as signed 32-bit integers. An unknown code matches nothing.
+pub fn i32_matches(v: i32, op: i32, c: i32) on Topology::Any -> bool
 ensures writes_only()
 {
-  if op == OP_EQ { return v == c; }
-  if op == OP_NE { return v != c; }
-  if op == OP_LT { return v < c; }
-  if op == OP_LE { return v <= c; }
-  if op == OP_GT { return v > c; }
-  if op == OP_GE { return v >= c; }
+  if op == OP_EQ {
+    return v == c;
+  }
+  if op == OP_NE {
+    return v != c;
+  }
+  if op == OP_LT {
+    return v < c;
+  }
+  if op == OP_LE {
+    return v <= c;
+  }
+  if op == OP_GT {
+    return v > c;
+  }
+  if op == OP_GE {
+    return v >= c;
+  }
   return false;
 }
 
-// `bits op c` under IEEE rules, on the encoded bits of two FLOAT values (src/values/float_compare.vx):
-// a NaN is unordered, so only `!=` holds for it, and -0 equals +0. An unknown code matches
-// nothing.
-pub fn f32_bits_matches(bits : u32, op : i32, c : u32) on Topology::Any -> bool
+/// `bits op c` under IEEE rules, on the encoded bits of two FLOAT values (src/values/float_compare.vx):
+/// a NaN is unordered, so only `!=` holds for it, and -0 equals +0. An unknown code matches
+/// nothing.
+pub fn f32_bits_matches(bits: u32, op: i32, c: u32) on Topology::Any -> bool
 ensures writes_only()
 {
-  if op == OP_EQ { return f32_bits_eq(bits, c); }
-  if op == OP_NE { return f32_bits_ne(bits, c); }
-  if op == OP_LT { return f32_bits_lt(bits, c); }
-  if op == OP_LE { return f32_bits_le(bits, c); }
-  if op == OP_GT { return f32_bits_gt(bits, c); }
-  if op == OP_GE { return f32_bits_ge(bits, c); }
+  if op == OP_EQ {
+    return f32_bits_eq(bits, c);
+  }
+  if op == OP_NE {
+    return f32_bits_ne(bits, c);
+  }
+  if op == OP_LT {
+    return f32_bits_lt(bits, c);
+  }
+  if op == OP_LE {
+    return f32_bits_le(bits, c);
+  }
+  if op == OP_GT {
+    return f32_bits_gt(bits, c);
+  }
+  if op == OP_GE {
+    return f32_bits_ge(bits, c);
+  }
   return false;
 }
 
-// `v op c`, as signed 64-bit integers. An unknown code matches nothing.
-pub fn i64_matches(v : i64, op : i32, c : i64) on Topology::Any -> bool
+/// `v op c`, as signed 64-bit integers. An unknown code matches nothing.
+pub fn i64_matches(v: i64, op: i32, c: i64) on Topology::Any -> bool
 ensures writes_only()
 {
-  if op == OP_EQ { return v == c; }
-  if op == OP_NE { return v != c; }
-  if op == OP_LT { return v < c; }
-  if op == OP_LE { return v <= c; }
-  if op == OP_GT { return v > c; }
-  if op == OP_GE { return v >= c; }
+  if op == OP_EQ {
+    return v == c;
+  }
+  if op == OP_NE {
+    return v != c;
+  }
+  if op == OP_LT {
+    return v < c;
+  }
+  if op == OP_LE {
+    return v <= c;
+  }
+  if op == OP_GT {
+    return v > c;
+  }
+  if op == OP_GE {
+    return v >= c;
+  }
   return false;
 }
 
-// `bits op c` under IEEE rules, on the encoded bits of two DOUBLE values, as `f32_bits_matches`
-// does for FLOAT.
-pub fn f64_bits_matches(bits : u64, op : i32, c : u64) on Topology::Any -> bool
+/// `bits op c` under IEEE rules, on the encoded bits of two DOUBLE values, as `f32_bits_matches`
+/// does for FLOAT.
+pub fn f64_bits_matches(bits: u64, op: i32, c: u64) on Topology::Any -> bool
 ensures writes_only()
 {
-  if op == OP_EQ { return f64_bits_eq(bits, c); }
-  if op == OP_NE { return f64_bits_ne(bits, c); }
-  if op == OP_LT { return f64_bits_lt(bits, c); }
-  if op == OP_LE { return f64_bits_le(bits, c); }
-  if op == OP_GT { return f64_bits_gt(bits, c); }
-  if op == OP_GE { return f64_bits_ge(bits, c); }
+  if op == OP_EQ {
+    return f64_bits_eq(bits, c);
+  }
+  if op == OP_NE {
+    return f64_bits_ne(bits, c);
+  }
+  if op == OP_LT {
+    return f64_bits_lt(bits, c);
+  }
+  if op == OP_LE {
+    return f64_bits_le(bits, c);
+  }
+  if op == OP_GT {
+    return f64_bits_gt(bits, c);
+  }
+  if op == OP_GE {
+    return f64_bits_ge(bits, c);
+  }
   return false;
 }
 
@@ -81,41 +129,41 @@ ensures writes_only()
 // A value matches when its key lies in `[lo, lo + span]`, unless `invert`. An empty range is the
 // whole range, inverted.
 struct KeyRange {
-  lo : u32,
-  span : u32,
-  invert : bool,
+  lo: u32,
+  span: u32,
+  invert: bool,
 }
 
-// The key of an INT32 value: its bits with the sign flipped.
-pub fn i32_key(v : i32) on Topology::Any -> u32
+/// The key of an INT32 value: its bits with the sign flipped.
+pub fn i32_key(v: i32) on Topology::Any -> u32
 ensures writes_only()
 {
   return (v as u32) ^ 0x8000_0000u32;
 }
 
-// The key of a FLOAT value's bits: the sign bit flipped for a positive value, every bit for a
-// negative one. -0 and +0 get adjacent keys (`F32_KEY_NEG_ZERO`, `F32_KEY_POS_ZERO`), and a NaN
-// lies below -inf's key or above +inf's.
-pub fn f32_key(bits : u32) on Topology::Any -> u32
+/// The key of a FLOAT value's bits: the sign bit flipped for a positive value, every bit for a
+/// negative one. -0 and +0 get adjacent keys (`F32_KEY_NEG_ZERO`, `F32_KEY_POS_ZERO`), and a NaN
+/// lies below -inf's key or above +inf's.
+pub fn f32_key(bits: u32) on Topology::Any -> u32
 ensures writes_only()
 {
   return bits ^ ((((bits as i32) >> 31) as u32) | 0x8000_0000u32);
 }
 
-const F32_KEY_NEG_INF : u32 = 0x007F_FFFFu32;
-const F32_KEY_POS_INF : u32 = 0xFF80_0000u32;
-const F32_KEY_NEG_ZERO : u32 = 0x7FFF_FFFFu32;
-const F32_KEY_POS_ZERO : u32 = 0x8000_0000u32;
+const F32_KEY_NEG_INF: u32 = 0x007F_FFFFu32;
+const F32_KEY_POS_INF: u32 = 0xFF80_0000u32;
+const F32_KEY_NEG_ZERO: u32 = 0x7FFF_FFFFu32;
+const F32_KEY_POS_ZERO: u32 = 0x8000_0000u32;
 
-// Whether `key` passes the range `lo`, `span`, `invert` of a `KeyRange`.
-pub fn key_in(key : u32, lo : u32, span : u32, invert : bool) on Topology::Any -> bool
+/// Whether `key` passes the range `lo`, `span`, `invert` of a `KeyRange`.
+pub fn key_in(key: u32, lo: u32, span: u32, invert: bool) on Topology::Any -> bool
 ensures writes_only()
 {
   return (key - lo <= span) != invert;
 }
 
 // The keys `[lo, hi]`, or their complement with `invert`. `lo > hi` is empty.
-fn key_range(lo : u32, hi : u32, invert : bool) -> KeyRange {
+fn key_range(lo: u32, hi: u32, invert: bool) -> KeyRange {
   if lo > hi {
     return KeyRange {
       lo: 0u32, span: 0xFFFF_FFFFu32, invert: !invert
@@ -128,32 +176,44 @@ fn key_range(lo : u32, hi : u32, invert : bool) -> KeyRange {
 
 // The keys of the values `eq_lo..=eq_hi` that equal the constant, under each operator, between
 // `min` and `max`, the keys of the least and greatest ordered values. An unknown code is empty.
-fn range_around(op : i32, eq_lo : u32, eq_hi : u32, min : u32, max : u32) -> KeyRange {
-  if op == OP_EQ { return key_range(eq_lo, eq_hi, false); }
-  if op == OP_NE { return key_range(eq_lo, eq_hi, true); }
+fn range_around(op: i32, eq_lo: u32, eq_hi: u32, min: u32, max: u32) -> KeyRange {
+  if op == OP_EQ {
+    return key_range(eq_lo, eq_hi, false);
+  }
+  if op == OP_NE {
+    return key_range(eq_lo, eq_hi, true);
+  }
   if op == OP_LT {
-    if eq_lo == min { return key_range(1u32, 0u32, false); }
+    if eq_lo == min {
+      return key_range(1u32, 0u32, false);
+    }
     return key_range(min, eq_lo - 1u32, false);
   }
-  if op == OP_LE { return key_range(min, eq_hi, false); }
+  if op == OP_LE {
+    return key_range(min, eq_hi, false);
+  }
   if op == OP_GT {
-    if eq_hi == max { return key_range(1u32, 0u32, false); }
+    if eq_hi == max {
+      return key_range(1u32, 0u32, false);
+    }
     return key_range(eq_hi + 1u32, max, false);
   }
-  if op == OP_GE { return key_range(eq_lo, max, false); }
+  if op == OP_GE {
+    return key_range(eq_lo, max, false);
+  }
   return key_range(1u32, 0u32, false);
 }
 
-// `i32_matches(v, op, c)` as a range of `i32_key(v)`.
-pub fn i32_range(op : i32, c : i32) -> KeyRange {
+/// `i32_matches(v, op, c)` as a range of `i32_key(v)`.
+pub fn i32_range(op: i32, c: i32) -> KeyRange {
   let k = i32_key(c);
   return range_around(op, k, k, 0u32, 0xFFFF_FFFFu32);
 }
 
-// `f32_bits_matches(bits, op, c)` as a range of `f32_key(bits)`. The range of an ordered
-// operator ends at an infinity's key, so no NaN is inside it; `!=` is a complement, so every NaN
-// is. A NaN constant is unordered with everything: only `!=` holds, for every value.
-pub fn f32_bits_range(op : i32, c : u32) -> KeyRange {
+/// `f32_bits_matches(bits, op, c)` as a range of `f32_key(bits)`. The range of an ordered
+/// operator ends at an infinity's key, so no NaN is inside it; `!=` is a complement, so every NaN
+/// is. A NaN constant is unordered with everything: only `!=` holds, for every value.
+pub fn f32_bits_range(op: i32, c: u32) -> KeyRange {
   let cm = c & 0x7FFF_FFFFu32;
   if cm > 0x7F80_0000u32 {
     return key_range(1u32, 0u32, op == OP_NE);
@@ -167,35 +227,38 @@ pub fn f32_bits_range(op : i32, c : u32) -> KeyRange {
 
 // The 64-bit keys of INT64 and DOUBLE values, as `KeyRange` for 32-bit ones.
 struct KeyRange64 {
-  lo : u64,
-  span : u64,
-  invert : bool,
+  lo: u64,
+  span: u64,
+  invert: bool,
 }
 
-pub fn i64_key(v : i64) on Topology::Any -> u64
+/// The key of an INT64 value: its bits with the sign flipped, so keys order as values do.
+pub fn i64_key(v: i64) on Topology::Any -> u64
 ensures writes_only()
 {
   return (v as u64) ^ 0x8000_0000_0000_0000u64;
 }
 
-pub fn f64_key(bits : u64) on Topology::Any -> u64
+/// The key of a DOUBLE value's bits, ordered as the values are (as `f32_key` for FLOAT).
+pub fn f64_key(bits: u64) on Topology::Any -> u64
 ensures writes_only()
 {
   return bits ^ ((((bits as i64) >> 63i64) as u64) | 0x8000_0000_0000_0000u64);
 }
 
-const F64_KEY_NEG_INF : u64 = 0x000F_FFFF_FFFF_FFFFu64;
-const F64_KEY_POS_INF : u64 = 0xFFF0_0000_0000_0000u64;
-const F64_KEY_NEG_ZERO : u64 = 0x7FFF_FFFF_FFFF_FFFFu64;
-const F64_KEY_POS_ZERO : u64 = 0x8000_0000_0000_0000u64;
+const F64_KEY_NEG_INF: u64 = 0x000F_FFFF_FFFF_FFFFu64;
+const F64_KEY_POS_INF: u64 = 0xFFF0_0000_0000_0000u64;
+const F64_KEY_NEG_ZERO: u64 = 0x7FFF_FFFF_FFFF_FFFFu64;
+const F64_KEY_POS_ZERO: u64 = 0x8000_0000_0000_0000u64;
 
-pub fn key_in64(key : u64, lo : u64, span : u64, invert : bool) on Topology::Any -> bool
+/// True when `key` lies in the 64-bit range `lo .. lo + span`, or outside it when `invert`.
+pub fn key_in64(key: u64, lo: u64, span: u64, invert: bool) on Topology::Any -> bool
 ensures writes_only()
 {
   return (key - lo <= span) != invert;
 }
 
-fn key_range64(lo : u64, hi : u64, invert : bool) -> KeyRange64 {
+fn key_range64(lo: u64, hi: u64, invert: bool) -> KeyRange64 {
   if lo > hi {
     return KeyRange64 {
       lo: 0u64, span: 0xFFFF_FFFF_FFFF_FFFFu64, invert: !invert
@@ -206,30 +269,42 @@ fn key_range64(lo : u64, hi : u64, invert : bool) -> KeyRange64 {
   };
 }
 
-fn range_around64(op : i32, eq_lo : u64, eq_hi : u64, min : u64, max : u64) -> KeyRange64 {
-  if op == OP_EQ { return key_range64(eq_lo, eq_hi, false); }
-  if op == OP_NE { return key_range64(eq_lo, eq_hi, true); }
+fn range_around64(op: i32, eq_lo: u64, eq_hi: u64, min: u64, max: u64) -> KeyRange64 {
+  if op == OP_EQ {
+    return key_range64(eq_lo, eq_hi, false);
+  }
+  if op == OP_NE {
+    return key_range64(eq_lo, eq_hi, true);
+  }
   if op == OP_LT {
-    if eq_lo == min { return key_range64(1u64, 0u64, false); }
+    if eq_lo == min {
+      return key_range64(1u64, 0u64, false);
+    }
     return key_range64(min, eq_lo - 1u64, false);
   }
-  if op == OP_LE { return key_range64(min, eq_hi, false); }
+  if op == OP_LE {
+    return key_range64(min, eq_hi, false);
+  }
   if op == OP_GT {
-    if eq_hi == max { return key_range64(1u64, 0u64, false); }
+    if eq_hi == max {
+      return key_range64(1u64, 0u64, false);
+    }
     return key_range64(eq_hi + 1u64, max, false);
   }
-  if op == OP_GE { return key_range64(eq_lo, max, false); }
+  if op == OP_GE {
+    return key_range64(eq_lo, max, false);
+  }
   return key_range64(1u64, 0u64, false);
 }
 
-// `i64_matches(v, op, c)` as a range of `i64_key(v)`.
-pub fn i64_range(op : i32, c : i64) -> KeyRange64 {
+/// `i64_matches(v, op, c)` as a range of `i64_key(v)`.
+pub fn i64_range(op: i32, c: i64) -> KeyRange64 {
   let k = i64_key(c);
   return range_around64(op, k, k, 0u64, 0xFFFF_FFFF_FFFF_FFFFu64);
 }
 
-// `f64_bits_matches(bits, op, c)` as a range of `f64_key(bits)`, as `f32_bits_range`.
-pub fn f64_bits_range(op : i32, c : u64) -> KeyRange64 {
+/// `f64_bits_matches(bits, op, c)` as a range of `f64_key(bits)`, as `f32_bits_range`.
+pub fn f64_bits_range(op: i32, c: u64) -> KeyRange64 {
   let cm = c & 0x7FFF_FFFF_FFFF_FFFFu64;
   if cm > 0x7FF0_0000_0000_0000u64 {
     return key_range64(1u64, 0u64, op == OP_NE);

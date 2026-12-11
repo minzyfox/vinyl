@@ -9,9 +9,13 @@
 // INT32 or FLOAT, 8 for each INT64 or DOUBLE, and one bit for each BOOLEAN, rounded up to a whole
 // byte. A tensor index outside the bytes still stops the program.
 
-// The little-endian 4-byte word of value `i` of the page whose body starts at byte `at` of
-// `bytes`. It works on a host of either byte order.
-pub fn plain_u32_at<M : Memory>(bytes : &Tensor<u8, [?], Memory::M>, at : i64, i : i64) on Topology::Any -> u32
+/// The little-endian 4-byte word of value `i` of the page whose body starts at byte `at` of
+/// `bytes`. It works on a host of either byte order.
+pub fn plain_u32_at<M: Memory>(
+  bytes: &Tensor<u8, [?], Memory::M>,
+  at: i64,
+  i: i64
+) on Topology::Any -> u32
 ensures reads_only(bytes)
 {
   let p = at + i * 4;
@@ -22,16 +26,24 @@ ensures reads_only(bytes)
   return b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
 }
 
-// `plain_u32_at`, as a two's complement INT32 value.
-pub fn plain_i32_at<M : Memory>(bytes : &Tensor<u8, [?], Memory::M>, at : i64, i : i64) on Topology::Any -> i32
+/// `plain_u32_at`, as a two's complement INT32 value.
+pub fn plain_i32_at<M: Memory>(
+  bytes: &Tensor<u8, [?], Memory::M>,
+  at: i64,
+  i: i64
+) on Topology::Any -> i32
 ensures reads_only(bytes)
 {
   return plain_u32_at(bytes, at, i) as i32;
 }
 
-// The little-endian 8-byte word of value `i` of the page whose body starts at byte `at`: two
-// 4-byte words, the low one first. A DOUBLE keeps these bits.
-pub fn plain_u64_at<M : Memory>(bytes : &Tensor<u8, [?], Memory::M>, at : i64, i : i64) on Topology::Any -> u64
+/// The little-endian 8-byte word of value `i` of the page whose body starts at byte `at`: two
+/// 4-byte words, the low one first. A DOUBLE keeps these bits.
+pub fn plain_u64_at<M: Memory>(
+  bytes: &Tensor<u8, [?], Memory::M>,
+  at: i64,
+  i: i64
+) on Topology::Any -> u64
 ensures reads_only(bytes)
 {
   let lo = plain_u32_at(bytes, at, i * 2) as u64;
@@ -39,16 +51,24 @@ ensures reads_only(bytes)
   return lo | (hi << 32u64);
 }
 
-// `plain_u64_at`, as a two's complement INT64 value.
-pub fn plain_i64_at<M : Memory>(bytes : &Tensor<u8, [?], Memory::M>, at : i64, i : i64) on Topology::Any -> i64
+/// `plain_u64_at`, as a two's complement INT64 value.
+pub fn plain_i64_at<M: Memory>(
+  bytes: &Tensor<u8, [?], Memory::M>,
+  at: i64,
+  i: i64
+) on Topology::Any -> i64
 ensures reads_only(bytes)
 {
   return plain_u64_at(bytes, at, i) as i64;
 }
 
-// BOOLEAN value `i` of a PLAIN page, 1 for true and 0 for false. PLAIN packs one bit for each
-// value, the first value in the least significant bit of the first byte, as an Arrow bitmap does.
-pub fn plain_bool_at<M : Memory>(bytes : &Tensor<u8, [?], Memory::M>, at : i64, i : i64) on Topology::Any -> u8
+/// BOOLEAN value `i` of a PLAIN page, 1 for true and 0 for false. PLAIN packs one bit for each
+/// value, the first value in the least significant bit of the first byte, as an Arrow bitmap does.
+pub fn plain_bool_at<M: Memory>(
+  bytes: &Tensor<u8, [?], Memory::M>,
+  at: i64,
+  i: i64
+) on Topology::Any -> u8
 ensures reads_only(bytes)
 {
   let b = bytes[at + (i >> 3i64)];

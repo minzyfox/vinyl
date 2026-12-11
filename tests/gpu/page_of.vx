@@ -3,14 +3,16 @@
 // search finds. The tables have one page, many pages, and empty pages first, inside and last; an
 // empty page has the first row of the page after it. It prints the Metal launches it expects,
 // then "page_of: ok".
+import core::panic;
 import vinyl::exec::gpu;
 
 // The first rows of each table, back to back, and where each table starts and ends.
-const TABLES : i32 = 5;
+const TABLES: i32 = 5;
 
-fn check(ok : bool, what : *const i8) -> void {
+// Stop the program with `what` when `ok` is false, naming the line of the check that failed.
+fn check(ok: bool, what: *const i8, at: Caller) -> void {
   if !ok {
-    panic(what);
+    panic(what, at);
   }
 }
 
@@ -24,13 +26,13 @@ fn main() -> i32 {
   sizes[7] = 2; sizes[8] = 0; sizes[9] = 0; sizes[10] = 3; sizes[11] = 0; sizes[12] = 1;
   sizes[13] = 4; sizes[14] = 4; sizes[15] = 0; sizes[16] = 0; sizes[17] = 0;
   starts[0] = 0; starts[1] = 1; starts[2] = 4; starts[3] = 7; starts[4] = 13; starts[5] = 17;
-  let mut t : i32 = 0;
-  let mut checked : i32 = 0;
+  let mut t: i32 = 0;
+  let mut checked: i32 = 0;
   while t < TABLES {
     let pages = starts[t + 1] - starts[t];
     let mut first = Tensor<i32, [?]>::new([pages]);
-    let mut rows : i32 = 0;
-    let mut p : i32 = 0;
+    let mut rows: i32 = 0;
+    let mut p: i32 = 0;
     while p < pages {
       first[p] = rows;
       rows += sizes[starts[t] + p];
@@ -38,10 +40,10 @@ fn main() -> i32 {
     }
     // The linear answer: the last page whose first row is at most the row.
     let mut want = Tensor<i32, [?]>::new([rows]);
-    let mut r : i32 = 0;
+    let mut r: i32 = 0;
     while r < rows {
-      let mut q : i32 = 0;
-      let mut k : i32 = 0;
+      let mut q: i32 = 0;
+      let mut k: i32 = 0;
       while k < pages {
         if first[k] <= r {
           q = k;

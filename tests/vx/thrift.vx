@@ -4,6 +4,7 @@
 //
 // `hex("15 04 00")` builds a byte sequence from hex pairs, which reads more easily than
 // one push per byte. Every reader starts at file offset 1000, so error offsets are checked in file coordinates.
+import core::panic;
 import core::ptr;
 import core::option;
 import core::result;
@@ -12,15 +13,16 @@ import vinyl::error;
 import vinyl::file::bytes;
 import vinyl::file::thrift;
 
-const BASE : u64 = 1000u64;
+const BASE: u64 = 1000u64;
 
-fn check(ok : bool, what : *const i8) -> void {
+// Stop the program with `what` when `ok` is false, naming the line of the check that failed.
+fn check(ok: bool, what: *const i8, at: Caller) -> void {
   if !ok {
-    panic(what);
+    panic(what, at);
   }
 }
 
-fn hex_digit(c : u8) -> u8 {
+fn hex_digit(c: u8) -> u8 {
   if c >= 48u8 && c <= 57u8 {
     return c - 48u8;
   }
@@ -34,9 +36,9 @@ fn hex_digit(c : u8) -> u8 {
 }
 
 // The bytes written as hex pairs in `s`, separated by spaces.
-fn hex(s : *const i8) -> Vec<u8> {
+fn hex(s: *const i8) -> Vec<u8> {
   let mut v = Vec<u8>::new();
-  let mut i : u64 = 0;
+  let mut i: u64 = 0;
   loop {
     let c = unsafe { *add(s, i as usize) } as u8;
     if c == 0u8 {
@@ -53,38 +55,38 @@ fn hex(s : *const i8) -> Vec<u8> {
   return v;
 }
 
-fn reader(v : &Vec<u8>) -> CompactReader {
+fn reader(v: &Vec<u8>) -> CompactReader {
   return compact_reader(unsafe { vec_reader(v, BASE) });
 }
 
-fn raw(v : &Vec<u8>) -> ByteReader {
+fn raw(v: &Vec<u8>) -> ByteReader {
   return unsafe { vec_reader(v, BASE) };
 }
 
 // A result reduced to what the checks compare.
 struct Outcome {
-  ok : bool,
-  value : i64,
-  code : i32,
-  offset : u64,
+  ok: bool,
+  value: i64,
+  code: i32,
+  offset: u64,
 }
 
 impl Copy for Outcome {}
 
-fn ok_with(value : i64) -> Outcome {
+fn ok_with(value: i64) -> Outcome {
   return Outcome {
     ok: true, value: value, code: 0, offset: 0u64
   };
 }
 
-fn failed(e : ParseError) -> Outcome {
+fn failed(e: ParseError) -> Outcome {
   return Outcome {
     ok: false, value: 0i64, code: error_kind_code(e.kind), offset: e.offset
   };
 }
 
 // A u64 as its bits in an i64, so that u64::MAX can be compared.
-fn of_u64(r : Result<u64, ParseError>) -> Outcome {
+fn of_u64(r: Result<u64, ParseError>) -> Outcome {
   match r {
     Result<u64, ParseError>::Ok(v) => {
       return ok_with(v as i64);
@@ -96,7 +98,7 @@ fn of_u64(r : Result<u64, ParseError>) -> Outcome {
 }
 
 // What a read from `r` gave: `value` while `r` has not failed, else its first error.
-fn after(r : &CompactReader, value : i64) -> Outcome {
+fn after(r: &CompactReader, value: i64) -> Outcome {
   match r.status() {
     Result<u32, ParseError>::Ok(_n) => {
       return ok_with(value);
@@ -107,20 +109,20 @@ fn after(r : &CompactReader, value : i64) -> Outcome {
   }
 }
 
-fn is(o : Outcome, value : i64) -> bool {
+fn is(o: Outcome, value: i64) -> bool {
   return o.ok && o.value == value;
 }
 
 // Kind codes from error_kind_code.
-const TRUNCATED : i32 = 2;
-const BAD_LENGTH : i32 = 4;
-const MALFORMED : i32 = 5;
+const TRUNCATED: i32 = 2;
+const BAD_LENGTH: i32 = 4;
+const MALFORMED: i32 = 5;
 
-fn fails(o : Outcome, code : i32, offset : u64) -> bool {
+fn fails(o: Outcome, code: i32, offset: u64) -> bool {
   return !o.ok && o.code == code && o.offset == offset;
 }
 
-fn field(r : &mut CompactReader) -> FieldHeader {
+fn field(r: &mut CompactReader) -> FieldHeader {
   let f = r.field_header();
   if r.failed() {
     panic("field_header failed");
@@ -128,13 +130,13 @@ fn field(r : &mut CompactReader) -> FieldHeader {
   return f;
 }
 
-fn field_fails(v : &Vec<u8>, code : i32, offset : u64) -> bool {
+fn field_fails(v: &Vec<u8>, code: i32, offset: u64) -> bool {
   let mut r = reader(v);
   let _f = r.field_header();
   return fails(after(&r, 0i64), code, offset);
 }
 
-fn list(r : &mut CompactReader) -> ListHeader {
+fn list(r: &mut CompactReader) -> ListHeader {
   let h = r.list_header();
   if r.failed() {
     panic("list_header failed");
@@ -142,76 +144,76 @@ fn list(r : &mut CompactReader) -> ListHeader {
   return h;
 }
 
-fn list_fails(v : &Vec<u8>, code : i32, offset : u64) -> bool {
+fn list_fails(v: &Vec<u8>, code: i32, offset: u64) -> bool {
   let mut r = reader(v);
   let _h = r.list_header();
   return fails(after(&r, 0i64), code, offset);
 }
 
 // Skip one value of `kind` from the start of `v`. The outcome's value is the bytes left.
-fn skip_outcome(v : &Vec<u8>, kind : u8) -> Outcome {
+fn skip_outcome(v: &Vec<u8>, kind: u8) -> Outcome {
   let mut r = reader(v);
   r.skip_value(kind);
   return after(&r, r.remaining() as i64);
 }
 
 // Each helper below reads one value from the bytes in `s`, and keeps them alive while it does.
-fn uleb(s : *const i8) -> Outcome {
+fn uleb(s: *const i8) -> Outcome {
   let v = hex(s);
   let mut r = raw(&v);
   return of_u64(r.read_uleb128(10u64));
 }
 
-fn u32v(s : *const i8) -> Outcome {
+fn u32v(s: *const i8) -> Outcome {
   let v = hex(s);
   let mut r = reader(&v);
   let x = r.read_varint_u32();
   return after(&r, x as i64);
 }
 
-fn i16v(s : *const i8) -> Outcome {
+fn i16v(s: *const i8) -> Outcome {
   let v = hex(s);
   let mut r = reader(&v);
   let x = r.read_i16();
   return after(&r, x as i64);
 }
 
-fn i32v(s : *const i8) -> Outcome {
+fn i32v(s: *const i8) -> Outcome {
   let v = hex(s);
   let mut r = reader(&v);
   let x = r.read_i32();
   return after(&r, x as i64);
 }
 
-fn i64v(s : *const i8) -> Outcome {
+fn i64v(s: *const i8) -> Outcome {
   let v = hex(s);
   let mut r = reader(&v);
   let x = r.read_i64();
   return after(&r, x);
 }
 
-fn i8v(s : *const i8) -> Outcome {
+fn i8v(s: *const i8) -> Outcome {
   let v = hex(s);
   let mut r = reader(&v);
   let b = r.read_i8();
   return after(&r, b as i64);
 }
 
-fn binv(s : *const i8) -> Outcome {
+fn binv(s: *const i8) -> Outcome {
   let v = hex(s);
   let mut r = reader(&v);
   let b = r.read_binary();
   return after(&r, b.remaining() as i64);
 }
 
-fn mapv(s : *const i8) -> Outcome {
+fn mapv(s: *const i8) -> Outcome {
   let v = hex(s);
   let mut r = reader(&v);
   let h = r.map_header();
   return after(&r, (h.size as i64) * 256i64 + (h.key as i64) * 16i64 + (h.value as i64));
 }
 
-fn begin(r : &mut CompactReader) -> i32 {
+fn begin(r: &mut CompactReader) -> i32 {
   let saved = r.begin_struct();
   if r.failed() {
     panic("begin_struct failed");
@@ -231,13 +233,13 @@ fn check_varints() -> void {
   let max64 = hex("ff ff ff ff ff ff ff ff ff 01");
   check(is(of_u64(raw(&max64).read_uleb128(10u64)), -1i64), "uleb u64::MAX");
   check(fails(uleb("ff ff ff ff ff ff ff ff ff 02"), MALFORMED, BASE),
-  "a 10th byte above 1");
+    "a 10th byte above 1");
   check(fails(uleb("80 80 80 80 80 80 80 80 80 80 00"), MALFORMED, BASE),
-  "an 11-byte varint");
+    "an 11-byte varint");
 
   // A varint cut short, at every length, is Truncated at its first byte, and the position
   // stays there.
-  let mut cut : u64 = 1;
+  let mut cut: u64 = 1;
   while cut < 10 {
     let mut s = unsafe {
       byte_reader(max64.as_mut_ptr() as *const u8, cut, BASE)
@@ -247,10 +249,10 @@ fn check_varints() -> void {
     cut += 1;
   }
   // The same varint followed by 0 to 12 more bytes: the read stops at its last byte.
-  let mut pad : u64 = 0;
+  let mut pad: u64 = 0;
   while pad <= 12 {
     let mut v = hex("ff ff ff ff ff ff ff ff ff 01");
-    let mut k : u64 = 0;
+    let mut k: u64 = 0;
     while k < pad {
       v.push(128u8);
       k += 1;
@@ -275,7 +277,7 @@ fn check_varints() -> void {
   check(is(i64v("03"), -2i64), "i64 -2");
   check(is(i64v("fe ff ff ff ff ff ff ff ff 01"), 9223372036854775807i64), "i64::MAX");
   check(is(i64v("ff ff ff ff ff ff ff ff ff 01"), -9223372036854775807i64 - 1i64),
-  "i64::MIN");
+    "i64::MIN");
   check(is(i16v("fe ff 03"), 32767i64), "i16::MAX");
   check(is(i16v("ff ff 03"), -32768i64), "i16::MIN");
   check(fails(i16v("80 80 04"), MALFORMED, BASE), "above u16::MAX");
@@ -285,7 +287,7 @@ fn check_varints() -> void {
 
 fn check_fields() -> void {
   // Each short-form delta from 0.
-  let mut d : u32 = 1u32;
+  let mut d: u32 = 1u32;
   while d <= 15u32 {
     let mut v = Vec<u8>::new();
     v.push((d * 16u32 + 5u32) as u8);
@@ -378,7 +380,7 @@ fn check_lists() -> void {
   check(fails(after(&r, 0i64), MALFORMED, BASE + 4u64), "bool element 3");
 
   // Sizes 14 and 15, and 15 and 16 in the long form. Each list has room for its elements.
-  let mut size : u32 = 14u32;
+  let mut size: u32 = 14u32;
   while size <= 16u32 {
     let mut v = Vec<u8>::new();
     if size < 15u32 {
@@ -387,7 +389,7 @@ fn check_lists() -> void {
       v.push(245u8);
       v.push(size as u8);
     }
-    let mut k : u32 = 0u32;
+    let mut k: u32 = 0u32;
     while k < size {
       v.push(0u8);
       k += 1u32;
@@ -439,7 +441,7 @@ fn check_skip() -> void {
   // Nesting: 64 levels of struct are read, 65 are refused.
   let mut ok = Vec<u8>::new();
   let mut deep = Vec<u8>::new();
-  let mut i : u32 = 0u32;
+  let mut i: u32 = 0u32;
   while i < 63u32 {
     ok.push(28u8);
     deep.push(28u8);
@@ -473,7 +475,7 @@ fn check_skip() -> void {
 
 fn check_struct_helpers() -> void {
   check(field_bit(0) == 1u64 && field_bit(63) != 0u64 && field_bit(64) == 0u64 && field_bit(-1) == 0u64,
-  "field_bit");
+    "field_bit");
   let required = field_bit(1) | field_bit(3) | field_bit(9);
   check(first_missing(required, required) == 0, "no field missing");
   check(first_missing(field_bit(1) | field_bit(9) | field_bit(4), required) == 3, "field 3 missing");

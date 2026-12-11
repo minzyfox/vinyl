@@ -20,12 +20,12 @@ import vinyl::file::footer;
 import vinyl::file::thrift;
 import vinyl::file::metadata;
 
-const RUNS : i32 = 20;
+const RUNS: i32 = 20;
 
 // The median of `v`, sorted in place (insertion sort; 20 values).
-fn median(v : &mut Vec<i64>) -> i64 {
+fn median(v: &mut Vec<i64>) -> i64 {
   let n = v.len();
-  let mut i : i32 = 1;
+  let mut i: i32 = 1;
   while i < n {
     let x = v.get(i);
     let mut j = i - 1;
@@ -39,7 +39,7 @@ fn median(v : &mut Vec<i64>) -> i64 {
   return v.get(n / 2);
 }
 
-fn open_footer(files : &Files, path : &String) -> Footer {
+fn open_footer(files: &Files, path: &String) -> Footer {
   match open_local(files, path) {
     Result<LocalFile, ParseError>::Ok(f) => {
       let mut file = f;
@@ -58,7 +58,7 @@ fn open_footer(files : &Files, path : &String) -> Footer {
   }
 }
 
-fn main(root : Root, args : Vec<String>) -> i32 {
+fn main(root: Root, args: Vec<String>) -> i32 {
   if args.len() < 2 {
     panic("give the path of a Parquet file");
   }
@@ -66,8 +66,8 @@ fn main(root : Root, args : Vec<String>) -> i32 {
   let mut reads = Vec<i64>::new();
   let mut skips = Vec<i64>::new();
   let mut decodes = Vec<i64>::new();
-  let mut len : u64 = 0;
-  let mut run : i32 = 0;
+  let mut len: u64 = 0;
+  let mut run: i32 = 0;
   while run < RUNS {
     let t0 = Instant::now();
     let footer = open_footer(&root.files, path);

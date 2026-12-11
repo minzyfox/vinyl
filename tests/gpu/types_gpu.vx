@@ -11,6 +11,7 @@
 //
 // It needs the machine file, so scripts/test-gpu.sh runs it, on Metal and with VX_METAL=0.
 // It prints the Metal launches it expects, then "types_gpu: ok".
+import core::panic;
 import core::ptr;
 import core::option;
 import core::result;
@@ -28,23 +29,24 @@ fn path() -> *const i8 {
   return "fixtures/generated/types.parquet";
 }
 
-const NO_FILTER : i32 = 0;
-const ON_BIG : i32 = 1;
-const ON_REAL : i32 = 2;
-const ON_FLAG : i32 = 3;
+const NO_FILTER: i32 = 0;
+const ON_BIG: i32 = 1;
+const ON_REAL: i32 = 2;
+const ON_FLAG: i32 = 3;
 
-fn check(ok : bool, what : *const i8) -> void {
+// Stop the program with `what` when `ok` is false, naming the line of the check that failed.
+fn check(ok: bool, what: *const i8, at: Caller) -> void {
   if !ok {
-    panic(what);
+    panic(what, at);
   }
 }
 
-fn text(s : *const i8) -> String {
+fn text(s: *const i8) -> String {
   return unsafe { String::from_c_str(s) };
 }
 
-fn same_text(a : *const i8, b : *const i8) -> bool {
-  let mut i : u64 = 0u64;
+fn same_text(a: *const i8, b: *const i8) -> bool {
+  let mut i: u64 = 0u64;
   loop {
     let x = unsafe { *add(a, i as usize) } as u8;
     let y = unsafe { *add(b, i as usize) } as u8;
@@ -58,7 +60,7 @@ fn same_text(a : *const i8, b : *const i8) -> bool {
   }
 }
 
-fn op_of(op : i32) -> CompareOp {
+fn op_of(op: i32) -> CompareOp {
   if op == 0 {
     return CompareOp::Eq;
   }
@@ -79,7 +81,7 @@ fn op_of(op : i32) -> CompareOp {
 
 // The projection `a`, `b` (every column when `a` is "", one when `b` is ""), and the filter, with
 // its constant's bits in `c`.
-fn scan_of(files : &Files, a : *const i8, b : *const i8, filter : i32, op : i32, c : u64) -> Scan {
+fn scan_of(files: &Files, a: *const i8, b: *const i8, filter: i32, op: i32, c: u64) -> Scan {
   let mut s = match scan(files, &text(path())) {
     Result<Scan, ParseError>::Ok(s) => {
       s
@@ -111,18 +113,18 @@ fn scan_of(files : &Files, a : *const i8, b : *const i8, filter : i32, op : i32,
 // The type of an array, and its contents as 64-bit words: each value's bits, or each byte of a
 // BOOLEAN bitmap.
 struct Words {
-  kind : i32,
-  len : i32,
-  words : Vec<u64>,
+  kind: i32,
+  len: i32,
+  words: Vec<u64>,
 }
 
-fn words_of(a : &HostArray) -> Words {
+fn words_of(a: &HostArray) -> Words {
   let mut w = Vec<u64>::new();
-  let mut kind : i32 = 0;
+  let mut kind: i32 = 0;
   let n = a.len();
   match a {
     HostArray::Int32(x) => {
-      let mut i : i32 = 0;
+      let mut i: i32 = 0;
       while i < n {
         let _p = w.push((x.values[i] as u32) as u64);
         i += 1;
@@ -130,7 +132,7 @@ fn words_of(a : &HostArray) -> Words {
     }
     HostArray::Int64(x) => {
       kind = 1;
-      let mut i : i32 = 0;
+      let mut i: i32 = 0;
       while i < n {
         let _p = w.push(x.values[i] as u64);
         i += 1;
@@ -138,7 +140,7 @@ fn words_of(a : &HostArray) -> Words {
     }
     HostArray::Float32(x) => {
       kind = 2;
-      let mut i : i32 = 0;
+      let mut i: i32 = 0;
       while i < n {
         let _p = w.push(x.values[i] as u64);
         i += 1;
@@ -146,7 +148,7 @@ fn words_of(a : &HostArray) -> Words {
     }
     HostArray::Float64(x) => {
       kind = 3;
-      let mut i : i32 = 0;
+      let mut i: i32 = 0;
       while i < n {
         let _p = w.push(x.values[i]);
         i += 1;
@@ -154,7 +156,7 @@ fn words_of(a : &HostArray) -> Words {
     }
     HostArray::Boolean(x) => {
       kind = 4;
-      let mut b : i32 = 0;
+      let mut b: i32 = 0;
       while b < bitmap_bytes(n) {
         let _p = w.push(x.bits[b] as u64);
         b += 1;
@@ -166,13 +168,13 @@ fn words_of(a : &HostArray) -> Words {
   };
 }
 
-fn same_array(a : &HostArray, b : &HostArray) -> bool {
+fn same_array(a: &HostArray, b: &HostArray) -> bool {
   let x = words_of(a);
   let y = words_of(b);
   if x.kind != y.kind || x.len != y.len || x.words.len() != y.words.len() {
     return false;
   }
-  let mut i : i32 = 0;
+  let mut i: i32 = 0;
   while i < x.words.len() {
     if x.words.get(i) != y.words.get(i) {
       return false;
@@ -184,7 +186,7 @@ fn same_array(a : &HostArray, b : &HostArray) -> bool {
 
 // The GPU's batch of this scan is the CPU's. Returns the Metal launches the GPU's scan makes:
 // one for each output column, and three more with a filter (mask, rank and select).
-fn agrees(files : &Files, a : *const i8, b : *const i8, filter : i32, op : i32, c : u64) -> i32 {
+fn agrees(files: &Files, a: *const i8, b: *const i8, filter: i32, op: i32, c: u64) -> i32 {
   let mut cs = scan_of(files, a, b, filter, op, c);
   let mut cpu = CpuExecutor {};
   let cb = match collect(&mut cs, &mut cpu) {
@@ -208,7 +210,7 @@ fn agrees(files : &Files, a : *const i8, b : *const i8, filter : i32, op : i32, 
   };
   check(g.num_rows == cb.num_rows, "the GPU gives another number of rows");
   check(g.num_columns() == cb.num_columns(), "the GPU gives another number of columns");
-  let mut k : i32 = 0;
+  let mut k: i32 = 0;
   while k < cb.num_columns() {
     check(g.names.get_ref(k).eq(cb.names.get_ref(k)), "the GPU names a column differently");
     check(same_array(g.arrays.get_ref(k), cb.arrays.get_ref(k)), "the GPU gives other values");
@@ -220,7 +222,7 @@ fn agrees(files : &Files, a : *const i8, b : *const i8, filter : i32, op : i32, 
   return cb.num_columns() + 3;
 }
 
-fn main(root : Root) -> i32 {
+fn main(root: Root) -> i32 {
   let files = &root.files;
   // Every column, each new column alone, and two in the order opposite to the file's.
   let mut launches = agrees(files, "", "", NO_FILTER, 0, 0u64);
@@ -233,14 +235,14 @@ fn main(root : Root) -> i32 {
   let longs = [0x8000_0000_0000_0000u64, 0xFFFF_FFFF_FFFF_FFFFu64, 0u64, 0x1_0000_0000u64, 0x7FFF_FFFF_FFFF_FFFFu64];
   let doubles = [0u64, 0x8000_0000_0000_0000u64, 1u64, 0x4034_0000_0000_0000u64, 0x7FF0_0000_0000_0000u64,
     0xFFF0_0000_0000_0000u64, 0x7FF8_0000_0000_0001u64];
-  let mut op : i32 = 0;
+  let mut op: i32 = 0;
   while op < 6 {
-    let mut i : i32 = 0;
+    let mut i: i32 = 0;
     while i < 5 {
       launches += agrees(files, "id", "", ON_BIG, op, longs[i]);
       i += 1;
     }
-    let mut j : i32 = 0;
+    let mut j: i32 = 0;
     while j < 7 {
       launches += agrees(files, "", "", ON_REAL, op, doubles[j]);
       j += 1;

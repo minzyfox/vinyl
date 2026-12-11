@@ -8,6 +8,7 @@
 //
 // It needs the machine file, so scripts/test-gpu.sh runs it, on Metal and with VX_METAL=0.
 // It prints the Metal launches it expects, then "collect_gpu: ok".
+import core::panic;
 import core::ptr;
 import core::option;
 import core::result;
@@ -23,22 +24,23 @@ import vinyl::exec::cpu;
 import vinyl::exec::gpu;
 
 // No filter, a filter on `id`, a filter on `value`.
-const NO_FILTER : i32 = 0;
-const ON_ID : i32 = 1;
-const ON_VALUE : i32 = 2;
+const NO_FILTER: i32 = 0;
+const ON_ID: i32 = 1;
+const ON_VALUE: i32 = 2;
 
-fn check(ok : bool, what : *const i8) -> void {
+// Stop the program with `what` when `ok` is false, naming the line of the check that failed.
+fn check(ok: bool, what: *const i8, at: Caller) -> void {
   if !ok {
-    panic(what);
+    panic(what, at);
   }
 }
 
-fn text(s : *const i8) -> String {
+fn text(s: *const i8) -> String {
   return unsafe { String::from_c_str(s) };
 }
 
-fn same_text(a : *const i8, b : *const i8) -> bool {
-  let mut i : u64 = 0u64;
+fn same_text(a: *const i8, b: *const i8) -> bool {
+  let mut i: u64 = 0u64;
   loop {
     let x = unsafe { *add(a, i as usize) } as u8;
     let y = unsafe { *add(b, i as usize) } as u8;
@@ -52,7 +54,7 @@ fn same_text(a : *const i8, b : *const i8) -> bool {
   }
 }
 
-fn open(files : &Files, path : *const i8) -> Scan {
+fn open(files: &Files, path: *const i8) -> Scan {
   match scan(files, &text(path)) {
     Result<Scan, ParseError>::Ok(s) => {
       return s;
@@ -63,7 +65,7 @@ fn open(files : &Files, path : *const i8) -> Scan {
   }
 }
 
-fn names(a : *const i8, b : *const i8) -> Vec<String> {
+fn names(a: *const i8, b: *const i8) -> Vec<String> {
   let mut v = Vec<String>::new();
   let _a = v.push(text(a));
   if !same_text(b, "") {
@@ -73,7 +75,15 @@ fn names(a : *const i8, b : *const i8) -> Vec<String> {
 }
 
 // The scan of `path`: the projection `a`, `b` (every column when `a` is ""), and the filter.
-fn scan_of(files : &Files, path : *const i8, a : *const i8, b : *const i8, filter : i32, op : i32, c : u32) -> Scan {
+fn scan_of(
+  files: &Files,
+  path: *const i8,
+  a: *const i8,
+  b: *const i8,
+  filter: i32,
+  op: i32,
+  c: u32
+) -> Scan {
   let mut s = open(files, path);
   if !same_text(a, "") {
     s.select(names(a, b));
@@ -87,7 +97,7 @@ fn scan_of(files : &Files, path : *const i8, a : *const i8, b : *const i8, filte
   return s;
 }
 
-fn op_of(op : i32) -> CompareOp {
+fn op_of(op: i32) -> CompareOp {
   if op == 0 {
     return CompareOp::Eq;
   }
@@ -106,7 +116,7 @@ fn op_of(op : i32) -> CompareOp {
   return CompareOp::Ge;
 }
 
-fn same_array(a : &HostArray, b : &HostArray) -> bool {
+fn same_array(a: &HostArray, b: &HostArray) -> bool {
   match a {
     HostArray::Int32(x) => {
       match b {
@@ -114,7 +124,7 @@ fn same_array(a : &HostArray, b : &HostArray) -> bool {
           if x.len != y.len {
             return false;
           }
-          let mut i : i32 = 0;
+          let mut i: i32 = 0;
           while i < x.len {
             if x.values[i] != y.values[i] {
               return false;
@@ -140,7 +150,7 @@ fn same_array(a : &HostArray, b : &HostArray) -> bool {
           if x.len != y.len {
             return false;
           }
-          let mut i : i32 = 0;
+          let mut i: i32 = 0;
           while i < x.len {
             if x.values[i] != y.values[i] {
               return false;
@@ -162,7 +172,15 @@ fn same_array(a : &HostArray, b : &HostArray) -> bool {
 
 // The GPU's batch of this scan is the CPU's. Returns the Metal launches the GPU's scan makes:
 // one for each output column, and three more with a filter (mask, rank and select).
-fn agrees(files : &Files, path : *const i8, a : *const i8, b : *const i8, filter : i32, op : i32, c : u32) -> i32 {
+fn agrees(
+  files: &Files,
+  path: *const i8,
+  a: *const i8,
+  b: *const i8,
+  filter: i32,
+  op: i32,
+  c: u32
+) -> i32 {
   let mut cs = scan_of(files, path, a, b, filter, op, c);
   let mut cpu = CpuExecutor {};
   let cb = match collect(&mut cs, &mut cpu) {
@@ -186,7 +204,7 @@ fn agrees(files : &Files, path : *const i8, a : *const i8, b : *const i8, filter
   };
   check(g.num_rows == cb.num_rows, "the GPU gives another number of rows");
   check(g.num_columns() == cb.num_columns(), "the GPU gives another number of columns");
-  let mut k : i32 = 0;
+  let mut k: i32 = 0;
   while k < cb.num_columns() {
     check(g.names.get_ref(k).eq(cb.names.get_ref(k)), "the GPU names a column differently");
     check(same_array(g.arrays.get_ref(k), cb.arrays.get_ref(k)), "the GPU gives other values");
@@ -199,7 +217,7 @@ fn agrees(files : &Files, path : *const i8, a : *const i8, b : *const i8, filter
 }
 
 // Every case on one fixture. Returns its Metal launches.
-fn agrees_fixture(files : &Files, path : *const i8) -> i32 {
+fn agrees_fixture(files: &Files, path: *const i8) -> i32 {
   // Every column (the reference case `full`), one column (`project_id`), the other column, and
   // both in the order opposite to the file's.
   let mut launches = agrees(files, path, "", "", NO_FILTER, 0, 0u32);
@@ -208,14 +226,14 @@ fn agrees_fixture(files : &Files, path : *const i8) -> i32 {
   launches += agrees(files, path, "value", "id", NO_FILTER, 0, 0u32);
   let ints = [-2147483647 - 1, -17, 0, 42, 2147483647];
   let floats = [0u32, 0x8000_0000u32, 1u32, 0x41A0_0000u32, 0x7F80_0000u32, 0xFF80_0000u32, 0x7FC0_0001u32];
-  let mut op : i32 = 0;
+  let mut op: i32 = 0;
   while op < 6 {
-    let mut i : i32 = 0;
+    let mut i: i32 = 0;
     while i < 5 {
       launches += agrees(files, path, "value", "", ON_ID, op, ints[i] as u32);
       i += 1;
     }
-    let mut j : i32 = 0;
+    let mut j: i32 = 0;
     while j < 7 {
       launches += agrees(files, path, "", "", ON_VALUE, op, floats[j]);
       j += 1;
@@ -225,7 +243,7 @@ fn agrees_fixture(files : &Files, path : *const i8) -> i32 {
   return launches;
 }
 
-fn main(root : Root) -> i32 {
+fn main(root: Root) -> i32 {
   let files = &root.files;
   let mut launches = agrees_fixture(files, "fixtures/generated/multi_page_groups.parquet");
   launches += agrees_fixture(files, "fixtures/generated/edges.parquet");

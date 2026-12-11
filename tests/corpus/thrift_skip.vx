@@ -35,21 +35,21 @@ import vinyl::file::support;
 // decoded metadata's digest and `support` the kind code of `check_file`'s refusal (0 when it
 // accepts the file), when `code` is 0.
 struct Walk {
-  code : i32,
-  offset : u64,
-  digest : u64,
-  support : i32,
+  code: i32,
+  offset: u64,
+  digest: u64,
+  support: i32,
 }
 
 impl Copy for Walk {}
 
-fn walk_of(e : ParseError) -> Walk {
+fn walk_of(e: ParseError) -> Walk {
   return Walk {
     code: error_kind_code(e.kind), offset: e.offset, digest: 0u64, support: 0
   };
 }
 
-fn walk(files : &Files, path : &String) -> Walk {
+fn walk(files: &Files, path: &String) -> Walk {
   match open_local(files, path) {
     Result<LocalFile, ParseError>::Ok(f) => {
       let mut file = f;
@@ -73,7 +73,7 @@ fn walk(files : &Files, path : &String) -> Walk {
 
 // Skip the top-level fields of FileMetaData one by one, noting whether field 8
 // (`encryption_algorithm`) is present. True when it is.
-fn skip_file_metadata(r : &mut CompactReader) -> Result<bool, ParseError> {
+fn skip_file_metadata(r: &mut CompactReader) -> Result<bool, ParseError> {
   let saved = r.begin_struct();
   let mut signed = false;
   loop {
@@ -91,7 +91,7 @@ fn skip_file_metadata(r : &mut CompactReader) -> Result<bool, ParseError> {
   return Result<bool, ParseError>::Ok(signed);
 }
 
-fn walk_footer(footer : &Footer) -> Walk {
+fn walk_footer(footer: &Footer) -> Walk {
   let mut r = compact_reader(footer.reader());
   match skip_file_metadata(&mut r) {
     Result<bool, ParseError>::Ok(signed) => {
@@ -127,11 +127,11 @@ fn walk_footer(footer : &Footer) -> Walk {
 }
 
 // FNV-1a over 64-bit words: the words that scripts/generate-metadata-reference.py folds.
-fn fold(h : u64, w : u64) -> u64 {
+fn fold(h: u64, w: u64) -> u64 {
   return (h ^ w) * 1099511628211u64;
 }
 
-fn fold_bytes(h : u64, b : ByteReader) -> u64 {
+fn fold_bytes(h: u64, b: ByteReader) -> u64 {
   let mut d = fold(h, b.remaining());
   let mut r = b;
   while r.remaining() > 0 {
@@ -148,11 +148,11 @@ fn fold_bytes(h : u64, b : ByteReader) -> u64 {
 }
 
 // An i32 or i64 as the generator folds it: two's complement in 64 bits.
-fn word(v : i64) -> u64 {
+fn word(v: i64) -> u64 {
   return v as u64;
 }
 
-fn opt_word(o : Option<i32>) -> u64 {
+fn opt_word(o: Option<i32>) -> u64 {
   match o {
     Option<i32>::Some(v) => {
       return word(v as i64);
@@ -163,14 +163,18 @@ fn opt_word(o : Option<i32>) -> u64 {
   }
 }
 
-fn bit(b : bool) -> u64 {
-  return if b { 1u64 } else { 0u64 };
+fn bit(b: bool) -> u64 {
+  return if b {
+    1u64
+  } else {
+    0u64
+  };
 }
 
-fn digest_of(m : &FileMetaData) -> u64 {
-  let mut d : u64 = 14695981039346656037u64;
+fn digest_of(m: &FileMetaData) -> u64 {
+  let mut d: u64 = 14695981039346656037u64;
   d = fold(fold(fold(d, word(m.version as i64)), word(m.num_rows)), m.schema.len() as u64);
-  let mut i : i32 = 0;
+  let mut i: i32 = 0;
   while i < m.schema.len() {
     let e = m.schema.get_ref(i);
     d = fold_bytes(d, e.name);
@@ -179,11 +183,11 @@ fn digest_of(m : &FileMetaData) -> u64 {
     i += 1;
   }
   d = fold(d, m.row_groups.len() as u64);
-  let mut g : i32 = 0;
+  let mut g: i32 = 0;
   while g < m.row_groups.len() {
     let rg = m.row_groups.get_ref(g);
     d = fold(fold(d, word(rg.num_rows)), rg.columns.len() as u64);
-    let mut c : i32 = 0;
+    let mut c: i32 = 0;
     while c < rg.columns.len() {
       let cc = rg.columns.get_ref(c);
       d = fold(fold(d, bit(cc.has_file_path)), bit(cc.encrypted));
@@ -192,7 +196,7 @@ fn digest_of(m : &FileMetaData) -> u64 {
           d = fold(d, 1u64);
           d = fold(fold(d, word(cm.physical_type as i64)), cm.encodings as u64);
           d = fold(d, cm.path_len as u64);
-          let mut k : u32 = 0u32;
+          let mut k: u32 = 0u32;
           while k < cm.path_len {
             d = fold_bytes(d, cm.path_part(k));
             k += 1u32;
@@ -221,9 +225,9 @@ fn digest_of(m : &FileMetaData) -> u64 {
 }
 
 // The decimal number in `s`, or 0 when `s` is not one.
-fn digest_arg(s : &String) -> u64 {
-  let mut v : u64 = 0u64;
-  let mut i : i32 = 0;
+fn digest_arg(s: &String) -> u64 {
+  let mut v: u64 = 0u64;
+  let mut i: i32 = 0;
   while i < s.len() {
     let c = s.byte(i);
     if c < 48u8 || c > 57u8 {
@@ -236,19 +240,19 @@ fn digest_arg(s : &String) -> u64 {
 }
 
 // Kind codes from error_kind_code.
-const UNSUPPORTED : i32 = 6;
-const ENCRYPTED : i32 = 7;
+const UNSUPPORTED: i32 = 6;
+const ENCRYPTED: i32 = 7;
 
-fn main(root : Root, args : Vec<String>) -> i32 {
-  let mut walked : i32 = 0;
-  let mut encrypted : i32 = 0;
-  let mut malformed_ok : i32 = 0;
-  let mut malformed_err : i32 = 0;
-  let mut failures : i32 = 0;
-  let mut accepted : i32 = 0;
-  let mut unsupported : i32 = 0;
+fn main(root: Root, args: Vec<String>) -> i32 {
+  let mut walked: i32 = 0;
+  let mut encrypted: i32 = 0;
+  let mut malformed_ok: i32 = 0;
+  let mut malformed_err: i32 = 0;
+  let mut failures: i32 = 0;
+  let mut accepted: i32 = 0;
+  let mut unsupported: i32 = 0;
   // args[0] is the program.
-  let mut i : i32 = 1;
+  let mut i: i32 = 1;
   while i + 2 < args.len() {
     let expect = args.get_ref(i);
     let path = args.get_ref(i + 1);

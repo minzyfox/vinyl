@@ -4,6 +4,7 @@
 import core::option;
 import core::result;
 import std::fs;
+import std::io;
 import std::string;
 import std::vec;
 import vinyl::error;
@@ -13,23 +14,23 @@ import vinyl::exec::executor;
 import vinyl::exec::gpu;
 import cli::app;
 
-fn scan_gpu(files : &Files, o : &Options) -> i32 {
+fn scan_gpu(files: &Files, o: &Options, out: &Stdout, err: &Stderr) -> i32 {
   let mut s = match open_scan(files, o) {
     Result<Scan, ParseError>::Ok(s) => {
       s
     }
     Result<Scan, ParseError>::Err(e) => {
-      return report(&e);
+      return report(&e, err);
     }
   };
   let mut p = printer(o);
   if o.budget == 0u64 {
     match collect(&mut s, &mut GpuExecutor {}) {
       Result<DeviceBatch, ParseError>::Ok(b) => {
-        p.batch(&b.to_host(), false);
+        p.batch(&b.to_host(), false, out);
       }
       Result<DeviceBatch, ParseError>::Err(e) => {
-        return report(&e);
+        return report(&e, err);
       }
     }
   } else {
@@ -38,7 +39,7 @@ fn scan_gpu(files : &Files, o : &Options) -> i32 {
         it
       }
       Result<Batches<GpuExecutor>, ParseError>::Err(e) => {
-        return report(&e);
+        return report(&e, err);
       }
     };
     let mut more = true;
@@ -47,10 +48,10 @@ fn scan_gpu(files : &Files, o : &Options) -> i32 {
         Option<Result<DeviceBatch, ParseError>>::Some(r) => {
           match r {
             Result<DeviceBatch, ParseError>::Ok(b) => {
-              p.batch(&b.to_host(), true);
+              p.batch(&b.to_host(), true, out);
             }
             Result<DeviceBatch, ParseError>::Err(e) => {
-              return report_batch(&e, it.smallest_budget());
+              return report_batch(&e, it.smallest_budget(), err);
             }
           }
         }
@@ -60,26 +61,28 @@ fn scan_gpu(files : &Files, o : &Options) -> i32 {
       }
     }
   }
-  p.finish(o.engine);
+  p.finish(o.engine, out);
   return 0;
 }
 
-fn main(root : Root, args : Vec<String>) -> i32 {
+fn main(root: Root, args: Vec<String>) -> i32 {
   let files = &root.files;
+  let out = &root.stdout;
+  let err = &root.stderr;
   let o = match parse_args(&args) {
     Result<Options, String>::Ok(o) => {
       o
     }
     Result<Options, String>::Err(reason) => {
-      return report_usage(&reason);
+      return report_usage(&reason, err);
     }
   };
-  let code = run_inspect(files, &o);
+  let code = run_inspect(files, &o, out, err);
   if code >= 0 {
     return code;
   }
   if uses_gpu(&o) {
-    return scan_gpu(files, &o);
+    return scan_gpu(files, &o, out, err);
   }
-  return scan_cpu(files, &o);
+  return scan_cpu(files, &o, out, err);
 }

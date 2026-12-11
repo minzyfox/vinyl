@@ -3,20 +3,22 @@
 // both signed limits, all bits set and a word with four different bytes, so a wrong byte order or
 // a wrong sign shows. probes/apple_gpu/plain_values.vx calls the same functions in a Metal
 // kernel. Run with scripts/test-vx.sh. It prints "plain: ok".
+import core::panic;
 import core::ptr;
 import std::vec;
 import vinyl::values::plain;
 
 // The byte before the page body, at which no read may start.
-const PLAIN_TEST_AT : i64 = 3;
+const PLAIN_TEST_AT: i64 = 3;
 
-fn check(ok : bool, what : *const i8) -> void {
+// Stop the program with `what` when `ok` is false, naming the line of the check that failed.
+fn check(ok: bool, what: *const i8, at: Caller) -> void {
   if !ok {
-    panic(what);
+    panic(what, at);
   }
 }
 
-fn push_word(v : &mut Vec<u8>, w : u32) -> void {
+fn push_word(v: &mut Vec<u8>, w: u32) -> void {
   let _b0 = v.push(w as u8);
   let _b1 = v.push((w >> 8u32) as u8);
   let _b2 = v.push((w >> 16u32) as u8);
@@ -37,7 +39,7 @@ fn main() -> i32 {
   let _p0 = v.push(0xAAu8);
   let _p1 = v.push(0xBBu8);
   let _p2 = v.push(0xCCu8);
-  let mut k : i32 = 0;
+  let mut k: i32 = 0;
   while k < words.len() {
     push_word(&mut v, words.get(k));
     k += 1;
@@ -47,7 +49,7 @@ fn main() -> i32 {
     tensor_view_1d(v.as_mut_ptr() as *const u8, v.len() as i64)
   };
 
-  let mut i : i32 = 0;
+  let mut i: i32 = 0;
   while i < words.len() {
     check(plain_u32_at(&bytes, PLAIN_TEST_AT, i as i64) == words.get(i), "plain_u32_at read a wrong word");
     check(plain_i32_at(&bytes, PLAIN_TEST_AT, i as i64) == words.get(i) as i32, "plain_i32_at read a wrong word");

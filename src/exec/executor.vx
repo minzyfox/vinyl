@@ -22,29 +22,29 @@ import vinyl::file::work;
 
 // The most rows of one batch: a `Vec` and a tensor have `i32` lengths, and a GPU index is 32-bit
 // (docs/FRICTION.md, F3; docs/ENGINES.md, R8). cuDF cuts its output chunks at the same limit.
-const BATCH_MAX_ROWS : i64 = 0x7FFF_FFFF;
+const BATCH_MAX_ROWS: i64 = 0x7FFF_FFFF;
 
 trait Executor {
   // A `HostBatch` for the CPU driver, a batch in device memory for a GPU driver.
   type Output;
 
   // The engine that `plan` checks the scan against.
-  fn engine(self : &Self) -> Engine;
+  fn engine(self: &Self) -> Engine;
 
   // The most bytes that `run` holds for planned row groups `g0 .. g1` of `plan`, counted from the
   // metadata alone, before any page is read: the batch it returns and its working memory, as if
   // the filter kept every row. Not counted: the file's mapping, the plan, the page list, and the
   // column names (docs/BATCHES.md, "Counting a batch").
-  fn cost(self : &Self, plan : &ScanPlan, g0 : i32, g1 : i32) -> u64;
+  fn cost(self: &Self, plan: &ScanPlan, g0: i32, g1: i32) -> u64;
 
   // Decode and filter the work's row groups from `file`, in file order. Every page of the work
   // was checked when the work list was made.
-  fn run(self : &mut Self, work : &WorkList, file : &MappedFile) -> Result<Self::Output, ParseError>;
+  fn run(self: &mut Self, work: &WorkList, file: &MappedFile) -> Result<Self::Output, ParseError>;
 }
 
-// Plan `s` for `e`'s engine, map the file, walk the planned pages, and run the work. The result
-// holds every selected row. A malformed page fails the scan before any value is decoded.
-pub fn collect<E : Executor>(s : &mut Scan, e : &mut E) -> Result<E::Output, ParseError> {
+/// Plan `s` for `e`'s engine, map the file, walk the planned pages, and run the work. The result
+/// holds every selected row. A malformed page fails the scan before any value is decoded.
+pub fn collect<E: Executor>(s: &mut Scan, e: &mut E) -> Result<E::Output, ParseError> {
   let p = s.plan(e.engine())?;
   let m = s.file.map()?;
   let w = work_list(p, &m)?;
@@ -58,18 +58,18 @@ pub fn collect<E : Executor>(s : &mut Scan, e : &mut E) -> Result<E::Output, Par
 // A failure ends the scan at the batch that meets it: every batch before it is delivered, then the
 // error, then nothing. A malformed page fails its batch, and a row group whose cost alone is above
 // the budget fails as `OverBudget`.
-struct Batches<E : Executor> {
-  exec : E,
-  plan : ScanPlan,
-  file : MappedFile,
-  budget : u64,
+struct Batches<E: Executor> {
+  exec: E,
+  plan: ScanPlan,
+  file: MappedFile,
+  budget: u64,
   // The first row group of the next batch.
-  next_group : i32,
-  failed : bool,
+  next_group: i32,
+  failed: bool,
 }
 
-// Plan `s` for `e`'s engine and map the file. No page is read until the first batch.
-pub fn batches<E : Executor>(s : &mut Scan, e : E, budget : u64) -> Result<Batches<E>, ParseError> {
+/// Plan `s` for `e`'s engine and map the file. No page is read until the first batch.
+pub fn batches<E: Executor>(s: &mut Scan, e: E, budget: u64) -> Result<Batches<E>, ParseError> {
   let p = s.plan(e.engine())?;
   let m = s.file.map()?;
   return Result<Batches<E>, ParseError>::Ok(Batches<E> {
@@ -77,12 +77,12 @@ pub fn batches<E : Executor>(s : &mut Scan, e : E, budget : u64) -> Result<Batch
   });
 }
 
-impl<E : Executor> Batches<E> {
-  // The smallest budget that reads the whole scan: the cost of its most costly row group. A
-  // budget below it fails as `OverBudget` at that row group.
-  pub fn smallest_budget(self : &Batches<E>) -> u64 {
-    let mut most : u64 = 0u64;
-    let mut g : i32 = 0;
+impl<E: Executor> Batches<E> {
+  /// The smallest budget that reads the whole scan: the cost of its most costly row group. A
+  /// budget below it fails as `OverBudget` at that row group.
+  pub fn smallest_budget(self: &Batches<E>) -> u64 {
+    let mut most: u64 = 0u64;
+    let mut g: i32 = 0;
     while g < self.plan.row_groups.len() {
       let c = self.exec.cost(&self.plan, g, g + 1);
       if c > most {
@@ -95,7 +95,7 @@ impl<E : Executor> Batches<E> {
 
   // The end of the run that starts at row group `g0`: the longest run whose rows and cost fit.
   // `g0` itself when its row group alone is over the budget.
-  fn run_end(self : &Batches<E>, g0 : i32) -> i32 {
+  fn run_end(self: &Batches<E>, g0: i32) -> i32 {
     let groups = self.plan.row_groups.len();
     let mut g1 = g0;
     while g1 < groups && self.plan.run_rows(g0, g1 + 1) <= BATCH_MAX_ROWS &&
@@ -106,23 +106,27 @@ impl<E : Executor> Batches<E> {
   }
 
   // The batch of row groups `g0 .. g1`: walk their pages, then run the driver.
-  fn batch_of(self : &mut Batches<E>, g0 : i32, g1 : i32) -> Result<E::Output, ParseError> {
+  fn batch_of(self: &mut Batches<E>, g0: i32, g1: i32) -> Result<E::Output, ParseError> {
     let w = work_list(self.plan.run_of(g0, g1), &self.file)?;
     return self.exec.run(&w, &self.file);
   }
 }
 
 // A row group that does not fit the budget alone.
-fn over_budget(plan : &ScanPlan, g : i32) -> ParseError {
+fn over_budget(plan: &ScanPlan, g: i32) -> ParseError {
   let rg = plan.row_groups.get_ref(g);
-  let offset = if rg.chunks.len() > 0 { rg.chunks.get(0).offset } else { 0u64 };
+  let offset = if rg.chunks.len() > 0 {
+    rg.chunks.get(0).offset
+  } else {
+    0u64
+  };
   return parse_error(ErrorKind::OverBudget, offset, "a row group needs more memory than the budget");
 }
 
-impl<E : Executor> Iterator for Batches<E> {
+impl<E: Executor> Iterator for Batches<E> {
   type Item = Result<E::Output, ParseError>;
 
-  fn next(self : &mut Batches<E>) -> Option<Result<E::Output, ParseError>> {
+  fn next(self: &mut Batches<E>) -> Option<Result<E::Output, ParseError>> {
     if self.failed || self.next_group >= self.plan.row_groups.len() {
       return Option<Result<E::Output, ParseError>>::None();
     }
@@ -135,7 +139,7 @@ impl<E : Executor> Iterator for Batches<E> {
     if g1 == g0 {
       self.failed = true;
       return Option<Result<E::Output, ParseError>>::Some(
-      Result<E::Output, ParseError>::Err(over_budget(&self.plan, g0))
+        Result<E::Output, ParseError>::Err(over_budget(&self.plan, g0))
       );
     }
     let r = self.batch_of(g0, g1);

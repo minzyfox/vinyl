@@ -23,24 +23,24 @@ import vinyl::arrow;
 import vinyl::exec::executor;
 import vinyl::exec::cpu;
 
-const RUNS : i32 = 5;
+const RUNS: i32 = 5;
 
-fn text(s : *const i8) -> String {
+fn text(s: *const i8) -> String {
   return unsafe { String::from_c_str(s) };
 }
 
-fn us_since(t : Instant) -> i64 {
+fn us_since(t: Instant) -> i64 {
   return (t.elapsed().as_nanos() / 1000u64) as i64;
 }
 
 // The rows, the nulls, and the wrapping sum of the bits of the values that are not null.
 struct Checksum {
-  rows : i64,
-  nulls : i64,
-  bits : u64,
+  rows: i64,
+  nulls: i64,
+  bits: u64,
 }
 
-fn checksum(b : &HostBatch) -> Checksum {
+fn checksum(b: &HostBatch) -> Checksum {
   let mut c = Checksum {
     rows: b.num_rows, nulls: 0i64, bits: 0u64
   };
@@ -75,9 +75,9 @@ fn checksum(b : &HostBatch) -> Checksum {
   return c;
 }
 
-fn sorted_median(v : &mut Vec<i64>) -> i64 {
+fn sorted_median(v: &mut Vec<i64>) -> i64 {
   let n = v.len();
-  let mut i : i32 = 1;
+  let mut i: i32 = 1;
   while i < n {
     let x = v.get(i);
     let mut j = i - 1;
@@ -92,7 +92,14 @@ fn sorted_median(v : &mut Vec<i64>) -> i64 {
 }
 
 // One collect of `select [column] where key < k` in `decode`: microseconds, and the checksum.
-fn once(files : &Files, path : &String, column : *const i8, k : i32, decode : i32, c : &mut Checksum) -> i64 {
+fn once(
+  files: &Files,
+  path: &String,
+  column: *const i8,
+  k: i32,
+  decode: i32,
+  c: &mut Checksum
+) -> i64 {
   let mut s = match scan(files, path) {
     Result<Scan, ParseError>::Ok(s) => {
       s
@@ -123,10 +130,17 @@ fn once(files : &Files, path : &String, column : *const i8, k : i32, decode : i3
 }
 
 // The median of `RUNS` collects in `decode`, after one to warm up.
-fn median(files : &Files, path : &String, column : *const i8, k : i32, decode : i32, c : &mut Checksum) -> i64 {
+fn median(
+  files: &Files,
+  path: &String,
+  column: *const i8,
+  k: i32,
+  decode: i32,
+  c: &mut Checksum
+) -> i64 {
   let _warm = once(files, path, column, k, decode, c);
   let mut times = Vec<i64>::new();
-  let mut r : i32 = 0;
+  let mut r: i32 = 0;
   while r < RUNS {
     let _pushed = times.push(once(files, path, column, k, decode, c));
     r += 1;
@@ -134,18 +148,18 @@ fn median(files : &Files, path : &String, column : *const i8, k : i32, decode : 
   return sorted_median(&mut times);
 }
 
-fn same(a : &Checksum, b : &Checksum) -> bool {
+fn same(a: &Checksum, b: &Checksum) -> bool {
   return a.rows == b.rows && a.nulls == b.nulls && a.bits == b.bits;
 }
 
-fn ms(us : i64) -> String {
+fn ms(us: i64) -> String {
   let mut s = (us / 1000).to_string();
   s.push_str(&text("."));
   s.push_str(&((us % 1000) / 100).to_string());
   return s;
 }
 
-fn column_name(c : i32) -> *const i8 {
+fn column_name(c: i32) -> *const i8 {
   if c == 0 {
     return "plain";
   }
@@ -158,7 +172,7 @@ fn column_name(c : i32) -> *const i8 {
   return "optdict";
 }
 
-fn main(root : Root, args : Vec<String>) -> i32 {
+fn main(root: Root, args: Vec<String>) -> i32 {
   if args.len() < 2 {
     panic("give the file from scripts/generate-selective-file.py");
   }
@@ -170,7 +184,7 @@ fn main(root : Root, args : Vec<String>) -> i32 {
   println!("column  k  rows  all_ms  selected_ms  auto_ms");
   for c in 0..4 {
     let column = column_name(c);
-    let mut i : i32 = 0;
+    let mut i: i32 = 0;
     while i < ks.len() {
       let k = ks.get(i);
       let mut ca = Checksum {

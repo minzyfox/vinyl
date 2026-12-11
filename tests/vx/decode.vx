@@ -4,6 +4,7 @@
 // refusal with its kind, file offset, column and page. Then every planned chunk of the four
 // fixtures in scope decodes to the values that scripts/generate-parquet-fixtures.py wrote, with
 // exact FLOAT bits. Run with scripts/test-vx.sh. It prints "decode: ok".
+import core::panic;
 import core::ptr;
 import core::convert;
 import core::option;
@@ -18,29 +19,30 @@ import vinyl::file::metadata;
 import vinyl::file::pages;
 import vinyl::scan;
 
-const TRUNCATED : i32 = 2;
-const BAD_LENGTH : i32 = 4;
-const MALFORMED : i32 = 5;
-const UNSUPPORTED : i32 = 6;
+const TRUNCATED: i32 = 2;
+const BAD_LENGTH: i32 = 4;
+const MALFORMED: i32 = 5;
+const UNSUPPORTED: i32 = 6;
 
 // The file offset of the first byte of every hand-built chunk.
-const CHUNK_BASE : u64 = 1000u64;
+const CHUNK_BASE: u64 = 1000u64;
 
 // The file column that every hand-built chunk belongs to.
-const CHUNK_COLUMN : i32 = 3;
+const CHUNK_COLUMN: i32 = 3;
 
-fn check(ok : bool, what : *const i8) -> void {
+// Stop the program with `what` when `ok` is false, naming the line of the check that failed.
+fn check(ok: bool, what: *const i8, at: Caller) -> void {
   if !ok {
-    panic(what);
+    panic(what, at);
   }
 }
 
-fn text(s : *const i8) -> String {
+fn text(s: *const i8) -> String {
   return unsafe { String::from_c_str(s) };
 }
 
-fn same_text(a : *const i8, b : *const i8) -> bool {
-  let mut i : u64 = 0u64;
+fn same_text(a: *const i8, b: *const i8) -> bool {
+  let mut i: u64 = 0u64;
   loop {
     let x = unsafe { *add(a, i as usize) } as u8;
     let y = unsafe { *add(b, i as usize) } as u8;
@@ -55,7 +57,7 @@ fn same_text(a : *const i8, b : *const i8) -> bool {
 }
 
 // An unsigned LEB128 varint.
-fn push_varint(v : &mut Vec<u8>, value : u64) -> void {
+fn push_varint(v: &mut Vec<u8>, value: u64) -> void {
   let mut x = value;
   while x >= 128u64 {
     let _pushed = v.push(((x & 127u64) as u8) | 128u8);
@@ -66,7 +68,7 @@ fn push_varint(v : &mut Vec<u8>, value : u64) -> void {
 
 // A Thrift compact i32 field that follows the previous field by one id: a header byte, then
 // the zigzag varint.
-fn push_i32_field(v : &mut Vec<u8>, delta : u8, x : i32) -> void {
+fn push_i32_field(v: &mut Vec<u8>, delta: u8, x: i32) -> void {
   let _pushed = v.push((delta << 4u8) | 5u8);
   let zz = ((x << 1) ^ (x >> 31)) as u32;
   push_varint(v, u64::from(zz));
@@ -74,12 +76,27 @@ fn push_i32_field(v : &mut Vec<u8>, delta : u8, x : i32) -> void {
 
 // A PageHeader: `page_type`, both sizes, and a DataPageHeader with `num_values` and `encoding`
 // (levels RLE).
-fn push_header(v : &mut Vec<u8>, page_type : i32, uncompressed : i32, compressed : i32, num_values : i32, encoding : i32) -> void {
+fn push_header(
+  v: &mut Vec<u8>,
+  page_type: i32,
+  uncompressed: i32,
+  compressed: i32,
+  num_values: i32,
+  encoding: i32
+) -> void {
   push_header_levels(v, page_type, uncompressed, compressed, num_values, encoding, 3);
 }
 
 // `push_header` with definition levels in `def_encoding`.
-fn push_header_levels(v : &mut Vec<u8>, page_type : i32, uncompressed : i32, compressed : i32, num_values : i32, encoding : i32, def_encoding : i32) -> void {
+fn push_header_levels(
+  v: &mut Vec<u8>,
+  page_type: i32,
+  uncompressed: i32,
+  compressed: i32,
+  num_values: i32,
+  encoding: i32,
+  def_encoding: i32
+) -> void {
   push_i32_field(v, 1u8, page_type);
   push_i32_field(v, 1u8, uncompressed);
   push_i32_field(v, 1u8, compressed);
@@ -93,15 +110,15 @@ fn push_header_levels(v : &mut Vec<u8>, page_type : i32, uncompressed : i32, com
   let _end_page = v.push(0u8);
 }
 
-fn push_bytes(v : &mut Vec<u8>, b : &Vec<u8>) -> void {
-  let mut i : i32 = 0;
+fn push_bytes(v: &mut Vec<u8>, b: &Vec<u8>) -> void {
+  let mut i: i32 = 0;
   while i < b.len() {
     let _pushed = v.push(b.get(i));
     i += 1;
   }
 }
 
-fn bytes2(a : u8, b : u8) -> Vec<u8> {
+fn bytes2(a: u8, b: u8) -> Vec<u8> {
   let mut v = Vec<u8>::new();
   let _a = v.push(a);
   let _b = v.push(b);
@@ -111,7 +128,14 @@ fn bytes2(a : u8, b : u8) -> Vec<u8> {
 // A V1 PLAIN data page of an optional column: definition levels in `def_encoding`, a body of
 // the levels' length `levels_len`, the level bytes `levels` and the value bytes `values`.
 // Returns the file offset of the body, after the header.
-fn push_optional(v : &mut Vec<u8>, num_values : i32, def_encoding : i32, levels_len : u32, levels : &Vec<u8>, values : &Vec<u8>) -> u64 {
+fn push_optional(
+  v: &mut Vec<u8>,
+  num_values: i32,
+  def_encoding: i32,
+  levels_len: u32,
+  levels: &Vec<u8>,
+  values: &Vec<u8>
+) -> u64 {
   let size = 4 + levels.len() + values.len();
   push_header_levels(v, 0, size, size, num_values, 0, def_encoding);
   let body = CHUNK_BASE + v.len() as u64;
@@ -121,11 +145,11 @@ fn push_optional(v : &mut Vec<u8>, num_values : i32, def_encoding : i32, levels_
   return body;
 }
 
-fn decode_optional(v : &Vec<u8>, num_values : i64, t : i32) -> Result<Decoded, ParseError> {
+fn decode_optional(v: &Vec<u8>, num_values: i64, t: i32) -> Result<Decoded, ParseError> {
   return decode_column_chunk(unsafe { vec_reader(v, CHUNK_BASE) }, num_values, t, true, CHUNK_COLUMN);
 }
 
-fn decoded(r : Result<Decoded, ParseError>) -> Decoded {
+fn decoded(r: Result<Decoded, ParseError>) -> Decoded {
   match r {
     Result<Decoded, ParseError>::Ok(d) => {
       return d;
@@ -138,7 +162,7 @@ fn decoded(r : Result<Decoded, ParseError>) -> Decoded {
 }
 
 // The values of an optional chunk's decode, or its error, for `fails` and the typed readers.
-fn values_or_error(r : Result<Decoded, ParseError>) -> Result<ColumnValues, ParseError> {
+fn values_or_error(r: Result<Decoded, ParseError>) -> Result<ColumnValues, ParseError> {
   match r {
     Result<Decoded, ParseError>::Ok(d) => {
       return Result<ColumnValues, ParseError>::Ok(d.values);
@@ -150,8 +174,8 @@ fn values_or_error(r : Result<Decoded, ParseError>) -> Result<ColumnValues, Pars
 }
 
 // The 4 bytes of `w`, low byte first.
-fn push_word(v : &mut Vec<u8>, w : u32) -> void {
-  let mut k : u32 = 0u32;
+fn push_word(v: &mut Vec<u8>, w: u32) -> void {
+  let mut k: u32 = 0u32;
   while k < 4u32 {
     let _pushed = v.push(((w >> (k * 8u32)) & 255u32) as u8);
     k += 1u32;
@@ -159,17 +183,17 @@ fn push_word(v : &mut Vec<u8>, w : u32) -> void {
 }
 
 // A V1 PLAIN data page of the words in `words`, with correct sizes.
-fn push_page(v : &mut Vec<u8>, words : &Vec<u32>) -> void {
+fn push_page(v: &mut Vec<u8>, words: &Vec<u32>) -> void {
   let size = words.len() * 4;
   push_header(v, 0, size, size, words.len(), 0);
-  let mut i : i32 = 0;
+  let mut i: i32 = 0;
   while i < words.len() {
     push_word(v, words.get(i));
     i += 1;
   }
 }
 
-fn words2(a : u32, b : u32) -> Vec<u32> {
+fn words2(a: u32, b: u32) -> Vec<u32> {
   let mut v = Vec<u32>::new();
   let _a = v.push(a);
   let _b = v.push(b);
@@ -177,9 +201,9 @@ fn words2(a : u32, b : u32) -> Vec<u32> {
 }
 
 // A V1 PLAIN data page of `num_values` values whose body is `body`, with correct sizes.
-fn push_body(v : &mut Vec<u8>, num_values : i32, body : &Vec<u8>) -> void {
+fn push_body(v: &mut Vec<u8>, num_values: i32, body: &Vec<u8>) -> void {
   push_header(v, 0, body.len(), body.len(), num_values, 0);
-  let mut i : i32 = 0;
+  let mut i: i32 = 0;
   while i < body.len() {
     let _pushed = v.push(body.get(i));
     i += 1;
@@ -187,7 +211,7 @@ fn push_body(v : &mut Vec<u8>, num_values : i32, body : &Vec<u8>) -> void {
 }
 
 // A dictionary page header: `size` bytes of `num_values` values in `encoding`.
-fn push_dictionary_header(v : &mut Vec<u8>, size : i32, num_values : i32, encoding : i32) -> void {
+fn push_dictionary_header(v: &mut Vec<u8>, size: i32, num_values: i32, encoding: i32) -> void {
   push_i32_field(v, 1u8, 2);
   push_i32_field(v, 1u8, size);
   push_i32_field(v, 1u8, size);
@@ -200,9 +224,9 @@ fn push_dictionary_header(v : &mut Vec<u8>, size : i32, num_values : i32, encodi
 }
 
 // A PLAIN dictionary page of the INT32 words `words`.
-fn push_dictionary(v : &mut Vec<u8>, words : &Vec<u32>) -> void {
+fn push_dictionary(v: &mut Vec<u8>, words: &Vec<u32>) -> void {
   push_dictionary_header(v, words.len() * 4, words.len(), 0);
-  let mut i : i32 = 0;
+  let mut i: i32 = 0;
   while i < words.len() {
     push_word(v, words.get(i));
     i += 1;
@@ -212,14 +236,14 @@ fn push_dictionary(v : &mut Vec<u8>, words : &Vec<u32>) -> void {
 // A data page of a required column, of `num_values` rows in `encoding` (8 RLE_DICTIONARY, 2
 // PLAIN_DICTIONARY), whose body is `body`: a bit width, then the indexes. Returns the file
 // offset of the body.
-fn push_indexed(v : &mut Vec<u8>, num_values : i32, encoding : i32, body : &Vec<u8>) -> u64 {
+fn push_indexed(v: &mut Vec<u8>, num_values: i32, encoding: i32, body: &Vec<u8>) -> u64 {
   push_header(v, 0, body.len(), body.len(), num_values, encoding);
   let at = CHUNK_BASE + v.len() as u64;
   push_bytes(v, body);
   return at;
 }
 
-fn bytes_of(a : u8, b : u8, c : u8, d : u8, n : i32) -> Vec<u8> {
+fn bytes_of(a: u8, b: u8, c: u8, d: u8, n: i32) -> Vec<u8> {
   let mut v = Vec<u8>::new();
   let _a = v.push(a);
   if n > 1 {
@@ -234,14 +258,14 @@ fn bytes_of(a : u8, b : u8, c : u8, d : u8, n : i32) -> Vec<u8> {
   return v;
 }
 
-fn words3(a : u32, b : u32, c : u32) -> Vec<u32> {
+fn words3(a: u32, b: u32, c: u32) -> Vec<u32> {
   let mut v = words2(a, b);
   let _c = v.push(c);
   return v;
 }
 
 // The pages of a chunk, and its decode with each row's dictionary index.
-fn decode_with_indices(v : &Vec<u8>, num_values : i64, t : i32, nullable : bool) -> Decoded {
+fn decode_with_indices(v: &Vec<u8>, num_values: i64, t: i32, nullable: bool) -> Decoded {
   let r = unsafe { vec_reader(v, CHUNK_BASE) };
   let spans = match pages_of(r, num_values, t, nullable, CHUNK_COLUMN) {
     Result<Vec<PageSpan>, ParseError>::Ok(s) => {
@@ -256,12 +280,12 @@ fn decode_with_indices(v : &Vec<u8>, num_values : i64, t : i32, nullable : bool)
   return decode_indexed(&bytes, CHUNK_BASE, &spans, num_values, t, nullable, false);
 }
 
-fn decode(v : &Vec<u8>, num_values : i64, t : i32) -> Result<ColumnValues, ParseError> {
+fn decode(v: &Vec<u8>, num_values: i64, t: i32) -> Result<ColumnValues, ParseError> {
   return decode_chunk(unsafe { vec_reader(v, CHUNK_BASE) }, num_values, t, CHUNK_COLUMN);
 }
 
 // The values of an INT32 chunk, or a stop.
-fn ints(r : Result<ColumnValues, ParseError>) -> Vec<i32> {
+fn ints(r: Result<ColumnValues, ParseError>) -> Vec<i32> {
   match r {
     Result<ColumnValues, ParseError>::Ok(c) => {
       match c {
@@ -283,7 +307,7 @@ fn ints(r : Result<ColumnValues, ParseError>) -> Vec<i32> {
   }
 }
 
-fn floats(r : Result<ColumnValues, ParseError>) -> Vec<u32> {
+fn floats(r: Result<ColumnValues, ParseError>) -> Vec<u32> {
   match r {
     Result<ColumnValues, ParseError>::Ok(c) => {
       match c {
@@ -305,7 +329,7 @@ fn floats(r : Result<ColumnValues, ParseError>) -> Vec<u32> {
   }
 }
 
-fn longs(r : Result<ColumnValues, ParseError>) -> Vec<i64> {
+fn longs(r: Result<ColumnValues, ParseError>) -> Vec<i64> {
   match r {
     Result<ColumnValues, ParseError>::Ok(c) => {
       match c {
@@ -324,7 +348,7 @@ fn longs(r : Result<ColumnValues, ParseError>) -> Vec<i64> {
   }
 }
 
-fn doubles(r : Result<ColumnValues, ParseError>) -> Vec<u64> {
+fn doubles(r: Result<ColumnValues, ParseError>) -> Vec<u64> {
   match r {
     Result<ColumnValues, ParseError>::Ok(c) => {
       match c {
@@ -343,7 +367,7 @@ fn doubles(r : Result<ColumnValues, ParseError>) -> Vec<u64> {
   }
 }
 
-fn flags(r : Result<ColumnValues, ParseError>) -> Vec<u8> {
+fn flags(r: Result<ColumnValues, ParseError>) -> Vec<u8> {
   match r {
     Result<ColumnValues, ParseError>::Ok(c) => {
       match c {
@@ -362,7 +386,7 @@ fn flags(r : Result<ColumnValues, ParseError>) -> Vec<u8> {
   }
 }
 
-fn option_is(o : Option<i32>, want : i32) -> bool {
+fn option_is(o: Option<i32>, want: i32) -> bool {
   match o {
     Option<i32>::Some(v) => {
       return v == want;
@@ -375,7 +399,13 @@ fn option_is(o : Option<i32>, want : i32) -> bool {
 
 // `r` fails with kind `code` at file offset `offset`, with `reason`, in `CHUNK_COLUMN` and page
 // `page` (-1 for no page).
-fn fails(r : Result<ColumnValues, ParseError>, code : i32, offset : u64, page : i32, reason : *const i8) -> bool {
+fn fails(
+  r: Result<ColumnValues, ParseError>,
+  code: i32,
+  offset: u64,
+  page: i32,
+  reason: *const i8
+) -> bool {
   match r {
     Result<ColumnValues, ParseError>::Ok(_c) => {
       println!("decoded, but should fail: {}", text(reason));
@@ -425,7 +455,7 @@ fn decodes_wide_and_bit_chunks() -> void {
   let _lo = w.push(0xFFFF_FFFEu32);
   let _hi = w.push(0xFFFF_FFFFu32);
   push_header(&mut big, 0, 16, 16, 2, 0);
-  let mut i : i32 = 0;
+  let mut i: i32 = 0;
   while i < w.len() {
     push_word(&mut big, w.get(i));
     i += 1;
@@ -447,7 +477,7 @@ fn decodes_wide_and_bit_chunks() -> void {
   let d = doubles(decode(&real, 3, TYPE_DOUBLE));
   check(d.len() == 3, "DOUBLE: 3 values");
   check(d.get(0) == 0x8000_0000_0000_0000u64 && d.get(1) == 0x7FF8_0000_0000_0001u64 && d.get(2) == 1u64,
-  "DOUBLE: the bits");
+    "DOUBLE: the bits");
 
   // Two BOOLEAN pages: 10 values in 2 bytes, least significant bit first, then 3 values in a byte
   // whose unused high bits are set, which the decoder ignores.
@@ -462,7 +492,7 @@ fn decodes_wide_and_bit_chunks() -> void {
   let f = flags(decode(&flag, 13, TYPE_BOOLEAN));
   check(f.len() == 13, "BOOLEAN: 13 values");
   let want = [1u8, 0u8, 1u8, 0u8, 0u8, 1u8, 0u8, 1u8, 0u8, 1u8, 1u8, 0u8, 1u8];
-  let mut k : i32 = 0;
+  let mut k: i32 = 0;
   while k < 13 {
     check(f.get(k) == want[k], "BOOLEAN: a value");
     k += 1;
@@ -476,17 +506,17 @@ fn decodes_wide_and_bit_chunks() -> void {
   push_word(&mut wide, 2u32);
   push_word(&mut wide, 3u32);
   check(fails(decode(&wide, 2, TYPE_INT64), MALFORMED, CHUNK_BASE, 0,
-  "a page's size is not the size of its values"), "12 bytes for 2 INT64 values");
+    "a page's size is not the size of its values"), "12 bytes for 2 INT64 values");
   let mut two = Vec<u8>::new();
   let _t0 = two.push(1u8);
   let _t1 = two.push(0u8);
   let mut loose = Vec<u8>::new();
   push_body(&mut loose, 3, &two);
   check(fails(decode(&loose, 3, TYPE_BOOLEAN), MALFORMED, CHUNK_BASE, 0,
-  "a page's size is not the size of its values"), "2 bytes for 3 BOOLEAN values");
+    "a page's size is not the size of its values"), "2 bytes for 3 BOOLEAN values");
   let one_byte = Vec<u8>::new();
   check(fails(decode(&one_byte, 9, TYPE_BOOLEAN), BAD_LENGTH, CHUNK_BASE, -1,
-  "a column chunk is shorter than its values"), "a BOOLEAN chunk shorter than its values");
+    "a column chunk is shorter than its values"), "a BOOLEAN chunk shorter than its values");
 }
 
 fn refuses_bad_chunks() -> void {
@@ -496,18 +526,18 @@ fn refuses_bad_chunks() -> void {
   let header_len = page_len - 8u64;
 
   check(fails(decode(&page, 2147483648, TYPE_INT32), UNSUPPORTED, CHUNK_BASE, -1,
-  "a column chunk of 2^31 values or more"), "2^31 values");
+    "a column chunk of 2^31 values or more"), "2^31 values");
   check(fails(decode(&page, -1, TYPE_INT32), BAD_LENGTH, CHUNK_BASE, -1,
-  "a column chunk has a negative num_values"), "negative num_values");
+    "a column chunk has a negative num_values"), "negative num_values");
   let short = Vec<u8>::new();
   check(fails(decode(&short, 1, TYPE_INT32), BAD_LENGTH, CHUNK_BASE, -1,
-  "a column chunk is shorter than its values"), "a chunk shorter than its values");
+    "a column chunk is shorter than its values"), "a chunk shorter than its values");
 
   // The page holds 2 values; the chunk declares 1, then 3.
   check(fails(decode(&page, 1, TYPE_INT32), MALFORMED, CHUNK_BASE, 0,
-  "a page holds more values than its column chunk"), "a page with too many values");
+    "a page holds more values than its column chunk"), "a page with too many values");
   check(fails(decode(&page, 3, TYPE_INT32), MALFORMED, CHUNK_BASE + page_len, -1,
-  "the pages hold fewer values than their column chunk"), "pages with too few values");
+    "the pages hold fewer values than their column chunk"), "pages with too few values");
 
   // Sizes: two different ones, a negative one, and 12 bytes for 2 values.
   let mut sizes = Vec<u8>::new();
@@ -515,27 +545,27 @@ fn refuses_bad_chunks() -> void {
   push_word(&mut sizes, 1u32);
   push_word(&mut sizes, 2u32);
   check(fails(decode(&sizes, 2, TYPE_INT32), MALFORMED, CHUNK_BASE, 0,
-  "an uncompressed page has two different sizes"), "two sizes");
+    "an uncompressed page has two different sizes"), "two sizes");
   let mut negative = Vec<u8>::new();
   push_header(&mut negative, 0, -8, -8, 2, 0);
   push_word(&mut negative, 1u32);
   push_word(&mut negative, 2u32);
   check(fails(decode(&negative, 2, TYPE_INT32), BAD_LENGTH, CHUNK_BASE, 0,
-  "a page has a negative compressed_page_size"), "a negative size");
+    "a page has a negative compressed_page_size"), "a negative size");
   let mut wide = Vec<u8>::new();
   push_header(&mut wide, 0, 12, 12, 2, 0);
   push_word(&mut wide, 1u32);
   push_word(&mut wide, 2u32);
   push_word(&mut wide, 3u32);
   check(fails(decode(&wide, 2, TYPE_INT32), MALFORMED, CHUNK_BASE, 0,
-  "a page's size is not the size of its values"), "12 bytes for 2 values");
+    "a page's size is not the size of its values"), "12 bytes for 2 values");
 
   // The page declares 8 bytes, and the chunk ends 4 bytes into them.
   let mut cut = Vec<u8>::new();
   push_header(&mut cut, 0, 8, 8, 2, 0);
   push_word(&mut cut, 1u32);
   check(fails(decode(&cut, 2, TYPE_INT32), TRUNCATED, CHUNK_BASE + header_len, 0,
-  "a page runs past the end of its column chunk"), "a page cut short");
+    "a page runs past the end of its column chunk"), "a page cut short");
 
   // A good page, then a V2 page: the refusal names page 1, at the second header.
   let mut v2 = Vec<u8>::new();
@@ -544,18 +574,18 @@ fn refuses_bad_chunks() -> void {
   push_word(&mut v2, 3u32);
   push_word(&mut v2, 4u32);
   check(fails(decode(&v2, 4, TYPE_INT32), UNSUPPORTED, CHUNK_BASE + page_len, 1,
-  "data page V2 needs milestone 2"), "a V2 page after a V1 page");
+    "data page V2 needs milestone 2"), "a V2 page after a V1 page");
   // RLE (3) values in place of PLAIN.
   let mut rle = Vec<u8>::new();
   push_header(&mut rle, 0, 8, 8, 2, 3);
   push_word(&mut rle, 1u32);
   push_word(&mut rle, 2u32);
   check(fails(decode(&rle, 2, TYPE_INT32), UNSUPPORTED, CHUNK_BASE, 0,
-  "the page uses an encoding that needs a later milestone"), "an RLE page");
+    "the page uses an encoding that needs a later milestone"), "an RLE page");
 }
 
 // The values that scripts/generate-parquet-fixtures.py writes in row `i` of every fixture.
-fn fixture_id(i : i64) -> i32 {
+fn fixture_id(i: i64) -> i32 {
   let k = i % 8;
   if k == 0 {
     return 0;
@@ -581,7 +611,7 @@ fn fixture_id(i : i64) -> i32 {
   return 256;
 }
 
-fn fixture_bits(i : i64) -> u32 {
+fn fixture_bits(i: i64) -> u32 {
   let mut bits = Vec<u32>::new();
   let _0 = bits.push(0u32);
   let _1 = bits.push(0x8000_0000u32);
@@ -606,7 +636,7 @@ fn fixture_bits(i : i64) -> u32 {
 
 // Decode every planned chunk of `path` and compare each value with the generator's.
 // Returns the number of rows checked.
-fn decodes_fixture(files : &Files, path : *const i8, rows : i64) -> i64 {
+fn decodes_fixture(files: &Files, path: *const i8, rows: i64) -> i64 {
   let mut s = match scan(files, &text(path)) {
     Result<Scan, ParseError>::Ok(s) => {
       s
@@ -623,10 +653,10 @@ fn decodes_fixture(files : &Files, path : *const i8, rows : i64) -> i64 {
       panic("a fixture does not plan");
     }
   };
-  let mut g : i32 = 0;
+  let mut g: i32 = 0;
   while g < p.row_groups.len() {
     let rg = p.row_groups.get_ref(g);
-    let mut c : i32 = 0;
+    let mut c: i32 = 0;
     while c < p.columns.len() {
       let pc = p.columns.get_ref(c);
       let range = rg.chunks.get(c);
@@ -639,8 +669,8 @@ fn decodes_fixture(files : &Files, path : *const i8, rows : i64) -> i64 {
         }
       };
       let decoded = decode_chunk(unsafe { vec_reader(&bytes, range.offset) }, range.num_values,
-      pc.physical_type, pc.column);
-      let mut i : i64 = 0;
+        pc.physical_type, pc.column);
+      let mut i: i64 = 0;
       if pc.physical_type == TYPE_INT32 {
         let v = ints(decoded);
         check(i64::from(v.len()) == rg.num_rows, "a fixture chunk has the wrong number of values");
@@ -681,13 +711,13 @@ fn decodes_optional_chunks() -> void {
   check(d.nulls == 5 && d.valid.len() == 8, "an optional INT32 chunk has 5 nulls in 8 rows");
   let got = ints(Result<ColumnValues, ParseError>::Ok(d.values));
   check(got.get(0) == 10 && got.get(1) == 0 && got.get(2) == 20 && got.get(3) == 30 && got.get(4) == 0 &&
-  got.get(5) == 0 && got.get(7) == 0, "an optional INT32 chunk's values, with 0 for each null");
+    got.get(5) == 0 && got.get(7) == 0, "an optional INT32 chunk's values, with 0 for each null");
   check(d.valid.get(0) == 1u8 && d.valid.get(1) == 0u8 && d.valid.get(3) == 1u8 && d.valid.get(4) == 0u8 &&
-  d.valid.get(5) == 0u8 && d.valid.get(7) == 0u8, "an optional INT32 chunk's validity");
+    d.valid.get(5) == 0u8 && d.valid.get(7) == 0u8, "an optional INT32 chunk's validity");
   selected_rows_agree(&v, 8, true, "decode_rows of the optional PLAIN chunk");
   // The same column read as required is refused: its page is not the size of 5 values.
   check(fails(decode(&v, 8, TYPE_INT32), MALFORMED, CHUNK_BASE, 0, "a page's size is not the size of its values"),
-  "an optional page read as required");
+    "an optional page read as required");
 
   // BOOLEAN: 4 values (RLE run of 1), then null, true, false (bit-packed 0 1 1, values 0b01).
   let mut b = Vec<u8>::new();
@@ -701,14 +731,14 @@ fn decodes_optional_chunks() -> void {
   let f = flags(Result<ColumnValues, ParseError>::Ok(db.values));
   check(db.nulls == 1, "an optional BOOLEAN chunk has one null");
   check(f.get(0) == 0u8 && f.get(1) == 1u8 && f.get(2) == 0u8 && f.get(3) == 1u8 && f.get(4) == 0u8 &&
-  f.get(5) == 1u8 && f.get(6) == 0u8, "an optional BOOLEAN chunk's values");
+    f.get(5) == 1u8 && f.get(6) == 0u8, "an optional BOOLEAN chunk's values");
   check(db.valid.get(4) == 0u8 && db.valid.get(5) == 1u8 && db.valid.get(6) == 1u8, "an optional BOOLEAN chunk's validity");
 
   // Refusals. Each chunk is one page whose header is at CHUNK_BASE.
   let mut bp = Vec<u8>::new();
   let _b0 = push_optional(&mut bp, 5, 4, 2u32, &bytes2(0x03u8, 0x0Du8), &vals);
   check(fails(values_or_error(decode_optional(&bp, 5, TYPE_INT32)), UNSUPPORTED, CHUNK_BASE, 0,
-  "definition levels in an encoding other than RLE are not supported"), "BIT_PACKED definition levels");
+    "definition levels in an encoding other than RLE are not supported"), "BIT_PACKED definition levels");
 
   let mut short = Vec<u8>::new();
   push_header(&mut short, 0, 3, 3, 1, 0);
@@ -716,24 +746,24 @@ fn decodes_optional_chunks() -> void {
   push_bytes(&mut short, &bytes2(1u8, 0u8));
   let _third = short.push(0u8);
   check(fails(values_or_error(decode_optional(&short, 1, TYPE_INT32)), TRUNCATED, short_body, 0,
-  "a page is shorter than the length of its definition levels"), "a page shorter than 4 bytes");
+    "a page is shorter than the length of its definition levels"), "a page shorter than 4 bytes");
 
   let mut long = Vec<u8>::new();
   let long_body = push_optional(&mut long, 5, 3, 15u32, &bytes2(0x03u8, 0x0Du8), &vals);
   check(fails(values_or_error(decode_optional(&long, 5, TYPE_INT32)), BAD_LENGTH, long_body, 0,
-  "a page's definition levels run past the page"), "levels longer than their page");
+    "a page's definition levels run past the page"), "levels longer than their page");
 
   // Levels that end after 1 of 5 rows; the values are not reached.
   let mut cut = Vec<u8>::new();
   let cut_body = push_optional(&mut cut, 5, 3, 2u32, &bytes2(0x02u8, 0x01u8), &vals);
   check(fails(values_or_error(decode_optional(&cut, 5, TYPE_INT32)), TRUNCATED, cut_body + 6u64, 0,
-  "an RLE/bit-packed stream ends before its values"), "levels that end early");
+    "an RLE/bit-packed stream ends before its values"), "levels that end early");
 
   // A level of 2 in a column whose maximum is 1.
   let mut high = Vec<u8>::new();
   let high_body = push_optional(&mut high, 1, 3, 2u32, &bytes2(0x02u8, 0x02u8), &vals);
   check(fails(values_or_error(decode_optional(&high, 1, TYPE_INT32)), MALFORMED, high_body + 5u64, 0,
-  "an RLE run's value does not fit its bit width"), "a level above 1");
+    "an RLE run's value does not fit its bit width"), "a level above 1");
 
   // Levels that count 3 values, before 4 values' bytes.
   let mut more = Vec<u8>::new();
@@ -742,13 +772,13 @@ fn decodes_optional_chunks() -> void {
   let mut extra = Vec<u8>::new();
   let _e0 = push_optional(&mut extra, 5, 3, 2u32, &bytes2(0x03u8, 0x0Du8), &more);
   check(fails(values_or_error(decode_optional(&extra, 5, TYPE_INT32)), MALFORMED, CHUNK_BASE, 0,
-  "a page's size is not the size of its values"), "more values than the levels count");
+    "a page's size is not the size of its values"), "more values than the levels count");
 }
 
 // `decode_rows` of chunk `v` (INT32, `n` rows) agrees with `decode_spans` gathered at the same
 // rows, value and validity, for each selection of the rows `i` with `i % step == phase`, steps 1
 // to 4, and for the empty selection.
-fn selected_rows_agree(v : &Vec<u8>, n : i64, nullable : bool, what : *const i8) -> void {
+fn selected_rows_agree(v: &Vec<u8>, n: i64, nullable: bool, what: *const i8) -> void {
   let r = unsafe { vec_reader(v, CHUNK_BASE) };
   let spans = match pages_of(r, n, TYPE_INT32, nullable, CHUNK_COLUMN) {
     Result<Vec<PageSpan>, ParseError>::Ok(s) => {
@@ -762,12 +792,12 @@ fn selected_rows_agree(v : &Vec<u8>, n : i64, nullable : bool, what : *const i8)
   let whole = decode_spans(&bytes, CHUNK_BASE, &spans, n, TYPE_INT32, nullable);
   let all_valid = whole.valid;
   let all = ints(Result<ColumnValues, ParseError>::Ok(whole.values));
-  let mut step : i32 = 1;
+  let mut step: i32 = 1;
   while step <= 5 {
-    let mut phase : i32 = 0;
+    let mut phase: i32 = 0;
     while phase < step {
       let mut sel = Vec<i32>::new();
-      let mut i : i32 = 0;
+      let mut i: i32 = 0;
       // Step 5 selects nothing.
       while step < 5 && i64::from(i) < n {
         if i % step == phase {
@@ -780,9 +810,13 @@ fn selected_rows_agree(v : &Vec<u8>, n : i64, nullable : bool, what : *const i8)
       let nulls = d.nulls;
       let got = ints(Result<ColumnValues, ParseError>::Ok(d.values));
       check(got.len() == sel.len(), what);
-      check(valid.len() == if nullable { sel.len() } else { 0 }, what);
-      let mut want_nulls : i32 = 0;
-      let mut k : i32 = 0;
+      check(valid.len() == if nullable {
+        sel.len()
+      } else {
+        0
+      }, what);
+      let mut want_nulls: i32 = 0;
+      let mut k: i32 = 0;
       while k < sel.len() {
         let row = sel.get(k);
         if got.get(k) != all.get(row) {
@@ -818,14 +852,14 @@ fn decodes_dictionary_chunks() -> void {
   let got = ints(decode(&v, 10, TYPE_INT32));
   check(got.len() == 10, "a dictionary chunk: 10 values");
   check(got.get(0) == 30 && got.get(1) == 10 && got.get(2) == 20 && got.get(3) == 20 && got.get(4) == 30 &&
-  got.get(5) == 7 && got.get(6) == 8 && got.get(7) == 20 && got.get(9) == 20, "a dictionary chunk's values");
+    got.get(5) == 7 && got.get(6) == 8 && got.get(7) == 20 && got.get(9) == 20, "a dictionary chunk's values");
   let d = decode_with_indices(&v, 10, TYPE_INT32, false);
   let idx = d.indices;
   check(idx.len() == 10 && idx.get(0) == 2 && idx.get(1) == 0 && idx.get(2) == 1 && idx.get(4) == 2 &&
-  idx.get(5) == 0 && idx.get(6) == 0 && idx.get(7) == 1 && idx.get(9) == 1, "a dictionary chunk's indexes");
+    idx.get(5) == 0 && idx.get(6) == 0 && idx.get(7) == 1 && idx.get(9) == 1, "a dictionary chunk's indexes");
   let left = ints(Result<ColumnValues, ParseError>::Ok(d.values));
   check(left.get(0) == 0 && left.get(4) == 0 && left.get(5) == 7 && left.get(6) == 8 && left.get(7) == 0,
-  "without the look-up, only the PLAIN rows have values");
+    "without the look-up, only the PLAIN rows have values");
   let dict = ints(Result<ColumnValues, ParseError>::Ok(d.dictionary));
   check(dict.len() == 3 && dict.get(0) == 10 && dict.get(2) == 30, "a dictionary chunk's dictionary");
   // A chunk of PLAIN pages keeps no indexes.
@@ -861,11 +895,11 @@ fn decodes_dictionary_chunks() -> void {
   check(od.nulls == 5, "an optional dictionary chunk has 5 nulls");
   let ov = ints(Result<ColumnValues, ParseError>::Ok(od.values));
   check(ov.get(0) == 20 && ov.get(1) == 0 && ov.get(2) == 10 && ov.get(3) == 30 && ov.get(4) == 0 && ov.get(7) == 0,
-  "an optional dictionary chunk's values, with 0 for each null");
+    "an optional dictionary chunk's values, with 0 for each null");
   let od2 = decode_with_indices(&o, 8, TYPE_INT32, true);
   let oi = od2.indices;
   check(oi.get(0) == 1 && oi.get(1) == 0 && oi.get(2) == 0 && oi.get(3) == 2 && oi.get(4) == 0 && oi.get(7) == 0,
-  "an optional dictionary chunk's indexes, with 0 for each null");
+    "an optional dictionary chunk's indexes, with 0 for each null");
 
   // Only the selected rows (docs/DECODE.md, "Decoding only the selected rows"), of the mixed
   // chunk, the optional one, the run of width 0, and a chunk of PLAIN pages.
@@ -885,67 +919,67 @@ fn decodes_dictionary_chunks() -> void {
   push_dictionary(&mut past, &words3(10u32, 20u32, 30u32));
   let past_body = push_indexed(&mut past, 1, 8, &bytes_of(0x02u8, 0x02u8, 0x03u8, 0u8, 3));
   check(fails(decode(&past, 1, TYPE_INT32), MALFORMED, past_body + 2u64, 1,
-  "a dictionary index is past the end of its dictionary"), "an RLE index of 3 in a dictionary of 3");
+    "a dictionary index is past the end of its dictionary"), "an RLE index of 3 in a dictionary of 3");
   let mut packed = Vec<u8>::new();
   push_dictionary(&mut packed, &words3(10u32, 20u32, 30u32));
   let packed_body = push_indexed(&mut packed, 2, 8, &bytes_of(0x02u8, 0x03u8, 0x0Cu8, 0x00u8, 4));
   check(fails(decode(&packed, 2, TYPE_INT32), MALFORMED, packed_body + 2u64, 1,
-  "a dictionary index is past the end of its dictionary"), "a bit-packed index of 3 in a dictionary of 3");
+    "a dictionary index is past the end of its dictionary"), "a bit-packed index of 3 in a dictionary of 3");
   let mut wide = Vec<u8>::new();
   push_dictionary(&mut wide, &words3(10u32, 20u32, 30u32));
   let wide_body = push_indexed(&mut wide, 1, 8, &bytes_of(0x21u8, 0x02u8, 0x00u8, 0u8, 3));
   check(fails(decode(&wide, 1, TYPE_INT32), MALFORMED, wide_body, 1,
-  "a dictionary index has a bit width above 32"), "a bit width of 33");
+    "a dictionary index has a bit width above 32"), "a bit width of 33");
   let mut no_width = Vec<u8>::new();
   push_dictionary(&mut no_width, &words3(10u32, 20u32, 30u32));
   let no_width_body = push_indexed(&mut no_width, 1, 8, &Vec<u8>::new());
   check(fails(decode(&no_width, 1, TYPE_INT32), TRUNCATED, no_width_body, 1,
-  "a dictionary-encoded page has no bit width for its indexes"), "no bit width");
+    "a dictionary-encoded page has no bit width for its indexes"), "no bit width");
   let mut short = Vec<u8>::new();
   push_dictionary(&mut short, &words3(10u32, 20u32, 30u32));
   let short_body = push_indexed(&mut short, 4, 8, &bytes_of(0x02u8, 0x04u8, 0x01u8, 0u8, 3));
   check(fails(decode(&short, 4, TYPE_INT32), TRUNCATED, short_body + 3u64, 1,
-  "an RLE/bit-packed stream ends before its values"), "indexes that end after 2 of 4 rows");
+    "an RLE/bit-packed stream ends before its values"), "indexes that end after 2 of 4 rows");
   let mut orphan = Vec<u8>::new();
   let _o = push_indexed(&mut orphan, 1, 8, &bytes_of(0x02u8, 0x02u8, 0x00u8, 0u8, 3));
   check(fails(decode(&orphan, 1, TYPE_INT32), MALFORMED, CHUNK_BASE, 0,
-  "a dictionary-encoded page has no dictionary page before it"), "indexes with no dictionary");
+    "a dictionary-encoded page has no dictionary page before it"), "indexes with no dictionary");
   let mut second = Vec<u8>::new();
   push_dictionary(&mut second, &words3(10u32, 20u32, 30u32));
   push_dictionary(&mut second, &words3(10u32, 20u32, 30u32));
   check(fails(decode(&second, 0, TYPE_INT32), MALFORMED, page1, 1,
-  "a dictionary page is not the first page of its column chunk"), "a second dictionary page");
+    "a dictionary page is not the first page of its column chunk"), "a second dictionary page");
   let mut late = Vec<u8>::new();
   push_page(&mut late, &words2(1u32, 2u32));
   let late_at = CHUNK_BASE + late.len() as u64;
   push_dictionary(&mut late, &words3(10u32, 20u32, 30u32));
   check(fails(decode(&late, 2, TYPE_INT32), MALFORMED, late_at, 1,
-  "a dictionary page is not the first page of its column chunk"), "a dictionary page after a data page");
+    "a dictionary page is not the first page of its column chunk"), "a dictionary page after a data page");
   let mut rle_dict = Vec<u8>::new();
   push_dictionary_header(&mut rle_dict, 4, 1, 8);
   push_word(&mut rle_dict, 1u32);
   check(fails(decode(&rle_dict, 0, TYPE_INT32), UNSUPPORTED, CHUNK_BASE, 0,
-  "a dictionary page in an encoding other than PLAIN is not supported"), "an RLE_DICTIONARY dictionary page");
+    "a dictionary page in an encoding other than PLAIN is not supported"), "an RLE_DICTIONARY dictionary page");
   let mut negative = Vec<u8>::new();
   push_dictionary_header(&mut negative, 0, -1, 0);
   check(fails(decode(&negative, 0, TYPE_INT32), MALFORMED, CHUNK_BASE, 0,
-  "a dictionary page has a negative num_values"), "a dictionary of -1 values");
+    "a dictionary page has a negative num_values"), "a dictionary of -1 values");
   let mut sized = Vec<u8>::new();
   push_dictionary_header(&mut sized, 8, 1, 0);
   push_word(&mut sized, 1u32);
   push_word(&mut sized, 2u32);
   check(fails(decode(&sized, 0, TYPE_INT32), MALFORMED, CHUNK_BASE, 0,
-  "a dictionary page's size is not the size of its values"), "8 bytes for a dictionary of 1");
+    "a dictionary page's size is not the size of its values"), "8 bytes for a dictionary of 1");
   let mut bare = Vec<u8>::new();
   push_i32_field(&mut bare, 1u8, 2);
   push_i32_field(&mut bare, 1u8, 0);
   push_i32_field(&mut bare, 1u8, 0);
   let _end = bare.push(0u8);
   check(fails(decode(&bare, 0, TYPE_INT32), MALFORMED, CHUNK_BASE, 0,
-  "a dictionary page has no dictionary_page_header"), "a dictionary page without its header");
+    "a dictionary page has no dictionary_page_header"), "a dictionary page without its header");
 }
 
-fn main(root : Root) -> i32 {
+fn main(root: Root) -> i32 {
   decodes_hand_built_chunks();
   decodes_optional_chunks();
   decodes_dictionary_chunks();
@@ -956,7 +990,7 @@ fn main(root : Root) -> i32 {
   check(decodes_fixture(files, "fixtures/generated/single.parquet", 1) == 1, "single");
   check(decodes_fixture(files, "fixtures/generated/edges.parquet", 36) == 36, "edges");
   check(decodes_fixture(files, "fixtures/generated/multi_page_groups.parquet", 1025) == 1025,
-  "multi_page_groups");
+    "multi_page_groups");
   println!("decode: ok");
   return 0;
 }

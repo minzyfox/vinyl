@@ -1,0 +1,66 @@
+// Contracts: `requires` and `ensures` put a fact in the signature, and the compiler proves it.
+// A type invariant keeps a fact about each value of a type. A `-> !` function ends a path, so
+// the prover knows the condition after the `if`. A borrow clause says which arguments the
+// returned reference does not point into.
+//
+// Run from this folder: vxc contracts.vx
+// It prints:
+//   width 3
+//   found 5, and the key is now 9
+
+import std::vec;
+
+struct Interval {
+  lo : i64,
+  hi : i64,
+  invariant lo <= hi,
+}
+
+fn fail(msg : *const i8) -> ! {
+  panic(msg);
+}
+
+fn make_interval(lo : i64, hi : i64) -> Interval
+requires lo <= hi
+{
+  return Interval {
+    lo : lo, hi : hi
+  };
+}
+
+fn width(r : &Interval) -> i64 {
+  return r.hi - r.lo;
+}
+
+fn checked_interval(lo : i64, hi : i64) -> Interval {
+  if lo > hi {
+    fail("the low end is above the high end");
+  }
+  // The prover knows `lo <= hi` here, because `fail` never returns.
+  return make_interval(lo, hi);
+}
+
+// Without the clause, the result keeps `key` borrowed, and `main` cannot change `k`.
+fn find(v : &Vec<i64>, key : &i64) -> &i64
+ensures !reaches(return, *key)
+{
+  for i in 0..v.len() {
+    if *v.get_ref(i) == *key {
+      return v.get_ref(i);
+    }
+  }
+  return v.get_ref(0);
+}
+
+fn main() -> i32 {
+  let r = checked_interval(2, 5);
+  println!("width {}", width(&r));
+
+  let mut v = Vec<i64>::new();
+  v.push(5i64);
+  let mut k = 5i64;
+  let found = find(&v, &k);
+  k = 9i64;
+  println!("found {}, and the key is now {}", *found, k);
+  return 0;
+}

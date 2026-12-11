@@ -13,6 +13,7 @@
 // - a `for` loop reads the batches.
 //
 // Run with scripts/test-vx.sh. It prints "batches: ok".
+import core::panic;
 import core::ptr;
 import core::iter::traits;
 import core::option;
@@ -29,25 +30,26 @@ import vinyl::exec::executor;
 import vinyl::exec::cpu;
 
 // No filter, a filter on `id`, a filter on `value`.
-const NO_FILTER : i32 = 0;
-const ON_ID : i32 = 1;
-const ON_VALUE : i32 = 2;
+const NO_FILTER: i32 = 0;
+const ON_ID: i32 = 1;
+const ON_VALUE: i32 = 2;
 
 // A cost that no budget below admits.
-const HEAVY_BYTES : u64 = 1000000000u64;
+const HEAVY_BYTES: u64 = 1000000000u64;
 
-fn check(ok : bool, what : *const i8) -> void {
+// Stop the program with `what` when `ok` is false, naming the line of the check that failed.
+fn check(ok: bool, what: *const i8, at: Caller) -> void {
   if !ok {
-    panic(what);
+    panic(what, at);
   }
 }
 
-fn text(s : *const i8) -> String {
+fn text(s: *const i8) -> String {
   return unsafe { String::from_c_str(s) };
 }
 
-fn same_text(a : *const i8, b : *const i8) -> bool {
-  let mut i : u64 = 0u64;
+fn same_text(a: *const i8, b: *const i8) -> bool {
+  let mut i: u64 = 0u64;
   loop {
     let x = unsafe { *add(a, i as usize) } as u8;
     let y = unsafe { *add(b, i as usize) } as u8;
@@ -61,7 +63,7 @@ fn same_text(a : *const i8, b : *const i8) -> bool {
   }
 }
 
-fn open(files : &Files, path : *const i8) -> Scan {
+fn open(files: &Files, path: *const i8) -> Scan {
   match scan(files, &text(path)) {
     Result<Scan, ParseError>::Ok(s) => {
       return s;
@@ -72,7 +74,7 @@ fn open(files : &Files, path : *const i8) -> Scan {
   }
 }
 
-fn names(a : *const i8, b : *const i8) -> Vec<String> {
+fn names(a: *const i8, b: *const i8) -> Vec<String> {
   let mut v = Vec<String>::new();
   let _a = v.push(text(a));
   if !same_text(b, "") {
@@ -82,7 +84,15 @@ fn names(a : *const i8, b : *const i8) -> Vec<String> {
 }
 
 // The scan of `path`: the projection `a`, `b` (every column when `a` is ""), and the filter.
-fn scan_of(files : &Files, path : *const i8, a : *const i8, b : *const i8, filter : i32, op : CompareOp, c : u32) -> Scan {
+fn scan_of(
+  files: &Files,
+  path: *const i8,
+  a: *const i8,
+  b: *const i8,
+  filter: i32,
+  op: CompareOp,
+  c: u32
+) -> Scan {
   let mut s = open(files, path);
   if !same_text(a, "") {
     s.select(names(a, b));
@@ -96,7 +106,7 @@ fn scan_of(files : &Files, path : *const i8, a : *const i8, b : *const i8, filte
   return s;
 }
 
-fn plan_of(s : &Scan) -> ScanPlan {
+fn plan_of(s: &Scan) -> ScanPlan {
   match s.plan(Engine::Cpu) {
     Result<ScanPlan, ParseError>::Ok(p) => {
       return p;
@@ -107,7 +117,7 @@ fn plan_of(s : &Scan) -> ScanPlan {
   }
 }
 
-fn collected(s : &mut Scan) -> HostBatch {
+fn collected(s: &mut Scan) -> HostBatch {
   let mut cpu = CpuExecutor {};
   match collect(s, &mut cpu) {
     Result<HostBatch, ParseError>::Ok(b) => {
@@ -119,7 +129,7 @@ fn collected(s : &mut Scan) -> HostBatch {
   }
 }
 
-fn batches_of<E : Executor>(s : &mut Scan, e : E, budget : u64) -> Batches<E> {
+fn batches_of<E: Executor>(s: &mut Scan, e: E, budget: u64) -> Batches<E> {
   match batches(s, e, budget) {
     Result<Batches<E>, ParseError>::Ok(b) => {
       return b;
@@ -131,7 +141,7 @@ fn batches_of<E : Executor>(s : &mut Scan, e : E, budget : u64) -> Batches<E> {
 }
 
 // The values of `part` are those of `whole` from row `at` on.
-fn same_slice(part : &HostArray, whole : &HostArray, at : i32) -> bool {
+fn same_slice(part: &HostArray, whole: &HostArray, at: i32) -> bool {
   match part {
     HostArray::Int32(x) => {
       match whole {
@@ -139,7 +149,7 @@ fn same_slice(part : &HostArray, whole : &HostArray, at : i32) -> bool {
           if at < 0 || x.len > y.len - at {
             return false;
           }
-          let mut i : i32 = 0;
+          let mut i: i32 = 0;
           while i < x.len {
             if x.values[i] != y.values[at + i] {
               return false;
@@ -159,7 +169,7 @@ fn same_slice(part : &HostArray, whole : &HostArray, at : i32) -> bool {
           if at < 0 || x.len > y.len - at {
             return false;
           }
-          let mut i : i32 = 0;
+          let mut i: i32 = 0;
           while i < x.len {
             if x.values[i] != y.values[at + i] {
               return false;
@@ -179,7 +189,7 @@ fn same_slice(part : &HostArray, whole : &HostArray, at : i32) -> bool {
           if at < 0 || x.len > y.len - at {
             return false;
           }
-          let mut i : i32 = 0;
+          let mut i: i32 = 0;
           while i < x.len {
             if x.values[i] != y.values[at + i] {
               return false;
@@ -199,7 +209,7 @@ fn same_slice(part : &HostArray, whole : &HostArray, at : i32) -> bool {
           if at < 0 || x.len > y.len - at {
             return false;
           }
-          let mut i : i32 = 0;
+          let mut i: i32 = 0;
           while i < x.len {
             if x.values[i] != y.values[at + i] {
               return false;
@@ -219,7 +229,7 @@ fn same_slice(part : &HostArray, whole : &HostArray, at : i32) -> bool {
           if at < 0 || x.len > y.len - at {
             return false;
           }
-          let mut i : i32 = 0;
+          let mut i: i32 = 0;
           while i < x.len {
             if x.get(i) != y.get(at + i) {
               return false;
@@ -237,17 +247,17 @@ fn same_slice(part : &HostArray, whole : &HostArray, at : i32) -> bool {
 }
 
 // The batch `part` is rows `at ..` of `whole`, with the same columns.
-fn is_slice(part : &HostBatch, whole : &HostBatch, at : i64) -> void {
+fn is_slice(part: &HostBatch, whole: &HostBatch, at: i64) -> void {
   check(part.num_columns() == whole.num_columns(), "a batch has another number of columns");
   check(at + part.num_rows <= whole.num_rows, "a batch gives rows past the scan's");
-  let mut k : i32 = 0;
+  let mut k: i32 = 0;
   while k < whole.num_columns() {
     check(part.names.get_ref(k).eq(whole.names.get_ref(k)), "a batch names a column differently");
     check(part.arrays.get_ref(k).len() as i64 == part.num_rows, "a batch's column has another length");
     check(same_slice(part.arrays.get_ref(k), whole.arrays.get_ref(k), at as i32),
-    "a batch gives other values than the scan's rows");
-    let mut nulls : i32 = 0;
-    let mut i : i32 = 0;
+      "a batch gives other values than the scan's rows");
+    let mut nulls: i32 = 0;
+    let mut i: i32 = 0;
     while (i as i64) < part.num_rows {
       let valid = part.arrays.get_ref(k).is_valid(i);
       check(valid == whole.arrays.get_ref(k).is_valid((at as i32) + i), "a batch has other nulls than the scan's rows");
@@ -262,7 +272,7 @@ fn is_slice(part : &HostBatch, whole : &HostBatch, at : i64) -> void {
 }
 
 // The batch `b`, which must not be an error.
-fn ok_batch(r : Result<HostBatch, ParseError>) -> HostBatch {
+fn ok_batch(r: Result<HostBatch, ParseError>) -> HostBatch {
   match r {
     Result<HostBatch, ParseError>::Ok(b) => {
       return b;
@@ -275,13 +285,22 @@ fn ok_batch(r : Result<HostBatch, ParseError>) -> HostBatch {
 
 // Read every batch of one scan under `budget`: concatenated, they are `collect`'s batch. Returns
 // the number of batches.
-fn concatenates(files : &Files, path : *const i8, a : *const i8, b : *const i8, filter : i32, op : CompareOp, c : u32, budget : u64) -> i32 {
+fn concatenates(
+  files: &Files,
+  path: *const i8,
+  a: *const i8,
+  b: *const i8,
+  filter: i32,
+  op: CompareOp,
+  c: u32,
+  budget: u64
+) -> i32 {
   let mut cs = scan_of(files, path, a, b, filter, op, c);
   let whole = collected(&mut cs);
   let mut s = scan_of(files, path, a, b, filter, op, c);
   let mut it = batches_of(&mut s, CpuExecutor {}, budget);
-  let mut rows : i64 = 0;
-  let mut n : i32 = 0;
+  let mut rows: i64 = 0;
+  let mut n: i32 = 0;
   loop {
     match it.next() {
       Option<Result<HostBatch, ParseError>>::Some(r) => {
@@ -302,7 +321,15 @@ fn concatenates(files : &Files, path : *const i8, a : *const i8, b : *const i8, 
 
 // Every budget of the sweep for one scan: the smallest, the cost of each run from row group 0,
 // those plus one byte, and one that admits everything.
-fn sweep(files : &Files, path : *const i8, a : *const i8, b : *const i8, filter : i32, op : CompareOp, c : u32) -> void {
+fn sweep(
+  files: &Files,
+  path: *const i8,
+  a: *const i8,
+  b: *const i8,
+  filter: i32,
+  op: CompareOp,
+  c: u32
+) -> void {
   let mut s = scan_of(files, path, a, b, filter, op, c);
   let p = plan_of(&s);
   let cpu = CpuExecutor {};
@@ -310,7 +337,7 @@ fn sweep(files : &Files, path : *const i8, a : *const i8, b : *const i8, filter 
   let groups = p.row_groups.len();
   let mut n = concatenates(files, path, a, b, filter, op, c, smallest);
   check(n == groups, "at the smallest budget a row group fits with another");
-  let mut g1 : i32 = 1;
+  let mut g1: i32 = 1;
   while g1 <= groups {
     let budget = cpu.cost(&p, 0, g1);
     if budget >= smallest {
@@ -321,10 +348,14 @@ fn sweep(files : &Files, path : *const i8, a : *const i8, b : *const i8, filter 
     g1 += 1;
   }
   n = concatenates(files, path, a, b, filter, op, c, HEAVY_BYTES);
-  check(n == if groups > 0 { 1 } else { 0 }, "a budget that admits every row group gives more than one batch");
+  check(n == if groups > 0 {
+    1
+  } else {
+    0
+  }, "a budget that admits every row group gives more than one batch");
 }
 
-fn sweep_fixture(files : &Files, path : *const i8) -> void {
+fn sweep_fixture(files: &Files, path: *const i8) -> void {
   sweep(files, path, "", "", NO_FILTER, CompareOp::Eq, 0u32);
   sweep(files, path, "value", "id", NO_FILTER, CompareOp::Eq, 0u32);
   // A filter-only column, and a filter column that is also output.
@@ -335,14 +366,14 @@ fn sweep_fixture(files : &Files, path : *const i8) -> void {
 // Under `budget`, each batch of the unfiltered scan of `path` is the longest run, from where the
 // last batch ended, whose cost fits. The row groups of a batch are found from its rows, which
 // every row group has some of. Returns the number of batches.
-fn packs(files : &Files, path : *const i8, budget : u64) -> i32 {
+fn packs(files: &Files, path: *const i8, budget: u64) -> i32 {
   let mut s = open(files, path);
   let p = plan_of(&s);
   let cpu = CpuExecutor {};
   let groups = p.row_groups.len();
   let mut it = batches_of(&mut s, CpuExecutor {}, budget);
-  let mut g0 : i32 = 0;
-  let mut n : i32 = 0;
+  let mut g0: i32 = 0;
+  let mut n: i32 = 0;
   loop {
     match it.next() {
       Option<Result<HostBatch, ParseError>>::Some(r) => {
@@ -367,7 +398,7 @@ fn packs(files : &Files, path : *const i8, budget : u64) -> i32 {
 }
 
 // The kind code of `r`, which must be an error.
-fn error_code(r : Option<Result<HostBatch, ParseError>>) -> i32 {
+fn error_code(r: Option<Result<HostBatch, ParseError>>) -> i32 {
   match r {
     Option<Result<HostBatch, ParseError>>::Some(x) => {
       match x {
@@ -388,7 +419,7 @@ fn error_code(r : Option<Result<HostBatch, ParseError>>) -> i32 {
 
 // One byte below the smallest budget, the scan fails as `OverBudget` before any batch: in
 // `multi_page_groups`, the costliest row group is the first.
-fn below_smallest(files : &Files, path : *const i8) -> void {
+fn below_smallest(files: &Files, path: *const i8) -> void {
   let mut s = open(files, path);
   let smallest = batches_of(&mut s, CpuExecutor {}, 0u64).smallest_budget();
   let mut t = open(files, path);
@@ -400,12 +431,12 @@ fn below_smallest(files : &Files, path : *const i8) -> void {
 // The CPU driver, with row group `heavy` (its index in the file) costing more than any budget
 // below `HEAVY_BYTES`, and a run holding row group `broken` failing inside `run`.
 struct TestDriver {
-  cpu : CpuExecutor,
-  heavy : i32,
-  broken : i32,
+  cpu: CpuExecutor,
+  heavy: i32,
+  broken: i32,
 }
 
-fn holds(plan : &ScanPlan, g0 : i32, g1 : i32, group : i32) -> bool {
+fn holds(plan: &ScanPlan, g0: i32, g1: i32, group: i32) -> bool {
   let mut g = g0;
   while g < g1 {
     if plan.row_groups.get_ref(g).row_group == group {
@@ -419,11 +450,11 @@ fn holds(plan : &ScanPlan, g0 : i32, g1 : i32, group : i32) -> bool {
 impl Executor for TestDriver {
   type Output = HostBatch;
 
-  fn engine(self : &TestDriver) -> Engine {
+  fn engine(self: &TestDriver) -> Engine {
     return Engine::Cpu;
   }
 
-  fn cost(self : &TestDriver, plan : &ScanPlan, g0 : i32, g1 : i32) -> u64 {
+  fn cost(self: &TestDriver, plan: &ScanPlan, g0: i32, g1: i32) -> u64 {
     let c = self.cpu.cost(plan, g0, g1);
     if holds(plan, g0, g1, self.heavy) {
       return c + HEAVY_BYTES;
@@ -431,7 +462,11 @@ impl Executor for TestDriver {
     return c;
   }
 
-  fn run(self : &mut TestDriver, work : &WorkList, file : &MappedFile) -> Result<HostBatch, ParseError> {
+  fn run(
+    self: &mut TestDriver,
+    work: &WorkList,
+    file: &MappedFile
+  ) -> Result<HostBatch, ParseError> {
     let p = work.plan();
     if holds(p, 0, p.row_groups.len(), self.broken) {
       return Result<HostBatch, ParseError>::Err(parse_error(ErrorKind::Malformed, 0u64, "a broken row group"));
@@ -442,7 +477,7 @@ impl Executor for TestDriver {
 
 // With row group 2 of `multi_page_groups` over the budget, or failing in the driver, the scan
 // gives row groups 0 and 1, the rows of `collect`, then the failure, then nothing.
-fn fails_at_group_2(files : &Files, heavy : i32, broken : i32, code : i32) -> void {
+fn fails_at_group_2(files: &Files, heavy: i32, broken: i32, code: i32) -> void {
   let path = "fixtures/generated/multi_page_groups.parquet";
   let mut cs = open(files, path);
   let whole = collected(&mut cs);
@@ -453,8 +488,8 @@ fn fails_at_group_2(files : &Files, heavy : i32, broken : i32, code : i32) -> vo
   let mut it = batches_of(&mut s, TestDriver {
     cpu: CpuExecutor {}, heavy: heavy, broken: broken
   }, budget);
-  let mut rows : i64 = 0;
-  let mut g : i32 = 0;
+  let mut rows: i64 = 0;
+  let mut g: i32 = 0;
   while g < 2 {
     let one = match it.next() {
       Option<Result<HostBatch, ParseError>>::Some(r) => {
@@ -474,16 +509,16 @@ fn fails_at_group_2(files : &Files, heavy : i32, broken : i32, code : i32) -> vo
 }
 
 // A `for` loop over the batches of `path`. Returns the rows it read.
-fn read_with_for(files : &Files, path : *const i8) -> i64 {
+fn read_with_for(files: &Files, path: *const i8) -> i64 {
   let mut s = open(files, path);
-  let mut rows : i64 = 0;
+  let mut rows: i64 = 0;
   for r in batches_of(&mut s, CpuExecutor {}, HEAVY_BYTES) {
     rows += ok_batch(r).num_rows;
   }
   return rows;
 }
 
-fn main(root : Root) -> i32 {
+fn main(root: Root) -> i32 {
   let files = &root.files;
   let multi = "fixtures/generated/multi_page_groups.parquet";
   sweep_fixture(files, multi);
@@ -511,7 +546,7 @@ fn main(root : Root) -> i32 {
   check(dp.columns.get_ref(0).dictionary, "id has a dictionary");
   let id_chunk = dp.row_groups.get_ref(0).chunks.get(0).len;
   check(CpuExecutor {}.cost(&dp, 0, 1) == 4u64 * 257u64 + 8u64 * 257u64 + 2u64 * id_chunk,
-  "the cost of a dictionary chunk");
+    "the cost of a dictionary chunk");
 
   // multi_page_groups has row groups of 257, 257, 257 and 254 rows. The costs of the runs from
   // row group 0 give one, two, three and four row groups a batch.
@@ -524,7 +559,7 @@ fn main(root : Root) -> i32 {
   check(packs(files, multi, cpu.cost(&p, 0, 3)) == 2, "three row groups a batch packs differently");
   check(packs(files, multi, cpu.cost(&p, 0, 4)) == 1, "four row groups a batch packs differently");
   check(batches_of(&mut s, CpuExecutor {}, 0u64).smallest_budget() == cpu.cost(&p, 0, 1),
-  "the smallest budget is not the costliest row group's cost");
+    "the smallest budget is not the costliest row group's cost");
 
   below_smallest(files, multi);
   fails_at_group_2(files, 2, -1, error_kind_code(ErrorKind::OverBudget));

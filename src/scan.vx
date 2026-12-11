@@ -60,42 +60,50 @@ enum Constant {
 
 impl Copy for Constant {}
 
-pub fn int32(v : i32) -> Constant {
+/// An INT32 filter constant.
+pub fn int32(v: i32) -> Constant {
   return Constant::Int32(v);
 }
 
-pub fn int64(v : i64) -> Constant {
+/// An INT64 filter constant.
+pub fn int64(v: i64) -> Constant {
   return Constant::Int64(v);
 }
 
-pub fn float32(v : f32) -> Constant {
+/// A FLOAT filter constant, kept as its bits.
+pub fn float32(v: f32) -> Constant {
   return Constant::Float32Bits(v.to_bits());
 }
 
-pub fn float32_bits(bits : u32) -> Constant {
+/// A FLOAT filter constant given by its bits, such as a NaN with a payload.
+pub fn float32_bits(bits: u32) -> Constant {
   return Constant::Float32Bits(bits);
 }
 
-pub fn float64(v : f64) -> Constant {
+/// A DOUBLE filter constant, kept as its bits.
+pub fn float64(v: f64) -> Constant {
   return Constant::Float64Bits(v.to_bits());
 }
 
-pub fn float64_bits(bits : u64) -> Constant {
+/// A DOUBLE filter constant given by its bits.
+pub fn float64_bits(bits: u64) -> Constant {
   return Constant::Float64Bits(bits);
 }
 
-pub fn boolean(v : bool) -> Constant {
+/// A BOOLEAN filter constant.
+pub fn boolean(v: bool) -> Constant {
   return Constant::Boolean(v);
 }
 
 // `column op value`, as the caller wrote it. `plan` resolves the column.
 struct Comparison {
-  column : String,
-  op : CompareOp,
-  value : Constant,
+  column: String,
+  op: CompareOp,
+  value: Constant,
 }
 
-pub fn compare(column : String, op : CompareOp, value : Constant) -> Comparison {
+/// The filter `column op value`, which `Scan::filter` takes.
+pub fn compare(column: String, op: CompareOp, value: Constant) -> Comparison {
   return Comparison {
     column: column, op: op, value: value
   };
@@ -103,14 +111,14 @@ pub fn compare(column : String, op : CompareOp, value : Constant) -> Comparison 
 
 // One column of the file's schema.
 struct SchemaColumn {
-  name : String,
+  name: String,
   // The Parquet physical type and repetition, with the values of parquet.thrift.
-  physical_type : i32,
-  repetition : i32,
+  physical_type: i32,
+  repetition: i32,
 }
 
 struct Schema {
-  columns : Vec<SchemaColumn>,
+  columns: Vec<SchemaColumn>,
 }
 
 // Why the plan decodes a column.
@@ -126,23 +134,23 @@ enum ColumnRole {
 impl Copy for ColumnRole {}
 
 struct PlannedColumn {
-  name : String,
+  name: String,
   // The column's position among the file's columns, and in each row group's chunks.
-  column : i32,
-  physical_type : i32,
+  column: i32,
+  physical_type: i32,
   // True for an optional column, whose rows may be null (maximum definition level 1).
-  nullable : bool,
+  nullable: bool,
   // True when the metadata of a chunk of the column lists a dictionary page or a dictionary
   // encoding (alpha step A4). Its pages may still switch to PLAIN, chunk by chunk and page by page.
-  dictionary : bool,
-  role : ColumnRole,
+  dictionary: bool,
+  role: ColumnRole,
 }
 
 // The filter, resolved. `column` is an index into `ScanPlan::columns`.
 struct Predicate {
-  column : i32,
-  op : CompareOp,
-  value : Constant,
+  column: i32,
+  op: CompareOp,
+  value: Constant,
 }
 
 impl Copy for Predicate {}
@@ -150,56 +158,56 @@ impl Copy for Predicate {}
 // The bytes of one column chunk: its pages, from the first page header on, which is the
 // dictionary page's when the chunk has one.
 struct ChunkRange {
-  offset : u64,
-  len : u64,
-  num_values : i64,
+  offset: u64,
+  len: u64,
+  num_values: i64,
 }
 
 impl Copy for ChunkRange {}
 
 // One row group to read: rows `first_row .. first_row + num_rows` of the file.
 struct PlannedRowGroup {
-  row_group : i32,
-  first_row : i64,
-  num_rows : i64,
+  row_group: i32,
+  first_row: i64,
+  num_rows: i64,
   // One range for each column of `ScanPlan::columns`, in the same order.
-  chunks : Vec<ChunkRange>,
+  chunks: Vec<ChunkRange>,
 }
 
 struct ScanPlan {
-  engine : Engine,
+  engine: Engine,
   // The columns to decode, in decode order: the filter column first.
-  columns : Vec<PlannedColumn>,
+  columns: Vec<PlannedColumn>,
   // The output columns in the order the caller selected them, as indices into `columns`.
-  output : Vec<i32>,
-  predicate : Option<Predicate>,
-  row_groups : Vec<PlannedRowGroup>,
-  num_rows : i64,
+  output: Vec<i32>,
+  predicate: Option<Predicate>,
+  row_groups: Vec<PlannedRowGroup>,
+  num_rows: i64,
   // The bytes of every planned column chunk.
-  read_bytes : u64,
+  read_bytes: u64,
 }
 
 // A scan of one local file. It owns the file and the footer. `meta` borrows the footer's bytes.
 // `core::iter` also declares a `Scan`. A file that imports `vinyl::scan` sees this one, because a
 // direct import wins (docs/FRICTION.md, F15). A file that also imports `core::iter` cannot use it.
 struct Scan {
-  file : LocalFile,
-  footer : Footer,
-  meta : FileMetaData,
+  file: LocalFile,
+  footer: Footer,
+  meta: FileMetaData,
   // False until `select` is called: then every column is output, in file order.
-  selected : bool,
-  names : Vec<String>,
-  filters : Vec<Comparison>,
+  selected: bool,
+  names: Vec<String>,
+  filters: Vec<Comparison>,
 }
 
-// Open `path`, read its footer and decode the metadata. No column chunk is read.
-pub fn scan(files : &Files, path : &String) -> Result<Scan, ParseError> {
+/// Open `path`, read its footer and decode the metadata. No column chunk is read.
+pub fn scan(files: &Files, path: &String) -> Result<Scan, ParseError> {
   let file = open_local(files, path)?;
   return scan_file(file);
 }
 
-// A scan of a file that is already open.
-pub fn scan_file(file : LocalFile) -> Result<Scan, ParseError> {
+/// A scan of a file that is already open.
+pub fn scan_file(file: LocalFile) -> Result<Scan, ParseError> {
   let mut f = file;
   let footer = read_footer(&mut f)?;
   let meta = read_file_meta_data(&footer)?;
@@ -209,31 +217,33 @@ pub fn scan_file(file : LocalFile) -> Result<Scan, ParseError> {
   });
 }
 
-fn invalid(reason : *const i8) -> ParseError {
+fn invalid(reason: *const i8) -> ParseError {
   return parse_error(ErrorKind::InvalidRequest, 0u64, reason);
 }
 
-fn text(s : *const i8) -> String {
+// A `String` of a string literal of this file, which is NUL-terminated and lives for the whole
+// program.
+fn text(s: *const i8) -> String {
   return unsafe { String::from_c_str(s) };
 }
 
 // A copy of a name from the footer. A name that is not UTF-8 is `Malformed`. The name lies
 // inside the footer, which is shorter than 2^31 bytes (F3), so the copy cannot be too long.
-fn name_string(name : ByteReader, offset : u64) -> Result<String, ParseError> {
+fn name_string(name: ByteReader, offset: u64) -> Result<String, ParseError> {
   match name.to_utf8_string() {
     Option<String>::Some(s) => {
       return Result<String, ParseError>::Ok(s);
     }
     Option<String>::None() => {
       return Result<String, ParseError>::Err(
-      parse_error(ErrorKind::Malformed, offset, "a column name is not UTF-8")
+        parse_error(ErrorKind::Malformed, offset, "a column name is not UTF-8")
       );
     }
   }
 }
 
 // True when `value` is a constant of physical type `t`.
-fn constant_fits(value : Constant, t : i32) -> bool {
+fn constant_fits(value: Constant, t: i32) -> bool {
   match value {
     Constant::Int32(_v) => {
       return t == TYPE_INT32;
@@ -259,7 +269,7 @@ fn constant_fits(value : Constant, t : i32) -> bool {
 // (data/column_chunk_key_value_metadata.parquet in parquet-testing). A dictionary_page_offset
 // inside the opening magic is not a page: some writers give 0 to a chunk without one
 // (data/dict-page-offset-zero.parquet), and its dictionary page is at data_page_offset.
-fn chunk_start(cm : &ColumnMetaData) -> i64 {
+fn chunk_start(cm: &ColumnMetaData) -> i64 {
   match cm.dictionary_page_offset {
     Option<i64>::Some(d) => {
       if d >= 4 && (d < cm.data_page_offset || cm.data_page_offset < 4) {
@@ -273,8 +283,8 @@ fn chunk_start(cm : &ColumnMetaData) -> i64 {
 
 // True when a chunk of file column `c` has a dictionary, by its metadata. `check_file_shape`
 // checked that every row group has the chunk and its metadata.
-fn column_has_dictionary(m : &FileMetaData, c : i32) -> bool {
-  let mut g : i32 = 0;
+fn column_has_dictionary(m: &FileMetaData, c: i32) -> bool {
+  let mut g: i32 = 0;
   while g < m.row_groups.len() {
     match m.row_groups.get_ref(g).columns.get_ref(c).meta_data {
       Option<ColumnMetaData>::Some(cm) => {
@@ -290,7 +300,7 @@ fn column_has_dictionary(m : &FileMetaData, c : i32) -> bool {
 }
 
 // The physical types that Vinyl reads, in flat columns of PLAIN values.
-fn reads_type(t : i32) -> bool {
+fn reads_type(t: i32) -> bool {
   return t == TYPE_INT32 || t == TYPE_INT64 || t == TYPE_FLOAT || t == TYPE_DOUBLE || t == TYPE_BOOLEAN;
 }
 
@@ -299,7 +309,7 @@ fn reads_type(t : i32) -> bool {
 // The Apple GPU compares DOUBLE values by their bits, as Metal has no `double`.
 // `check_column` and `check_page` refuse the rest for every engine. This table,
 // `engine_reads_nulls` and `engine_reads_dictionaries` are where the engines differ.
-fn engine_reads(engine : Engine, t : i32) -> bool {
+fn engine_reads(engine: Engine, t: i32) -> bool {
   match engine {
     Engine::Cpu() => {
       return reads_type(t);
@@ -312,7 +322,7 @@ fn engine_reads(engine : Engine, t : i32) -> bool {
 
 // True when `engine` reads dictionary-encoded columns. The Apple GPU does not decode dictionary
 // indexes yet, so a forced GPU scan of such a column is refused, never run on the CPU.
-fn engine_reads_dictionaries(engine : Engine) -> bool {
+fn engine_reads_dictionaries(engine: Engine) -> bool {
   match engine {
     Engine::Cpu() => {
       return true;
@@ -325,7 +335,7 @@ fn engine_reads_dictionaries(engine : Engine) -> bool {
 
 // True when `engine` reads optional columns. The Apple GPU does not decode definition levels
 // yet, so a forced GPU scan of an optional column is refused, never run on the CPU.
-fn engine_reads_nulls(engine : Engine) -> bool {
+fn engine_reads_nulls(engine: Engine) -> bool {
   match engine {
     Engine::Cpu() => {
       return true;
@@ -338,7 +348,7 @@ fn engine_reads_nulls(engine : Engine) -> bool {
 
 // The largest file that `engine` reads. The Apple GPU reads one view of the whole file, and a
 // GPU tensor index is 32-bit (docs/ENGINES.md, R8); views split into windows come later.
-fn engine_max_file(engine : Engine) -> u64 {
+fn engine_max_file(engine: Engine) -> u64 {
   match engine {
     Engine::Cpu() => {
       return 0xFFFF_FFFF_FFFF_FFFFu64;
@@ -349,7 +359,8 @@ fn engine_max_file(engine : Engine) -> u64 {
   }
 }
 
-pub fn engine_name(engine : Engine) -> *const i8 {
+/// The name of `engine` on the command line: `cpu` or `apple_gpu`.
+pub fn engine_name(engine: Engine) -> *const i8 {
   match engine {
     Engine::Cpu() => {
       return "cpu";
@@ -360,8 +371,8 @@ pub fn engine_name(engine : Engine) -> *const i8 {
   }
 }
 
-// The code of `op` that the element functions of src/values/compare.vx take.
-pub fn op_code(op : CompareOp) -> i32 {
+/// The code of `op` that the element functions of src/values/compare.vx take.
+pub fn op_code(op: CompareOp) -> i32 {
   match op {
     CompareOp::Eq() => {
       return OP_EQ;
@@ -384,7 +395,8 @@ pub fn op_code(op : CompareOp) -> i32 {
   }
 }
 
-pub fn op_name(op : CompareOp) -> *const i8 {
+/// The operator as written in a filter, such as `<=`.
+pub fn op_name(op: CompareOp) -> *const i8 {
   match op {
     CompareOp::Eq() => {
       return "==";
@@ -407,7 +419,8 @@ pub fn op_name(op : CompareOp) -> *const i8 {
   }
 }
 
-pub fn type_name(t : i32) -> *const i8 {
+/// The name of physical type `t`, such as `INT32`.
+pub fn type_name(t: i32) -> *const i8 {
   if t == TYPE_BOOLEAN {
     return "BOOLEAN";
   }
@@ -437,7 +450,7 @@ pub fn type_name(t : i32) -> *const i8 {
 
 // The role is taken as a parameter: the flat code generator declines a `match` on an enum read
 // from a `Vec` element, such as `self.columns.get_ref(i).role` (docs/FRICTION.md, F22).
-fn is_output_and_filter(role : ColumnRole) -> bool {
+fn is_output_and_filter(role: ColumnRole) -> bool {
   match role {
     ColumnRole::OutputAndFilter() => {
       return true;
@@ -451,7 +464,7 @@ fn is_output_and_filter(role : ColumnRole) -> bool {
   }
 }
 
-fn role_name(role : ColumnRole) -> *const i8 {
+fn role_name(role: ColumnRole) -> *const i8 {
   match role {
     ColumnRole::Output() => {
       return "output";
@@ -465,7 +478,7 @@ fn role_name(role : ColumnRole) -> *const i8 {
   }
 }
 
-fn hex_digit(v : u32) -> u8 {
+fn hex_digit(v: u32) -> u8 {
   if v < 10u32 {
     return 48u8 + v as u8;
   }
@@ -473,8 +486,8 @@ fn hex_digit(v : u32) -> u8 {
 }
 
 // Append `bits` as 8 lowercase hexadecimal digits, as the fixture references write FLOAT values.
-fn push_hex32(s : &mut String, bits : u32) -> void {
-  let mut shift : u32 = 28u32;
+fn push_hex32(s: &mut String, bits: u32) -> void {
+  let mut shift: u32 = 28u32;
   loop {
     s.push_ascii(hex_digit((bits >> shift) & 15u32));
     if shift == 0u32 {
@@ -485,12 +498,12 @@ fn push_hex32(s : &mut String, bits : u32) -> void {
 }
 
 // Append `bits` as 16 lowercase hexadecimal digits, as the fixture references write DOUBLE values.
-fn push_hex64(s : &mut String, bits : u64) -> void {
+fn push_hex64(s: &mut String, bits: u64) -> void {
   push_hex32(s, (bits >> 32u64) as u32);
   push_hex32(s, bits as u32);
 }
 
-fn constant_text(value : Constant) -> String {
+fn constant_text(value: Constant) -> String {
   match value {
     Constant::Int32(v) => {
       return v.to_string();
@@ -518,29 +531,30 @@ fn constant_text(value : Constant) -> String {
 }
 
 impl Scan {
-  // Output these columns, in this order. A later call replaces the list.
-  pub fn select(self : &mut Scan, names : Vec<String>) -> void {
+  /// Output these columns, in this order. A later call replaces the list.
+  pub fn select(self: &mut Scan, names: Vec<String>) -> void {
     self.selected = true;
     self.names = names;
   }
 
-  // Keep the rows where `c` holds. Milestone 1 plans one comparison.
-  pub fn filter(self : &mut Scan, c : Comparison) -> void {
+  /// Keep the rows where `c` holds. Milestone 1 plans one comparison.
+  pub fn filter(self: &mut Scan, c: Comparison) -> void {
     let _pushed = self.filters.push(c);
   }
 
-  pub fn num_rows(self : &Scan) -> i64 {
+  /// The rows of the file, from its footer.
+  pub fn num_rows(self: &Scan) -> i64 {
     return self.meta.num_rows;
   }
 
-  // The leaf columns of a flat schema, from the footer alone. It works for files that `plan`
-  // refuses, such as one with BYTE_ARRAY or compressed columns, so they can still be inspected. A
-  // nested schema is `Unsupported`.
-  pub fn schema(self : &Scan) -> Result<Schema, ParseError> {
+  /// The leaf columns of a flat schema, from the footer alone. It works for files that `plan`
+  /// refuses, such as one with BYTE_ARRAY or compressed columns, so they can still be inspected. A
+  /// nested schema is `Unsupported`.
+  pub fn schema(self: &Scan) -> Result<Schema, ParseError> {
     let n = self.meta.schema.len();
     if n == 0 {
       return Result<Schema, ParseError>::Err(
-      parse_error(ErrorKind::Malformed, 0u64, "the schema has no root element")
+        parse_error(ErrorKind::Malformed, 0u64, "the schema has no root element")
       );
     }
     let root = self.meta.schema.get(0);
@@ -553,7 +567,7 @@ impl Scan {
       }
     };
     let mut columns = Vec<SchemaColumn>::new();
-    let mut i : i32 = 1;
+    let mut i: i32 = 1;
     while i < n {
       let e = self.meta.schema.get(i);
       let nested = match e.num_children {
@@ -574,7 +588,7 @@ impl Scan {
       };
       if nested || t < 0 {
         return Result<Schema, ParseError>::Err(
-        parse_error(ErrorKind::Unsupported, e.offset, "nested columns need a later milestone")
+          parse_error(ErrorKind::Unsupported, e.offset, "nested columns need a later milestone")
         );
       }
       let rep = match e.repetition {
@@ -583,7 +597,7 @@ impl Scan {
         }
         Option<i32>::None() => {
           return Result<Schema, ParseError>::Err(
-          parse_error(ErrorKind::Malformed, e.offset, "a column has no repetition_type")
+            parse_error(ErrorKind::Malformed, e.offset, "a column has no repetition_type")
           );
         }
       };
@@ -594,7 +608,7 @@ impl Scan {
     }
     if children != n - 1 {
       return Result<Schema, ParseError>::Err(
-      parse_error(ErrorKind::Malformed, root.offset, "the root's num_children does not match the schema")
+        parse_error(ErrorKind::Malformed, root.offset, "the root's num_children does not match the schema")
       );
     }
     return Result<Schema, ParseError>::Ok(Schema {
@@ -603,11 +617,11 @@ impl Scan {
   }
 
   // The index of the file column called `name`, or -1.
-  fn find_column(self : &Scan, name : &String) -> i32 {
+  fn find_column(self: &Scan, name: &String) -> i32 {
     let bytes = name.to_bytes();
     // `bytes` outlives `wanted`, and nothing changes it.
     let wanted = unsafe { vec_reader(&bytes, 0u64) };
-    let mut i : i32 = 1;
+    let mut i: i32 = 1;
     while i < self.meta.schema.len() {
       if self.meta.schema.get_ref(i).name.same_bytes(&wanted) {
         return i - 1;
@@ -618,10 +632,10 @@ impl Scan {
   }
 
   // The file columns to output, in output order.
-  fn output_columns(self : &Scan) -> Result<Vec<i32>, ParseError> {
+  fn output_columns(self: &Scan) -> Result<Vec<i32>, ParseError> {
     let mut out = Vec<i32>::new();
     if !self.selected {
-      let mut c : i32 = 0;
+      let mut c: i32 = 0;
       while c < self.meta.schema.len() - 1 {
         let _pushed = out.push(c);
         c += 1;
@@ -631,13 +645,13 @@ impl Scan {
     if self.names.len() == 0 {
       return Result<Vec<i32>, ParseError>::Err(invalid("select names no columns"));
     }
-    let mut k : i32 = 0;
+    let mut k: i32 = 0;
     while k < self.names.len() {
       let c = self.find_column(self.names.get_ref(k));
       if c < 0 {
         return Result<Vec<i32>, ParseError>::Err(invalid("select names a column the file does not have"));
       }
-      let mut j : i32 = 0;
+      let mut j: i32 = 0;
       while j < out.len() {
         if out.get(j) == c {
           return Result<Vec<i32>, ParseError>::Err(invalid("select names a column twice"));
@@ -650,23 +664,23 @@ impl Scan {
     return Result<Vec<i32>, ParseError>::Ok(out);
   }
 
-  // Check the request, the file and the engine, and plan the work. Reads no page. Only the
-  // columns the scan reads must be ones Vinyl reads; a file-wide refusal (encryption, a
-  // nested schema) or a contradiction in the metadata refuses every scan.
-  pub fn plan(self : &Scan, engine : Engine) -> Result<ScanPlan, ParseError> {
+  /// Check the request, the file and the engine, and plan the work. Reads no page. Only the
+  /// columns the scan reads must be ones Vinyl reads; a file-wide refusal (encryption, a
+  /// nested schema) or a contradiction in the metadata refuses every scan.
+  pub fn plan(self: &Scan, engine: Engine) -> Result<ScanPlan, ParseError> {
     let m = &self.meta;
     let _shape = check_file_shape(m)?;
     let outputs = self.output_columns()?;
     if self.filters.len() > 1 {
       return Result<ScanPlan, ParseError>::Err(
-      parse_error(ErrorKind::Unsupported, 0u64, "more than one comparison needs combined predicates (future backlog)")
+        parse_error(ErrorKind::Unsupported, 0u64, "more than one comparison needs combined predicates (future backlog)")
       );
     }
 
     // The decode order: the filter column, then the other output columns.
     let mut file_columns = Vec<i32>::new();
     let mut predicate = Option<Predicate>::None();
-    let mut filter_column : i32 = -1;
+    let mut filter_column: i32 = -1;
     if self.filters.len() == 1 {
       let f = self.filters.get_ref(0);
       filter_column = self.find_column(&f.column);
@@ -691,7 +705,7 @@ impl Scan {
         column: 0, op: f.op, value: f.value
       });
     }
-    let mut k : i32 = 0;
+    let mut k: i32 = 0;
     while k < outputs.len() {
       if outputs.get(k) != filter_column {
         let _pushed = file_columns.push(outputs.get(k));
@@ -700,7 +714,7 @@ impl Scan {
     }
 
     let mut columns = Vec<PlannedColumn>::new();
-    let mut i : i32 = 0;
+    let mut i: i32 = 0;
     while i < file_columns.len() {
       let c = file_columns.get(i);
       let _readable = check_column(m, c)?;
@@ -715,7 +729,7 @@ impl Scan {
       };
       if !engine_reads(engine, t) {
         return Result<ScanPlan, ParseError>::Err(
-        parse_error(ErrorKind::Unsupported, e.offset, "the engine does not read this column's type")
+          parse_error(ErrorKind::Unsupported, e.offset, "the engine does not read this column's type")
         );
       }
       let nullable = match e.repetition {
@@ -728,16 +742,16 @@ impl Scan {
       };
       if nullable && !engine_reads_nulls(engine) {
         return Result<ScanPlan, ParseError>::Err(
-        parse_error(ErrorKind::Unsupported, e.offset, "the Apple GPU does not read optional columns yet")
+          parse_error(ErrorKind::Unsupported, e.offset, "the Apple GPU does not read optional columns yet")
         );
       }
       let dictionary = column_has_dictionary(m, c);
       if dictionary && !engine_reads_dictionaries(engine) {
         return Result<ScanPlan, ParseError>::Err(parse_error(ErrorKind::Unsupported, e.offset,
-        "the Apple GPU does not read dictionary-encoded columns yet"));
+          "the Apple GPU does not read dictionary-encoded columns yet"));
       }
       let mut is_output = false;
-      let mut j : i32 = 0;
+      let mut j: i32 = 0;
       while j < outputs.len() {
         if outputs.get(j) == c {
           is_output = true;
@@ -761,7 +775,7 @@ impl Scan {
     let mut output = Vec<i32>::new();
     k = 0;
     while k < outputs.len() {
-      let mut j : i32 = 0;
+      let mut j: i32 = 0;
       while j < file_columns.len() {
         if file_columns.get(j) == outputs.get(k) {
           let _pushed = output.push(j);
@@ -774,18 +788,18 @@ impl Scan {
     // Column chunks lie between the opening magic and the metadata.
     let data_end = self.footer.offset;
     let mut row_groups = Vec<PlannedRowGroup>::new();
-    let mut first_row : i64 = 0;
-    let mut read_bytes : u64 = 0u64;
-    let mut g : i32 = 0;
+    let mut first_row: i64 = 0;
+    let mut read_bytes: u64 = 0u64;
+    let mut g: i32 = 0;
     while g < m.row_groups.len() {
       let rg = m.row_groups.get_ref(g);
       if rg.num_rows < 0 {
         return Result<ScanPlan, ParseError>::Err(
-        parse_error(ErrorKind::BadLength, rg.offset, "a row group has a negative num_rows")
+          parse_error(ErrorKind::BadLength, rg.offset, "a row group has a negative num_rows")
         );
       }
       let mut chunks = Vec<ChunkRange>::new();
-      let mut i2 : i32 = 0;
+      let mut i2: i32 = 0;
       while i2 < file_columns.len() {
         let chunk = rg.columns.get(file_columns.get(i2));
         let cm = match chunk.meta_data {
@@ -794,7 +808,7 @@ impl Scan {
           }
           Option<ColumnMetaData>::None() => {
             return Result<ScanPlan, ParseError>::Err(
-            parse_error(ErrorKind::Malformed, chunk.offset, "a column chunk has no meta_data")
+              parse_error(ErrorKind::Malformed, chunk.offset, "a column chunk has no meta_data")
             );
           }
         };
@@ -803,14 +817,14 @@ impl Scan {
         let no_pages = cm.num_values == 0 && cm.total_compressed_size == 0;
         let first_page = chunk_start(&cm);
         if !no_pages && (first_page < 4 || cm.total_compressed_size < 0 ||
-        !range_fits(first_page as u64, cm.total_compressed_size as u64, data_end)) {
+          !range_fits(first_page as u64, cm.total_compressed_size as u64, data_end)) {
           return Result<ScanPlan, ParseError>::Err(
-          parse_error(ErrorKind::BadLength, chunk.offset, "a column chunk lies outside the file's data")
+            parse_error(ErrorKind::BadLength, chunk.offset, "a column chunk lies outside the file's data")
           );
         }
         if cm.num_values != rg.num_rows {
           return Result<ScanPlan, ParseError>::Err(
-          parse_error(ErrorKind::Malformed, chunk.offset, "a flat column chunk's num_values is not its row group's num_rows")
+            parse_error(ErrorKind::Malformed, chunk.offset, "a flat column chunk's num_values is not its row group's num_rows")
           );
         }
         let _pushed = chunks.push(ChunkRange {
@@ -827,13 +841,13 @@ impl Scan {
     }
     if first_row != m.num_rows {
       return Result<ScanPlan, ParseError>::Err(
-      parse_error(ErrorKind::Malformed, 0u64, "the row groups' num_rows do not add up to the file's num_rows")
+        parse_error(ErrorKind::Malformed, 0u64, "the row groups' num_rows do not add up to the file's num_rows")
       );
     }
     // What the engine cannot run yet, after every check of the file and the columns.
     if self.file.size() > engine_max_file(engine) {
       return Result<ScanPlan, ParseError>::Err(
-      parse_error(ErrorKind::Unsupported, 0u64, "a file of 2 GiB or more on the Apple GPU")
+        parse_error(ErrorKind::Unsupported, 0u64, "a file of 2 GiB or more on the Apple GPU")
       );
     }
     return Result<ScanPlan, ParseError>::Ok(ScanPlan {
@@ -842,10 +856,10 @@ impl Scan {
     });
   }
 
-  // The plan as text, for a person. A file or request that Vinyl cannot read gives the
-  // reason as text, not an error: reporting what is unsupported is what `explain` is for. Other
-  // errors (I/O, malformed metadata, a wrong request) are returned.
-  pub fn explain(self : &Scan, engine : Engine) -> Result<String, ParseError> {
+  /// The plan as text, for a person. A file or request that Vinyl cannot read gives the
+  /// reason as text, not an error: reporting what is unsupported is what `explain` is for. Other
+  /// errors (I/O, malformed metadata, a wrong request) are returned.
+  pub fn explain(self: &Scan, engine: Engine) -> Result<String, ParseError> {
     let mut s = text("engine: ");
     s.push_str(&text(engine_name(engine)));
     s.push_ascii(10u8);
@@ -870,16 +884,16 @@ impl Scan {
 }
 
 impl ScanPlan {
-  // The plan of planned row groups `g0 .. g1` only, which a driver reads as one batch
-  // (docs/BATCHES.md). The columns, output and filter are the same. Each row group keeps its
-  // index in the file, and its `first_row` counts from the run's first row, so the run's first
-  // row is output row 0. Panics when the run is empty or not inside the plan.
-  pub fn run_of(self : &ScanPlan, g0 : i32, g1 : i32) -> ScanPlan {
+  /// The plan of planned row groups `g0 .. g1` only, which a driver reads as one batch
+  /// (docs/BATCHES.md). The columns, output and filter are the same. Each row group keeps its
+  /// index in the file, and its `first_row` counts from the run's first row, so the run's first
+  /// row is output row 0. Panics when the run is empty or not inside the plan.
+  pub fn run_of(self: &ScanPlan, g0: i32, g1: i32) -> ScanPlan {
     if g0 < 0 || g1 <= g0 || g1 > self.row_groups.len() {
       panic("run_of: the run is empty or not inside the plan");
     }
     let mut columns = Vec<PlannedColumn>::new();
-    let mut i : i32 = 0;
+    let mut i: i32 = 0;
     while i < self.columns.len() {
       let c = self.columns.get_ref(i);
       let mut name = String::new();
@@ -897,13 +911,13 @@ impl ScanPlan {
       i += 1;
     }
     let mut row_groups = Vec<PlannedRowGroup>::new();
-    let mut first_row : i64 = 0;
-    let mut read_bytes : u64 = 0u64;
+    let mut first_row: i64 = 0;
+    let mut read_bytes: u64 = 0u64;
     let mut g = g0;
     while g < g1 {
       let rg = self.row_groups.get_ref(g);
       let mut chunks = Vec<ChunkRange>::new();
-      let mut k : i32 = 0;
+      let mut k: i32 = 0;
       while k < rg.chunks.len() {
         let chunk = rg.chunks.get(k);
         let _pushed = chunks.push(chunk);
@@ -922,9 +936,9 @@ impl ScanPlan {
     };
   }
 
-  // The rows of planned row groups `g0 .. g1`.
-  pub fn run_rows(self : &ScanPlan, g0 : i32, g1 : i32) -> i64 {
-    let mut rows : i64 = 0;
+  /// The rows of planned row groups `g0 .. g1`.
+  pub fn run_rows(self: &ScanPlan, g0: i32, g1: i32) -> i64 {
+    let mut rows: i64 = 0;
     let mut g = g0;
     while g < g1 {
       rows += self.row_groups.get_ref(g).num_rows;
@@ -933,9 +947,9 @@ impl ScanPlan {
     return rows;
   }
 
-  // The rows of the largest of planned row groups `g0 .. g1`, 0 for an empty run.
-  pub fn largest_group(self : &ScanPlan, g0 : i32, g1 : i32) -> i64 {
-    let mut most : i64 = 0;
+  /// The rows of the largest of planned row groups `g0 .. g1`, 0 for an empty run.
+  pub fn largest_group(self: &ScanPlan, g0: i32, g1: i32) -> i64 {
+    let mut most: i64 = 0;
     let mut g = g0;
     while g < g1 {
       let n = self.row_groups.get_ref(g).num_rows;
@@ -947,9 +961,9 @@ impl ScanPlan {
     return most;
   }
 
-  // True when the plan has a filter whose column is also output.
-  pub fn filter_is_output(self : &ScanPlan) -> bool {
-    let mut i : i32 = 0;
+  /// True when the plan has a filter whose column is also output.
+  pub fn filter_is_output(self: &ScanPlan) -> bool {
+    let mut i: i32 = 0;
     while i < self.columns.len() {
       if is_output_and_filter(self.columns.get_ref(i).role) {
         return true;
@@ -959,14 +973,14 @@ impl ScanPlan {
     return false;
   }
 
-  // The plan, one fact per line. `explain` adds the engine line first.
-  pub fn describe(self : &ScanPlan) -> String {
+  /// The plan, one fact per line. `explain` adds the engine line first.
+  pub fn describe(self: &ScanPlan) -> String {
     let mut s = text("rows: ");
     self.num_rows.append_to(&mut s);
     s.push_str(&text(" in "));
     self.row_groups.len().append_to(&mut s);
     s.push_str(&text(" row groups\n"));
-    let mut i : i32 = 0;
+    let mut i: i32 = 0;
     while i < self.columns.len() {
       let c = self.columns.get_ref(i);
       s.push_str(&text("decode "));

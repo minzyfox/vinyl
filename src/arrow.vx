@@ -17,11 +17,11 @@ import std::vec;
 // Which values of an array are there. `bits` is a bitmap of the array's length, or empty when
 // `null_count` is 0.
 struct Validity {
-  bits : Tensor<u8, [?]>,
-  null_count : i32,
+  bits: Tensor<u8, [?]>,
+  null_count: i32,
 }
 
-// The validity of an array with no nulls.
+/// The validity of an array with no nulls.
 pub fn all_valid() -> Validity {
   return Validity {
     bits: Tensor<u8, [?]>::new([0]), null_count: 0
@@ -29,8 +29,8 @@ pub fn all_valid() -> Validity {
 }
 
 impl Validity {
-  // True when value `i` of the array is there. `i` is inside the array.
-  pub fn is_valid(self : &Validity, i : i32) -> bool {
+  /// True when value `i` of the array is there. `i` is inside the array.
+  pub fn is_valid(self: &Validity, i: i32) -> bool {
     if self.null_count == 0 {
       return true;
     }
@@ -39,36 +39,36 @@ impl Validity {
 }
 
 struct HostInt32Array {
-  values : Tensor<i32, [?]>,
-  len : i32,
-  validity : Validity,
+  values: Tensor<i32, [?]>,
+  len: i32,
+  validity: Validity,
 }
 
 // The bits of each FLOAT value.
 struct HostFloat32Array {
-  values : Tensor<u32, [?]>,
-  len : i32,
-  validity : Validity,
+  values: Tensor<u32, [?]>,
+  len: i32,
+  validity: Validity,
 }
 
 struct HostInt64Array {
-  values : Tensor<i64, [?]>,
-  len : i32,
-  validity : Validity,
+  values: Tensor<i64, [?]>,
+  len: i32,
+  validity: Validity,
 }
 
 // The bits of each DOUBLE value.
 struct HostFloat64Array {
-  values : Tensor<u64, [?]>,
-  len : i32,
-  validity : Validity,
+  values: Tensor<u64, [?]>,
+  len: i32,
+  validity: Validity,
 }
 
 // `len` values in a bitmap of `(len + 7) / 8` bytes.
 struct HostBooleanArray {
-  bits : Tensor<u8, [?]>,
-  len : i32,
-  validity : Validity,
+  bits: Tensor<u8, [?]>,
+  len: i32,
+  validity: Validity,
 }
 
 enum HostArray {
@@ -82,16 +82,16 @@ enum HostArray {
 // The output of a scan in CPU memory: one array for each output column, in output order, all of
 // the same length.
 struct HostBatch {
-  names : Vec<String>,
-  arrays : Vec<HostArray>,
-  num_rows : i64,
+  names: Vec<String>,
+  arrays: Vec<HostArray>,
+  num_rows: i64,
 }
 
-// An array of the values of `v`, copied into a tensor of exactly their number.
-pub fn host_int32_array(v : &Vec<i32>) -> HostInt32Array {
+/// An array of the values of `v`, copied into a tensor of exactly their number.
+pub fn host_int32_array(v: &Vec<i32>) -> HostInt32Array {
   let n = v.len();
   let mut values = Tensor<i32, [?]>::new([n]);
-  let mut i : i32 = 0;
+  let mut i: i32 = 0;
   while i < n {
     values[i] = v.get(i);
     i += 1;
@@ -101,10 +101,11 @@ pub fn host_int32_array(v : &Vec<i32>) -> HostInt32Array {
   };
 }
 
-pub fn host_float32_array(v : &Vec<u32>) -> HostFloat32Array {
+/// A FLOAT array of the bits in `v`, with no nulls.
+pub fn host_float32_array(v: &Vec<u32>) -> HostFloat32Array {
   let n = v.len();
   let mut values = Tensor<u32, [?]>::new([n]);
-  let mut i : i32 = 0;
+  let mut i: i32 = 0;
   while i < n {
     values[i] = v.get(i);
     i += 1;
@@ -114,10 +115,11 @@ pub fn host_float32_array(v : &Vec<u32>) -> HostFloat32Array {
   };
 }
 
-pub fn host_int64_array(v : &Vec<i64>) -> HostInt64Array {
+/// An INT64 array of the values in `v`, with no nulls.
+pub fn host_int64_array(v: &Vec<i64>) -> HostInt64Array {
   let n = v.len();
   let mut values = Tensor<i64, [?]>::new([n]);
-  let mut i : i32 = 0;
+  let mut i: i32 = 0;
   while i < n {
     values[i] = v.get(i);
     i += 1;
@@ -127,10 +129,11 @@ pub fn host_int64_array(v : &Vec<i64>) -> HostInt64Array {
   };
 }
 
-pub fn host_float64_array(v : &Vec<u64>) -> HostFloat64Array {
+/// A DOUBLE array of the bits in `v`, with no nulls.
+pub fn host_float64_array(v: &Vec<u64>) -> HostFloat64Array {
   let n = v.len();
   let mut values = Tensor<u64, [?]>::new([n]);
-  let mut i : i32 = 0;
+  let mut i: i32 = 0;
   while i < n {
     values[i] = v.get(i);
     i += 1;
@@ -140,19 +143,23 @@ pub fn host_float64_array(v : &Vec<u64>) -> HostFloat64Array {
   };
 }
 
-// The bytes of a bitmap of `n` values.
-pub fn bitmap_bytes(n : i32) -> i32 {
-  return n / 8 + if n % 8 == 0 { 0 } else { 1 };
+/// The bytes of a bitmap of `n` values.
+pub fn bitmap_bytes(n: i32) -> i32 {
+  return n / 8 + if n % 8 == 0 {
+    0
+  } else {
+    1
+  };
 }
 
-// A bitmap of the values of `v`, one byte each, 0 for false and anything else for true.
-pub fn host_boolean_array(v : &Vec<u8>) -> HostBooleanArray {
+/// A bitmap of the values of `v`, one byte each, 0 for false and anything else for true.
+pub fn host_boolean_array(v: &Vec<u8>) -> HostBooleanArray {
   let n = v.len();
   let mut bits = Tensor<u8, [?]>::new([bitmap_bytes(n)]);
-  let mut b : i32 = 0;
+  let mut b: i32 = 0;
   while b < bitmap_bytes(n) {
-    let mut byte : u8 = 0u8;
-    let mut k : i32 = 0;
+    let mut byte: u8 = 0u8;
+    let mut k: i32 = 0;
     while k < 8 && b * 8 + k < n {
       if v.get(b * 8 + k) != 0u8 {
         byte = byte | (1u8 << (k as u8));
@@ -168,15 +175,16 @@ pub fn host_boolean_array(v : &Vec<u8>) -> HostBooleanArray {
 }
 
 impl HostBooleanArray {
-  // Value `i`, which is below `len`.
-  pub fn get(self : &HostBooleanArray, i : i32) -> bool {
+  /// Value `i`, which is below `len`.
+  pub fn get(self: &HostBooleanArray, i: i32) -> bool {
     assert(i >= 0 && i < self.len, "HostBooleanArray::get: no such value");
     return ((self.bits[i / 8] >> ((i % 8) as u8)) & 1u8) != 0u8;
   }
 }
 
 impl HostArray {
-  pub fn null_count(self : &HostArray) -> i32 {
+  /// The nulls of the array: 0 when it has no validity bitmap.
+  pub fn null_count(self: &HostArray) -> i32 {
     match self {
       HostArray::Int32(a) => {
         return a.validity.null_count;
@@ -196,9 +204,9 @@ impl HostArray {
     }
   }
 
-  // True when value `i`, which is below `len`, is there. (A `match` binds the array by value, so
-  // this matches each kind instead of returning a reference to its validity.)
-  pub fn is_valid(self : &HostArray, i : i32) -> bool {
+  /// True when value `i`, which is below `len`, is there. (A `match` binds the array by value, so
+  /// this matches each kind instead of returning a reference to its validity.)
+  pub fn is_valid(self: &HostArray, i: i32) -> bool {
     assert(i >= 0 && i < self.len(), "HostArray::is_valid: no such value");
     match self {
       HostArray::Int32(a) => {
@@ -219,7 +227,8 @@ impl HostArray {
     }
   }
 
-  pub fn len(self : &HostArray) -> i32 {
+  /// The values of the array, nulls included.
+  pub fn len(self: &HostArray) -> i32 {
     match self {
       HostArray::Int32(a) => {
         return a.len;
@@ -241,7 +250,8 @@ impl HostArray {
 }
 
 impl HostBatch {
-  pub fn num_columns(self : &HostBatch) -> i32 {
+  /// The columns of the batch.
+  pub fn num_columns(self: &HostBatch) -> i32 {
     return self.arrays.len();
   }
 }
