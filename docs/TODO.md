@@ -447,7 +447,7 @@ fixtures, references, malformed-input tests and the corpus walk, as before.
 
 Scope: any numeric table that pinned pyarrow or pinned Polars writes with default settings
 opens on the CPU: `INT32`, `INT64`, `FLOAT`, `DOUBLE`, `BOOLEAN`, required or nullable, plain or
-dictionary-encoded, uncompressed or Snappy. A string column, or any other unsupported column, is
+dictionary-encoded, uncompressed, Snappy or ZSTD. A string column, or any other unsupported column, is
 refused with an error that names the column, and only when the scan reads it (as today). The
 Apple GPU keeps its own support list, and a forced GPU scan of a column outside it is refused,
 never run on the CPU. Each step is one PR, in this order, and the CLI shows each one.
@@ -549,9 +549,24 @@ never run on the CPU. Each step is one PR, in this order, and the CLI shows each
       produced by copies from 0 to 100% (mostly-copy input is limited by tokens per step,
       mostly-literal input by bytes moved). A GPU scan of a compressed column is refused until the
       staging is designed (milestone 3).
-- [#74][74] **A6. The page version that pinned Polars writes by default.** Check it first. If it is
+- [#137][137] **A5b. ZSTD, in Vx.** Pinned Polars compresses with ZSTD by default (A6), so the
+      alpha reads it as well as Snappy, under A5's rules: decompression only, on the CPU, sizes
+      checked against the page header, allocations bounded by it, every malformed frame refused
+      with a file offset, and a comparison with pinned pyarrow's codec on the fixtures and the
+      corpus. A GPU scan of a compressed column is refused. Start from the decoder in Vx of
+      [vx-lang/securl](https://github.com/vx-lang/securl) (`src/securl/zstd.vx`, RFC 8878,
+      checked against libzstd, 1.2 times `zstd -t`), adapted to one whole frame of a known size;
+      not yet built with the pinned Vx. Vx's standard library has no ZSTD. This takes the place
+      of milestone 3's ZSTD through FFI ([#82][82]) for the alpha.
+- Done: **A6. The page version that pinned Polars writes by default.** Check it first. If it is
       V2, add `DATA_PAGE_V2` (levels uncompressed, values after them), with the quirks in
-      [polars.md](references/polars.md#9-quirks-of-real-world-files).
+      [polars.md](references/polars.md#9-quirks-of-real-world-files). ([#74][74].) It is V1:
+      pinned Polars 2.2.0's `write_parquet` with default settings writes `DATA_PAGE` in every
+      chunk, so no V2 work is needed for the alpha (`DATA_PAGE_V2` stays in milestone 2, [#79][79]).
+      Its other defaults: ZSTD compression (now A5b), every column optional even with no nulls
+      (A3), PLAIN or dictionary pages by Polars' choice (A4), no logical type on these types, and
+      an offset index, which Vinyl ignores. The same table written uncompressed reads through the
+      CLI, and a filter on its nullable column gives the rows Polars gives.
 - [#75][75] **A7. Alpha acceptance.** Fixtures written by pinned pyarrow and pinned Polars with
       default settings, numeric columns only, with and without nulls, match their references
       through `collect` and `batches` on the CPU, and through every GPU-supported column on the
@@ -584,6 +599,7 @@ Tracking issue: [#43][43].
 
 - Covered by A5 ([#73][73]): Implement Snappy in Vx and compare it with a reference codec.
 - [#82][82] Add temporary Zstd FFI behind a codec interface and document the Vx gap.
+      The alpha reads ZSTD in Vx (A5b, [#137][137]); if that lands, no FFI is needed.
 - [#83][83] Decide whether to support GZIP and LZ4_RAW or reject them explicitly.
 - [#84][84] Bound decompression allocations and validate decoded lengths. Reuse buffers.
 - [#85][85] State where decompression executes for each engine. Measure CPU staging and
@@ -822,3 +838,4 @@ Tracking issue: [#48][48].
 [115]: https://github.com/minzyfox/vinyl/issues/115
 [116]: https://github.com/minzyfox/vinyl/issues/116
 [135]: https://github.com/minzyfox/vinyl/issues/135
+[137]: https://github.com/minzyfox/vinyl/issues/137
