@@ -1,0 +1,10 @@
+$ vinyl scan fixtures/generated/dictionary.parquet --filter wide>0 --select id,wide --limit 4
+ id               wide
+---  -----------------
+513   9007199254740997
+514  18014398509481994
+515  27021597764222991
+516  36028797018963988
+... 508 more rows (--limit all prints them)
+512 rows in X ms on cpu
+-- exit 0

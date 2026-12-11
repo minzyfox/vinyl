@@ -92,7 +92,10 @@ bytes a value, with `R` rows in the run, `O` output columns and `S <= R` selecte
 `(S + 7) / 8` bytes, but the CPU decodes it, and holds an output filter column's values, one byte
 a value; the CPU's decode scratch counts the widest planned column. An optional column adds,
 on the CPU, a validity bitmap of `(S + 7) / 8` bytes to its output and one byte a row to its
-decode scratch; the GPU refuses optional columns.
+decode scratch; the GPU refuses optional columns. A column with a dictionary adds, on the CPU,
+4 bytes a row (the indexes) and twice its chunk's bytes (the dictionary and its match table;
+16 times for a `BOOLEAN` dictionary, whose entries are bits in the file) to the decode scratch
+of each of its chunks, and the largest chunk's scratch counts; the GPU refuses such columns.
 
 | Part | CPU driver | GPU driver |
 |---|---|---|

@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/dictionary.parquet --batches 16k --select id,real --limit 3 --engine apple_gpu
+-- stderr
+error: unsupported: the Apple GPU does not read dictionary-encoded columns yet (byte 61368)
+-- exit 1

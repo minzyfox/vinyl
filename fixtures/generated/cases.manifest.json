@@ -4,38 +4,6 @@
       "classification": "unsupported",
       "expected": {
         "category": "unsupported",
-        "reason": "Dictionary pages require milestone 2.",
-        "reason_code": "dictionary_encoding"
-      },
-      "file": "unsupported/dictionary.parquet",
-      "reference": "unsupported/dictionary.reference.json",
-      "reference_sha256": "7e02e94e3cfe298dc34c783328d545c96c229fe03faaedb5127484aa04ba31fb",
-      "sha256": "3ea0edc30fbd38cb7e74652f86ba70793b0d2d934e24b53bbda26395aa0312a2",
-      "validation": {
-        "pyarrow_read": "accepted",
-        "values_match_source": true
-      },
-      "writer_settings": {
-        "column_encoding": null,
-        "compression": "NONE",
-        "data_page_size": 128,
-        "data_page_version": "1.0",
-        "store_schema": false,
-        "use_byte_stream_split": false,
-        "use_dictionary": [
-          "id"
-        ],
-        "version": "1.0",
-        "write_batch_size": 16,
-        "write_page_checksum": false,
-        "write_page_index": false,
-        "write_statistics": true
-      }
-    },
-    {
-      "classification": "unsupported",
-      "expected": {
-        "category": "unsupported",
         "reason": "Snappy requires milestone 3.",
         "reason_code": "compression_snappy"
       },

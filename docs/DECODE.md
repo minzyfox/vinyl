@@ -6,7 +6,7 @@ values into one array per column, select rows with the filter, and collect them 
 [ENGINES.md](ENGINES.md) splits this work into layers, so that the GPU and later devices reuse
 it: the page walk below becomes layer 1, and the word decode and comparisons become layer 2.
 
-Status: steps 1 to 3 are done on the CPU. Step 1 is `decode_chunk` in
+Status: steps 1 to 3 are done on the CPU, for `PLAIN` and dictionary-encoded pages. Step 1 is `decode_chunk` in
 [src/file/pages.vx](../src/file/pages.vx), tested by [tests/vx/decode.vx](../tests/vx/decode.vx). It is
 split into the layers of ENGINES.md: `pages_of` does the page walk below and decodes nothing,
 and `decode_spans` reads each value of the walked pages with the element functions
@@ -21,13 +21,14 @@ Apple GPU path comes next.
 | In | Out (refused before any page is read) |
 |---|---|
 | Flat `INT32`, `INT64`, `FLOAT`, `DOUBLE` and `BOOLEAN` columns, required or optional (CPU) | Repeated columns, other types; optional columns on the Apple GPU |
-| `PLAIN` values in V1 data pages | Dictionary pages, V2 pages, other encodings |
+| `PLAIN` values in V1 data pages, or dictionary indexes after a `PLAIN` dictionary page (CPU) | V2 pages, other encodings; dictionary pages on the Apple GPU |
 | `UNCOMPRESSED` chunks | Every codec |
 | Many pages per chunk, many row groups | Nested schemas, encryption |
 | Zero or one comparison | Combined predicates |
 
 `check_file_shape` and `check_column` ([src/file/support.vx](../src/file/support.vx)) refuse the right-hand
-column at plan time. `check_page` refuses each page that is not a V1 `PLAIN` data page.
+column at plan time. `check_page` refuses each page that is not a dictionary page or a V1 data
+page of `PLAIN` values or dictionary indexes.
 
 ## Pipeline
 
@@ -107,6 +108,77 @@ of run) has 9 reference queries in tests/vx/collect_reference.vx, with nulls; an
 file `int32_with_null_pages.parquet`, written by parquet-mr, reads its 1000 rows and 275 nulls
 as pyarrow does.
 
+## Dictionary encoding (alpha step A4)
+
+A dictionary-encoded column chunk starts with a dictionary page: `PLAIN` values of the column's
+type, the dictionary's entries, in a page whose `DictionaryPageHeader` gives their number and
+names their encoding `PLAIN` (format 2) or `PLAIN_DICTIONARY` (format 1). Its data pages then
+hold indexes into the dictionary in place of values:
+
+```text
+body = [levels_len : u32 LE, levels]    // an optional column, as above
+       bit_width  : 1 byte, 0 to 32
+       indexes    : RLE/bit-packed hybrid, bit_width bits each, one for each present value,
+                    to the end of the page
+```
+
+`RLE_DICTIONARY` (format 2, pyarrow's default) and `PLAIN_DICTIONARY` (format 1) data pages are
+stored the same way. A writer switches a chunk to `PLAIN` data pages once its dictionary passes
+its limit (pyarrow's `dictionary_pagesize_limit`, 1 MiB by default), so the walk takes each
+page's encoding from its own header. A chunk's range starts at its dictionary page:
+`chunk_start` in src/scan.vx takes `dictionary_page_offset` when it lies past the opening magic
+and before `data_page_offset`, or when `data_page_offset` lies inside the magic (a chunk of no
+rows may have only a dictionary page), as Arrow C++ does for the first case.
+
+The page walk (`pages_of`) reads the dictionary page and records where its values are in every
+later `PageSpan` (`dict_offset`, `dict_values`). For each dictionary-encoded page it reads the
+bit width, then every index, with `read_indices` (src/values/hybrid.vx, the decoder of the
+levels), and checks each against the dictionary's size. So `decode_spans` needs no check: it
+reads the dictionary once for each chunk, the indexes of each page to the front of its rows, and
+looks each up, before `spread` moves them to their rows as for `PLAIN` values. A required chunk
+of indexes may be shorter than its rows' `PLAIN` values; the walk does not refuse it for that.
+
+| Condition | Kind | Offset |
+|---|---|---|
+| A dictionary page that is not the chunk's first page | `Malformed` | page header |
+| A dictionary page without its `DictionaryPageHeader` | `Malformed` | page header |
+| A dictionary page in an encoding other than `PLAIN` / `PLAIN_DICTIONARY` | `Unsupported` | page header |
+| A dictionary page of fewer than no values, or not the size of its values | `Malformed` | page header |
+| A data page of indexes with no dictionary page before it | `Malformed` | page header |
+| A page of present values with no bit width byte | `Truncated` | the byte after the levels |
+| A bit width above 32 | `Malformed` | the bit width |
+| An index of the dictionary's size or more | `Malformed` | the run's value, or the packed index's byte |
+| Indexes that end before the page's present values | `Truncated` | the stream's end |
+
+A page whose rows are all null may leave out the bit width and the indexes; pyarrow writes a
+dictionary page of no entries for a column whose every row is null.
+
+The filter compares each dictionary entry once, not each row. `decode_indexed` keeps each row's
+index (0 in a null row and in the rows of `PLAIN` pages), and looks up the values only when the
+filter column is output. The CPU driver turns the dictionary into a match table, one byte for
+each entry, 1 when the entry passes (`match_table` in src/exec/cpu.vx, with the same key ranges
+as a `PLAIN` value), and selects a dictionary-encoded page's rows by looking their index up in
+it; a `PLAIN` page's rows are compared as before. Null rows are dropped after, as for `PLAIN`
+pages. The Apple GPU refuses a column whose chunk metadata lists a dictionary, at plan time
+("the Apple GPU does not read dictionary-encoded columns yet"), and a work list that holds a
+dictionary-encoded page anyway, before any kernel runs.
+
+The tests: tests/vx/hybrid.vx round-trips random indexes at every bit width through
+`read_indices`, and checks that a dictionary one entry too small refuses them; tests/vx/decode.vx
+decodes hand-built chunks (a dictionary page, then `RLE_DICTIONARY`, `PLAIN` and
+`PLAIN_DICTIONARY` pages; optional pages; 100 rows from one run of width 0) and checks each
+refusal above with its kind, offset and page; `fixtures/generated/dictionary.parquet` and
+`dictionary_v1.parquet` (pinned pyarrow, format 2.6 and 1.0) have 10 reference queries each in
+tests/vx/collect_reference.vx. In both, `id` and `wide` switch to `PLAIN` pages in every row
+group (the generator lowers `dictionary_pagesize_limit` to 256 bytes so the files stay small),
+`flag` is `PLAIN` (pyarrow writes no BOOLEAN dictionary), `gone` has a dictionary of no entries,
+and `value` keeps NaN payloads apart. The fixture generator decodes every page, dictionary
+indexes included, with an independent Python reader and checks each chunk against pyarrow. The
+corpus files `alltypes_dictionary.parquet`, `alltypes_plain.parquet` (Impala) and
+`plain-dict-uncompressed-checksum.parquet` read their numeric columns as pyarrow does, through
+the CLI, and `column_chunk_key_value_metadata.parquet` (a dictionary page and no data page) is
+now in scope.
+
 ## Step 1: decode one chunk
 
 Input: a `ByteReader` over the chunk's bytes (`base` = the chunk's file offset), the chunk's
@@ -144,7 +216,7 @@ offset of the byte that failed.
 | `num_values >= 2^31` | `Unsupported` | chunk |
 | The chunk is shorter than `num_values * 4` bytes | `BadLength` | chunk |
 | The page header does not decode, or ends early | `Malformed` / `Truncated` | the header's field |
-| V2, dictionary, index page, or not `PLAIN` | `Unsupported` | page header |
+| V2, index page, or neither `PLAIN` nor dictionary indexes | `Unsupported` | page header |
 | `compressed_page_size != uncompressed_page_size` | `Malformed` | page header |
 | The page body runs past the chunk | `Truncated` | page body |
 | A data page has no `data_page_header` | `Malformed` | page header |
@@ -224,7 +296,7 @@ rows in page order. The values match the fixture references (`*.reference.json`)
 | `MAX_VALUES` (per chunk and per output column) | `2^31 - 1` | A `Vec` has `i32` lengths (FRICTION F3) |
 | One chunk | `< 2^31` bytes, else `Unsupported` | `MappedFile` checks each chunk's range before its reader or view is made. The decode reads the chunk through a tensor view, whose index is 32-bit (R8); `read_range`'s `Vec` has the same limit (F3) |
 | Reads per chunk | none: the file is mapped once | The page walk reads the chunk through a `ByteReader` over the mapping, and the decode through a tensor view of it. `read_range` now reads only the footer |
-| Memory | one decoded chunk, the selections (each row group's has room for its rows: 4 bytes a row), and the output. An output filter column is held twice while its `Vec` (room for every row) is copied into its tensor | `CpuExecutor::cost` counts this, and `batches` keeps it within a budget ([BATCHES.md](BATCHES.md)) |
+| Memory | one decoded chunk, the selections (each row group's has room for its rows: 4 bytes a row), and the output. An output filter column is held twice while its `Vec` (room for every row) is copied into its tensor. A dictionary chunk also holds an index a row, its dictionary and its match table | `CpuExecutor::cost` counts this, and `batches` keeps it within a budget ([BATCHES.md](BATCHES.md)) |
 
 ## Tests
 

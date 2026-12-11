@@ -169,11 +169,21 @@ struct DataPageHeader {
 
 impl Copy for DataPageHeader {}
 
+// `DictionaryPageHeader`, the header of a dictionary page: its values and their encoding.
+// `is_sorted` is skipped.
+struct DictionaryPageHeader {
+  num_values : i32,
+  encoding : i32,
+}
+
+impl Copy for DictionaryPageHeader {}
+
 struct PageHeader {
   page_type : i32,
   uncompressed_page_size : i32,
   compressed_page_size : i32,
   data_page_header : Option<DataPageHeader>,
+  dictionary_page_header : Option<DictionaryPageHeader>,
   // The bytes the header takes; the page's data follows it.
   header_len : u64,
 }
@@ -621,6 +631,42 @@ fn data_page_header(r : &mut CompactReader) -> DataPageHeader {
   };
 }
 
+// num_values and encoding.
+const REQUIRED_DICTIONARY_PAGE_HEADER : u64 = 6u64;
+
+fn dictionary_page_header(r : &mut CompactReader) -> DictionaryPageHeader {
+  let at = r.file_offset();
+  let saved = r.begin_struct();
+  let mut seen : u64 = 0u64;
+  let mut num_values : i32 = 0;
+  let mut encoding : i32 = 0;
+  loop {
+    let f = r.field_header();
+    if f.is_stop() {
+      break;
+    }
+    if f.id == 1 {
+      num_values = required_i32(r, f, "DictionaryPageHeader.num_values is not an i32");
+    } else if f.id == 2 {
+      encoding = required_i32(r, f, "DictionaryPageHeader.encoding is not an i32");
+    } else {
+      r.skip_field(f);
+      continue;
+    }
+    seen = seen | field_bit(f.id);
+  }
+  r.end_struct(saved);
+  let missing = first_missing(seen, REQUIRED_DICTIONARY_PAGE_HEADER);
+  if missing == 1 {
+    r.fail(malformed(at, "DictionaryPageHeader.num_values is missing"));
+  } else if missing == 2 {
+    r.fail(malformed(at, "DictionaryPageHeader.encoding is missing"));
+  }
+  return DictionaryPageHeader {
+    num_values: num_values, encoding: encoding
+  };
+}
+
 // type, uncompressed_page_size and compressed_page_size.
 const REQUIRED_PAGE_HEADER : u64 = 14u64;
 
@@ -633,6 +679,7 @@ pub fn decode_page_header(r : &mut CompactReader) -> Result<PageHeader, ParseErr
   let mut uncompressed_page_size : i32 = 0;
   let mut compressed_page_size : i32 = 0;
   let mut data_page = Option<DataPageHeader>::None();
+  let mut dictionary_page = Option<DictionaryPageHeader>::None();
   loop {
     let f = r.field_header();
     if f.is_stop() {
@@ -647,6 +694,13 @@ pub fn decode_page_header(r : &mut CompactReader) -> Result<PageHeader, ParseErr
     } else if f.id == 5 {
       if f.has_kind(T_STRUCT) {
         data_page = Option<DataPageHeader>::Some(data_page_header(r));
+      } else {
+        r.wrong_kind(f, false, "unused");
+      }
+      continue;
+    } else if f.id == 7 {
+      if f.has_kind(T_STRUCT) {
+        dictionary_page = Option<DictionaryPageHeader>::Some(dictionary_page_header(r));
       } else {
         r.wrong_kind(f, false, "unused");
       }
@@ -672,6 +726,6 @@ pub fn decode_page_header(r : &mut CompactReader) -> Result<PageHeader, ParseErr
   return Result<PageHeader, ParseError>::Ok(PageHeader {
     page_type: page_type, uncompressed_page_size: uncompressed_page_size,
     compressed_page_size: compressed_page_size, data_page_header: data_page,
-    header_len: r.file_offset() - at
+    dictionary_page_header: dictionary_page, header_len: r.file_offset() - at
   });
 }

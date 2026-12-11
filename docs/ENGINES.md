@@ -182,7 +182,9 @@ GPU kind.
 The buffers of a column follow the Arrow layout: little-endian values, contiguous, a validity
 bitmap for an optional column on the host (alpha step A3; left out when no value is null), and
 later offsets (milestone 4). The Apple GPU refuses optional columns (`engine_reads_nulls` in
-src/scan.vx) until it decodes definition levels ([#77](https://github.com/minzyfox/vinyl/issues/77)).
+src/scan.vx) until it decodes definition levels ([#77](https://github.com/minzyfox/vinyl/issues/77)),
+and dictionary-encoded columns (`engine_reads_dictionaries`) until it decodes their indexes
+([#78](https://github.com/minzyfox/vinyl/issues/78)).
 
 | Part | Where | Note |
 |---|---|---|

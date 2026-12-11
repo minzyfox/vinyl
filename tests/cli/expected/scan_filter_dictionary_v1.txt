@@ -1,0 +1,12 @@
+$ vinyl scan fixtures/generated/dictionary_v1.parquet --filter small==7 --select id,small,big --limit 6
+id  small                  big
+--  -----  -------------------
+ 4      7           2147483648
+12      7                 null
+20      7  9223372036854775807
+28      7                   -1
+36      7                 null
+44      7                  -42
+... 122 more rows (--limit all prints them)
+128 rows in X ms on cpu
+-- exit 0

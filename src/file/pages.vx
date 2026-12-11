@@ -7,13 +7,18 @@
 // bytes. An optional column's page starts with its definition levels: a 4-byte little-endian
 // length, then that many bytes of RLE/bit-packed hybrid levels (src/values/hybrid.vx), one for
 // each row, 1 for a value and 0 for a null. Only the rows with a value have one among the values
-// that follow. The pages of a chunk are decoded into one output array, one entry for each row;
-// a null row holds 0. A FLOAT or DOUBLE keeps its bits: it is never converted to a float.
+// that follow. A dictionary-encoded chunk starts with a dictionary page of PLAIN values; its
+// data pages then hold, after any levels, a bit width and RLE/bit-packed indexes into the
+// dictionary in place of values, and a page may switch back to PLAIN values once the writer's
+// dictionary is full. The pages of a chunk are decoded into one output array, one entry for
+// each row; a null row holds 0. A FLOAT or DOUBLE keeps its bits: it is never converted to a
+// float.
 //
 // The work is split as docs/ENGINES.md describes. `pages_of` (layer 1) walks the pages and checks
 // them, and decodes no value: every page lies inside the chunk, each page holds exactly as many
 // bytes as its levels and values need, and the pages hold exactly the chunk's rows. To know how
-// many values an optional column's page holds, the walk reads its levels once and counts them. An error inside the
+// many values an optional column's page holds, the walk reads its levels once and counts them,
+// and it reads every dictionary index once to check it against the dictionary. An error inside the
 // page walk names the column and the page. `decode_spans` then reads each value with the
 // element functions of src/values/plain.vx (layer 2), which every engine shares. `decode_chunk` does
 // both, for one chunk; the drivers walk the pages once, in the work list (src/file/work.vx).
@@ -74,11 +79,13 @@ fn page_error(kind : ErrorKind, offset : u64, reason : *const i8, column : i32, 
 }
 
 // One page of a column chunk, checked: where its levels and values are, and which rows of the
-// chunk they are. Its values take exactly `plain_bytes(t, present)` bytes, its levels hold
-// `num_values` levels, and both lie inside the chunk's bytes.
+// chunk they are. Its levels hold `num_values` levels, its values are `present` PLAIN values in
+// exactly `plain_bytes(t, present)` bytes or `present` dictionary indexes below the dictionary's
+// size, and all of it lies inside the chunk's bytes.
 struct PageSpan {
-  // The file offset of the first byte of the page's values. A driver that reads a view of part
-  // of the file subtracts the view's first file offset.
+  // The file offset of the first byte of the page's values: the PLAIN values, or the hybrid
+  // stream of dictionary indexes after their bit width. A driver that reads a view of part of
+  // the file subtracts the view's first file offset.
   body_offset : u64,
   byte_len : u64,
   // The rows of the page: its levels, or its values in a required column.
@@ -91,13 +98,46 @@ struct PageSpan {
   levels_len : u64,
   // The rows that have a value: `num_values` in a required column.
   present : i32,
+  // How the values are stored: `ENCODING_PLAIN`, or `ENCODING_RLE_DICTIONARY` for dictionary
+  // indexes. A PLAIN_DICTIONARY data page stores them the same way, and is recorded as
+  // RLE_DICTIONARY.
+  encoding : i32,
+  // The bit width of a dictionary-encoded page's indexes; 0 in a PLAIN page.
+  index_width : u32,
+  // The chunk's dictionary: the file offset of its PLAIN values, and their number. Each page
+  // after the dictionary page records it; `dict_values` is -1 in a chunk without one.
+  dict_offset : u64,
+  dict_values : i32,
+}
+
+// True when page `s` holds dictionary indexes rather than PLAIN values.
+pub fn is_indexed(s : &PageSpan) -> bool {
+  return s.encoding != ENCODING_PLAIN;
+}
+
+// True when the first page header of `chunk` decodes and is a dictionary page.
+fn starts_with_dictionary(chunk : ByteReader) -> bool {
+  if chunk.remaining() == 0u64 {
+    return false;
+  }
+  let mut hr = compact_reader(chunk);
+  match decode_page_header(&mut hr) {
+    Result<PageHeader, ParseError>::Ok(h) => {
+      return h.page_type == PAGE_DICTIONARY;
+    }
+    Result<PageHeader, ParseError>::Err(_e) => {
+      return false;
+    }
+  }
 }
 
 // Walk the pages of a column chunk of `num_values` rows of physical type `t`, optional when
 // `nullable` (maximum definition level 1), and check each one. `chunk` holds the chunk's bytes,
 // from its first page header to its end, at their file offsets. `column` is the file column, for
-// errors. Returns one span for each page, in order. Decodes no value; reads the levels of an
-// optional column to count its values.
+// errors. Returns one span for each data page, in order; a dictionary page, which may only come
+// first, gives no span of its own, but each later span records where it is. Decodes no value;
+// reads the levels of an optional column to count its values, and the indexes of a
+// dictionary-encoded page to check each against the dictionary's size.
 pub fn pages_of(chunk : ByteReader, num_values : i64, t : i32, nullable : bool, column : i32) -> Result<Vec<PageSpan>, ParseError> {
   let start = chunk.file_offset();
   if num_values < 0 {
@@ -109,21 +149,25 @@ pub fn pages_of(chunk : ByteReader, num_values : i64, t : i32, nullable : bool, 
     return Result<Vec<PageSpan>, ParseError>::Err(in_column(
     parse_error(ErrorKind::Unsupported, start, "a column chunk of 2^31 values or more"), column));
   }
-  // A required chunk holds a value for each row; an optional one may hold fewer.
-  if !nullable && plain_bytes(t, total) > chunk.remaining() {
+  // A required chunk of PLAIN values holds a value for each row. An optional one may hold fewer,
+  // and dictionary indexes take fewer bytes than the values.
+  if !nullable && !starts_with_dictionary(chunk) && plain_bytes(t, total) > chunk.remaining() {
     return Result<Vec<PageSpan>, ParseError>::Err(in_column(
     parse_error(ErrorKind::BadLength, start, "a column chunk is shorter than its values"), column));
   }
   // `chunk` keeps its bytes valid while this function runs, and nothing writes them. The levels
-  // are read through this view.
+  // and indexes are read through this view.
   let view = unsafe {
     tensor_view_1d(chunk.as_ptr(), chunk.remaining() as i64)
   };
   let mut none = Vec<u8>::new();
+  let mut no_indices = Vec<i32>::new();
   let mut spans = Vec<PageSpan>::new();
   let mut r = chunk;
   let mut filled : u64 = 0;
   let mut page : i32 = 0;
+  let mut dict_offset : u64 = 0u64;
+  let mut dict_values : i32 = -1;
   while r.remaining() > 0 {
     let at = r.file_offset();
     // The header is read from a copy of the reader, which ends where the chunk ends.
@@ -152,6 +196,50 @@ pub fn pages_of(chunk : ByteReader, num_values : i64, t : i32, nullable : bool, 
       page_error(ErrorKind::Malformed, at, "an uncompressed page has two different sizes", column, page)
       );
     }
+    let size = h.compressed_page_size as u64;
+    if h.page_type == PAGE_DICTIONARY {
+      if page != 0 {
+        return Result<Vec<PageSpan>, ParseError>::Err(
+        page_error(ErrorKind::Malformed, at, "a dictionary page is not the first page of its column chunk", column, page)
+        );
+      }
+      let dh = match h.dictionary_page_header {
+        Option<DictionaryPageHeader>::Some(dh) => {
+          dh
+        }
+        Option<DictionaryPageHeader>::None() => {
+          return Result<Vec<PageSpan>, ParseError>::Err(
+          page_error(ErrorKind::Malformed, at, "a dictionary page has no dictionary_page_header", column, page)
+          );
+        }
+      };
+      if dh.encoding != ENCODING_PLAIN && dh.encoding != ENCODING_PLAIN_DICTIONARY {
+        return Result<Vec<PageSpan>, ParseError>::Err(page_error(ErrorKind::Unsupported, at,
+        "a dictionary page in an encoding other than PLAIN is not supported", column, page));
+      }
+      if dh.num_values < 0 {
+        return Result<Vec<PageSpan>, ParseError>::Err(
+        page_error(ErrorKind::Malformed, at, "a dictionary page has a negative num_values", column, page)
+        );
+      }
+      if size != plain_bytes(t, dh.num_values as u64) {
+        return Result<Vec<PageSpan>, ParseError>::Err(
+        page_error(ErrorKind::Malformed, at, "a dictionary page's size is not the size of its values", column, page)
+        );
+      }
+      let mut skipped_dict : u32 = 0u32;
+      r.skip_status(h.header_len, &mut skipped_dict);
+      if size > r.remaining() {
+        return Result<Vec<PageSpan>, ParseError>::Err(
+        page_error(ErrorKind::Truncated, r.file_offset(), "a page runs past the end of its column chunk", column, page)
+        );
+      }
+      dict_offset = r.file_offset();
+      dict_values = dh.num_values;
+      let _dict = r.take_or_empty(size);
+      page += 1;
+      continue;
+    }
     let d = match h.data_page_header {
       Option<DataPageHeader>::Some(d) => {
         d
@@ -168,8 +256,14 @@ pub fn pages_of(chunk : ByteReader, num_values : i64, t : i32, nullable : bool, 
       page_error(ErrorKind::Malformed, at, "a page holds more values than its column chunk", column, page)
       );
     }
-    let size = h.compressed_page_size as u64;
-    if !nullable && size != plain_bytes(t, n as u64) {
+    // `check_page` admitted PLAIN and the two names of dictionary indexes.
+    let indexed = d.encoding != ENCODING_PLAIN;
+    if indexed && dict_values < 0 {
+      return Result<Vec<PageSpan>, ParseError>::Err(
+      page_error(ErrorKind::Malformed, at, "a dictionary-encoded page has no dictionary page before it", column, page)
+      );
+    }
+    if !nullable && !indexed && size != plain_bytes(t, n as u64) {
       return Result<Vec<PageSpan>, ParseError>::Err(
       page_error(ErrorKind::Malformed, at, "a page's size is not the size of its values", column, page)
       );
@@ -222,20 +316,55 @@ pub fn pages_of(chunk : ByteReader, num_values : i64, t : i32, nullable : bool, 
           return Result<Vec<PageSpan>, ParseError>::Err(in_page(e, column, page));
         }
       };
-      if size - 4u64 - levels_len != plain_bytes(t, present as u64) {
+      if !indexed && size - 4u64 - levels_len != plain_bytes(t, present as u64) {
         return Result<Vec<PageSpan>, ParseError>::Err(
         page_error(ErrorKind::Malformed, at, "a page's size is not the size of its values", column, page)
         );
       }
     }
+    let mut values_offset = values_at;
+    let mut values_len = plain_bytes(t, present as u64);
+    let mut width : u32 = 0u32;
+    if indexed {
+      // A byte of bit width, then the hybrid stream of `present` indexes, to the page's end. A
+      // page whose rows are all null may leave out both.
+      let room = size - (values_at - body_at);
+      if room == 0u64 {
+        if present > 0 {
+          return Result<Vec<PageSpan>, ParseError>::Err(page_error(ErrorKind::Truncated, values_at,
+          "a dictionary-encoded page has no bit width for its indexes", column, page));
+        }
+        values_len = 0u64;
+      } else {
+        width = view[(values_at - start) as i64] as u32;
+        if width > 32u32 {
+          return Result<Vec<PageSpan>, ParseError>::Err(page_error(ErrorKind::Malformed, values_at,
+          "a dictionary index has a bit width above 32", column, page));
+        }
+        values_offset = values_at + 1u64;
+        values_len = room - 1u64;
+        let checked = read_indices(&view, start, (values_offset - start) as i64, values_len as i64, present as i64,
+        width, i64::from(dict_values), false, &mut no_indices, 0);
+        match checked {
+          Result<i64, ParseError>::Ok(_n) => {}
+          Result<i64, ParseError>::Err(e) => {
+            return Result<Vec<PageSpan>, ParseError>::Err(in_page(e, column, page));
+          }
+        }
+      }
+    }
     let _pushed = spans.push(PageSpan {
-      body_offset: values_at,
-      byte_len: plain_bytes(t, present as u64),
+      body_offset: values_offset,
+      byte_len: values_len,
       num_values: n,
       first_value: filled as i32,
       levels_offset: levels_offset,
       levels_len: levels_len,
-      present: present
+      present: present,
+      encoding: if indexed { ENCODING_RLE_DICTIONARY } else { ENCODING_PLAIN },
+      index_width: width,
+      dict_offset: dict_offset,
+      dict_values: dict_values
     });
     let _body = r.take_or_empty(size);
     filled += n as u64;
@@ -257,6 +386,12 @@ struct Decoded {
   // Empty for a required column, whose rows all have one.
   valid : Vec<u8>,
   nulls : i32,
+  // The chunk's dictionary, of the column's type; empty when the chunk has none.
+  dictionary : ColumnValues,
+  // From `decode_indexed`, when a page is dictionary-encoded: one index into `dictionary` for
+  // each row, set in the rows of dictionary-encoded pages that have a value, and 0 in every
+  // other row. Empty otherwise.
+  indices : Vec<i32>,
 }
 
 // Move the `present` values at `out[first ..]` to the rows of `valid[first .. first + n)` that
@@ -277,12 +412,57 @@ fn spread<T : Copy>(out : &mut Vec<T>, valid : &Vec<u8>, first : i32, n : i32, p
   }
 }
 
+// Write the entries of `dict` at the `present` indexes `idx[first ..]` to `out[first ..]`. The
+// page walk checked every index against the dictionary's size.
+fn look_up_entries<T : Copy>(out : &mut Vec<T>, dict : &Vec<T>, idx : &Vec<i32>, first : i32, present : i32) -> void {
+  let mut i : i32 = 0;
+  while i < present {
+    out[first + i] = dict.get(idx.get(first + i));
+    i += 1;
+  }
+}
+
+// Where the dictionary of a chunk's pages is: the view index of its first value, and its values.
+// No values when no page records a dictionary.
+struct DictionaryAt {
+  at : i64,
+  count : i32,
+}
+
+fn dictionary_at(spans : &Vec<PageSpan>, base : u64) -> DictionaryAt {
+  let mut p : i32 = 0;
+  while p < spans.len() {
+    let s = spans.get_ref(p);
+    if s.dict_values >= 0 {
+      return DictionaryAt {
+        at: (s.dict_offset - base) as i64, count: s.dict_values
+      };
+    }
+    p += 1;
+  }
+  return DictionaryAt {
+    at: 0i64, count: 0
+  };
+}
+
 // The values of the pages `spans` of one column chunk of `num_values` rows of physical type `t`,
 // optional when `nullable`. `bytes` is a view of the file from file offset `base`, and holds
 // every span. The spans come from `pages_of`, so they hold exactly `num_values` rows, their
-// levels decode, and they lie inside the chunk; this function checks nothing more. A tensor
-// index outside `bytes` still stops the program.
+// levels and indexes decode, every index lies inside the dictionary, and they lie inside the
+// chunk; this function checks nothing more. A tensor index outside `bytes` still stops the
+// program. A dictionary-encoded page's values are looked up in the dictionary.
 pub fn decode_spans(bytes : &Tensor<u8, [?]>, base : u64, spans : &Vec<PageSpan>, num_values : i64, t : i32, nullable : bool) -> Decoded {
+  return decode_pages(bytes, base, spans, num_values, t, nullable, false, true);
+}
+
+// `decode_spans`, which also keeps each row's dictionary index in `indices`, so a filter can
+// compare each dictionary entry once rather than each row. When `look_up` is false, the rows of
+// dictionary-encoded pages are left 0 among the values.
+pub fn decode_indexed(bytes : &Tensor<u8, [?]>, base : u64, spans : &Vec<PageSpan>, num_values : i64, t : i32, nullable : bool, look_up : bool) -> Decoded {
+  return decode_pages(bytes, base, spans, num_values, t, nullable, true, look_up);
+}
+
+fn decode_pages(bytes : &Tensor<u8, [?]>, base : u64, spans : &Vec<PageSpan>, num_values : i64, t : i32, nullable : bool, keep_indices : bool, look_up : bool) -> Decoded {
   let n = num_values as i32;
   let mut valid = Vec<u8>::new();
   let mut nulls : i32 = 0;
@@ -305,94 +485,190 @@ pub fn decode_spans(bytes : &Tensor<u8, [?]>, base : u64, spans : &Vec<PageSpan>
       p += 1;
     }
   }
-  let values = values_of(bytes, base, spans, n, t, &valid);
+  // The indexes of each dictionary-encoded page, at the front of its rows, as its values would be.
+  let mut indexed = false;
+  let mut idx = Vec<i32>::new();
+  let mut p : i32 = 0;
+  while p < spans.len() {
+    let s = spans.get_ref(p);
+    if is_indexed(s) && !indexed {
+      idx = unsafe { Vec<i32>::zeroed(n) };
+      indexed = true;
+    }
+    if is_indexed(s) && s.present > 0 {
+      let read = read_indices(bytes, base, (s.body_offset - base) as i64, s.byte_len as i64,
+      i64::from(s.present), s.index_width, i64::from(s.dict_values), true, &mut idx, s.first_value);
+      match read {
+        Result<i64, ParseError>::Ok(_n) => {}
+        Result<i64, ParseError>::Err(_e) => {
+          panic("decode_spans: indexes that the page walk read do not decode");
+        }
+      }
+    }
+    p += 1;
+  }
+  let pair = values_of(bytes, base, spans, n, t, &valid, &idx, look_up);
+  if !keep_indices || !indexed {
+    return Decoded {
+      values: pair.values, valid: valid, nulls: nulls, dictionary: pair.dictionary, indices: Vec<i32>::new()
+    };
+  }
+  if nullable {
+    p = 0;
+    while p < spans.len() {
+      let s = spans.get_ref(p);
+      if is_indexed(s) {
+        spread(&mut idx, &valid, s.first_value, s.num_values, s.present, 0);
+      }
+      p += 1;
+    }
+  }
   return Decoded {
-    values: values, valid: valid, nulls: nulls
+    values: pair.values, valid: valid, nulls: nulls, dictionary: pair.dictionary, indices: idx
   };
 }
 
-// The values of `decode_spans`. `valid` is empty for a required column.
-fn values_of(bytes : &Tensor<u8, [?]>, base : u64, spans : &Vec<PageSpan>, n : i32, t : i32, valid : &Vec<u8>) -> ColumnValues {
+// A chunk's values and its dictionary, of one type.
+struct ValuesAndDictionary {
+  values : ColumnValues,
+  dictionary : ColumnValues,
+}
+
+// The values of `decode_pages`, and the chunk's dictionary. `valid` is empty for a required
+// column; `idx` holds the indexes of the dictionary-encoded pages, at the front of their rows,
+// and is empty when there are none. With `look_up` false, those pages' rows stay 0.
+fn values_of(bytes : &Tensor<u8, [?]>, base : u64, spans : &Vec<PageSpan>, n : i32, t : i32, valid : &Vec<u8>, idx : &Vec<i32>, look_up : bool) -> ValuesAndDictionary {
   let nullable = valid.len() > 0;
+  let d = dictionary_at(spans, base);
   if t == TYPE_INT32 {
+    let mut dict = Vec<i32>::with_capacity(d.count);
+    for k in 0..d.count {
+      let _pushed = dict.push(plain_i32_at(bytes, d.at, k as i64));
+    }
     let mut out = unsafe { Vec<i32>::zeroed(n) };
     let mut p : i32 = 0;
     while p < spans.len() {
       let s = spans.get_ref(p);
-      let at = (s.body_offset - base) as i64;
-      for i in 0..s.present {
-        out[s.first_value + i] = plain_i32_at(bytes, at, i as i64);
+      if !is_indexed(s) {
+        let at = (s.body_offset - base) as i64;
+        for i in 0..s.present {
+          out[s.first_value + i] = plain_i32_at(bytes, at, i as i64);
+        }
+      } else if look_up {
+        look_up_entries(&mut out, &dict, idx, s.first_value, s.present);
       }
       if nullable {
         spread(&mut out, valid, s.first_value, s.num_values, s.present, 0);
       }
       p += 1;
     }
-    return ColumnValues::Int32(out);
+    return ValuesAndDictionary {
+      values: ColumnValues::Int32(out), dictionary: ColumnValues::Int32(dict)
+    };
   }
   if t == TYPE_INT64 {
+    let mut dict = Vec<i64>::with_capacity(d.count);
+    for k in 0..d.count {
+      let _pushed = dict.push(plain_i64_at(bytes, d.at, k as i64));
+    }
     let mut out = unsafe { Vec<i64>::zeroed(n) };
     let mut p : i32 = 0;
     while p < spans.len() {
       let s = spans.get_ref(p);
-      let at = (s.body_offset - base) as i64;
-      for i in 0..s.present {
-        out[s.first_value + i] = plain_i64_at(bytes, at, i as i64);
+      if !is_indexed(s) {
+        let at = (s.body_offset - base) as i64;
+        for i in 0..s.present {
+          out[s.first_value + i] = plain_i64_at(bytes, at, i as i64);
+        }
+      } else if look_up {
+        look_up_entries(&mut out, &dict, idx, s.first_value, s.present);
       }
       if nullable {
         spread(&mut out, valid, s.first_value, s.num_values, s.present, 0i64);
       }
       p += 1;
     }
-    return ColumnValues::Int64(out);
+    return ValuesAndDictionary {
+      values: ColumnValues::Int64(out), dictionary: ColumnValues::Int64(dict)
+    };
   }
   if t == TYPE_FLOAT {
+    let mut dict = Vec<u32>::with_capacity(d.count);
+    for k in 0..d.count {
+      let _pushed = dict.push(plain_u32_at(bytes, d.at, k as i64));
+    }
     let mut out = unsafe { Vec<u32>::zeroed(n) };
     let mut p : i32 = 0;
     while p < spans.len() {
       let s = spans.get_ref(p);
-      let at = (s.body_offset - base) as i64;
-      for i in 0..s.present {
-        out[s.first_value + i] = plain_u32_at(bytes, at, i as i64);
+      if !is_indexed(s) {
+        let at = (s.body_offset - base) as i64;
+        for i in 0..s.present {
+          out[s.first_value + i] = plain_u32_at(bytes, at, i as i64);
+        }
+      } else if look_up {
+        look_up_entries(&mut out, &dict, idx, s.first_value, s.present);
       }
       if nullable {
         spread(&mut out, valid, s.first_value, s.num_values, s.present, 0u32);
       }
       p += 1;
     }
-    return ColumnValues::Float32Bits(out);
+    return ValuesAndDictionary {
+      values: ColumnValues::Float32Bits(out), dictionary: ColumnValues::Float32Bits(dict)
+    };
   }
   if t == TYPE_DOUBLE {
+    let mut dict = Vec<u64>::with_capacity(d.count);
+    for k in 0..d.count {
+      let _pushed = dict.push(plain_u64_at(bytes, d.at, k as i64));
+    }
     let mut out = unsafe { Vec<u64>::zeroed(n) };
     let mut p : i32 = 0;
     while p < spans.len() {
       let s = spans.get_ref(p);
-      let at = (s.body_offset - base) as i64;
-      for i in 0..s.present {
-        out[s.first_value + i] = plain_u64_at(bytes, at, i as i64);
+      if !is_indexed(s) {
+        let at = (s.body_offset - base) as i64;
+        for i in 0..s.present {
+          out[s.first_value + i] = plain_u64_at(bytes, at, i as i64);
+        }
+      } else if look_up {
+        look_up_entries(&mut out, &dict, idx, s.first_value, s.present);
       }
       if nullable {
         spread(&mut out, valid, s.first_value, s.num_values, s.present, 0u64);
       }
       p += 1;
     }
-    return ColumnValues::Float64Bits(out);
+    return ValuesAndDictionary {
+      values: ColumnValues::Float64Bits(out), dictionary: ColumnValues::Float64Bits(dict)
+    };
   }
   assert(t == TYPE_BOOLEAN, "decode_spans: the plan admitted another type");
+  let mut dict = Vec<u8>::with_capacity(d.count);
+  for k in 0..d.count {
+    let _pushed = dict.push(plain_bool_at(bytes, d.at, k as i64));
+  }
   let mut out = unsafe { Vec<u8>::zeroed(n) };
   let mut p : i32 = 0;
   while p < spans.len() {
     let s = spans.get_ref(p);
-    let at = (s.body_offset - base) as i64;
-    for i in 0..s.present {
-      out[s.first_value + i] = plain_bool_at(bytes, at, i as i64);
+    if !is_indexed(s) {
+      let at = (s.body_offset - base) as i64;
+      for i in 0..s.present {
+        out[s.first_value + i] = plain_bool_at(bytes, at, i as i64);
+      }
+    } else if look_up {
+      look_up_entries(&mut out, &dict, idx, s.first_value, s.present);
     }
     if nullable {
       spread(&mut out, valid, s.first_value, s.num_values, s.present, 0u8);
     }
     p += 1;
   }
-  return ColumnValues::Boolean(out);
+  return ValuesAndDictionary {
+    values: ColumnValues::Boolean(out), dictionary: ColumnValues::Boolean(dict)
+  };
 }
 
 // Decode a column chunk of `num_values` rows of physical type `t`, optional when `nullable`.

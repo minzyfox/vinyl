@@ -1,0 +1,12 @@
+$ vinyl schema fixtures/generated/dictionary.parquet
+column  type
+id      INT32 required
+small   INT32 required
+big     INT64 optional
+value   FLOAT optional
+real    DOUBLE required
+flag    BOOLEAN optional
+gone    INT32 optional
+wide    INT64 required
+1025 rows, 8 columns
+-- exit 0

@@ -4,9 +4,9 @@ A Parquet library written in [Vx](https://github.com/vx-lang/Vx), for reading an
 Parquet files. Reads are meant to run the same scan on the CPU and the Apple GPU.
 
 > **Status: early and incomplete.** Vinyl reads Parquet files of flat `INT32`, `INT64`,
-> `FLOAT`, `DOUBLE` and `BOOLEAN` columns, required or optional, uncompressed and `PLAIN`-encoded:
-> it selects columns, filters on one comparison, and collects a table or streams batches, on the
-> CPU, or on the Apple GPU for required columns. Most real files use more
+> `FLOAT`, `DOUBLE` and `BOOLEAN` columns, required or optional, uncompressed, `PLAIN` or
+> dictionary-encoded: it selects columns, filters on one comparison, and collects a table or
+> streams batches, on the CPU, or on the Apple GPU for required `PLAIN` columns. Most real files use more
 > than that, and Vinyl refuses them with a reason. The plan toward an alpha that reads the
 > numeric files pyarrow and Polars write by default is in [docs/TODO.md](docs/TODO.md), and its
 > status in the [alpha's tracking issue](https://github.com/minzyfox/vinyl/issues/41).
@@ -45,7 +45,10 @@ selection and one comparison filter. The alpha's first type step adds `INT64`, `
 their bits, as Metal has no `double`. Step A3 adds optional columns of each type on the
 CPU: their RLE/bit-packed definition levels become Arrow validity bitmaps, a null never matches
 a filter, and the command-line program prints `null`. The Apple GPU refuses optional columns
-until it decodes the levels.
+until it decodes the levels. Step A4 adds dictionary encoding on the CPU: a dictionary page,
+then `RLE_DICTIONARY` or `PLAIN_DICTIONARY` pages of checked indexes, and `PLAIN` pages once a
+writer's dictionary outgrows its limit; a filter compares each dictionary entry once. The Apple
+GPU refuses dictionary-encoded columns until it decodes the indexes.
 
 | Area | State |
 |---|---|
@@ -53,7 +56,7 @@ until it decodes the levels.
 | Schema, row group, column chunk and page metadata | Done |
 | `scan`, `select`, `filter`, `schema()`, `plan`, `explain()` | Done |
 | Refusing unsupported columns that a scan reads | Done |
-| Decoding a column chunk's `PLAIN` pages on CPU | Done |
+| Decoding a column chunk's `PLAIN` and dictionary-encoded pages on CPU | Done |
 | Row selection and `collect` on CPU, into Arrow-layout host arrays | Done |
 | Apple GPU execution: decode, filter and `collect` into device arrays | Done ([docs/ENGINES.md](docs/ENGINES.md)) |
 | `batches` under a memory budget, on CPU and Apple GPU | Done ([docs/BATCHES.md](docs/BATCHES.md)) |
@@ -61,9 +64,9 @@ until it decodes the levels.
 | Arrow C Data Interface export | Not started |
 | Benchmarks against pyarrow and Polars | First data-read table ([docs/BENCHMARKS.md](docs/BENCHMARKS.md)) |
 
-Later milestones add more types, dictionaries and V2 pages; then compression;
-then strings, more encodings and logical types; then statistics, page pruning and parallel
-scheduling. Writing follows reading. [docs/TODO.md](docs/TODO.md) holds the plan of every item, and a GitHub
+Later milestones add more types, V2 pages, and the GPU half of nullable and dictionary
+columns; then compression; then strings, more encodings and logical types; then statistics,
+page pruning and parallel scheduling. Writing follows reading. [docs/TODO.md](docs/TODO.md) holds the plan of every item, and a GitHub
 issue tracks each one's status: each milestone has a
 [tracking issue](https://github.com/minzyfox/vinyl/issues?q=is%3Aissue+label%3Atracking) whose
 sub-issues are its items.

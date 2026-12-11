@@ -85,6 +85,7 @@ def generate_types(output):
     for columns in groups:
         for col in columns:
             col.pop('payload')
+            col.pop('values')
     flag_pages = [p['rows'] for g in groups[:3] for p in g[4]['pages']]
     if len(groups) != 4 or len(flag_pages) < 3 or all(r % 8 == 0 for r in flag_pages):
         raise ValueError('types: BOOLEAN pages must not all hold a multiple of 8 values')
@@ -177,6 +178,7 @@ def generate_nullable(output):
     for g, columns in enumerate(groups):
         for c, col in enumerate(columns):
             col.pop('payload')
+            col.pop('values')
             if c == 0:
                 continue
             chunk = actual.column(c).slice(g * 257, file.metadata.row_group(g).num_rows)
@@ -189,6 +191,116 @@ def generate_nullable(output):
     write_json(reference, queries)
     return {'file': path.name, 'rows': n, 'classification': 'initial_scope',
             'reference': reference.name, 'writer_settings': TYPES_SETTINGS,
+            'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+            'reference_sha256': hashlib.sha256(reference.read_bytes()).hexdigest(),
+            'row_groups': groups}
+
+
+# The `dictionary` fixtures (alpha step A4): pyarrow's default dictionary encoding, written twice,
+# once in format version 2.6, pyarrow's default, whose data pages are RLE_DICTIONARY, and once in
+# version 1.0, whose data pages are PLAIN_DICTIONARY. Pages of 10 rows and row groups of 257 rows,
+# as in `types`. pyarrow switches a chunk to PLAIN pages once its dictionary passes
+# `dictionary_pagesize_limit` (1 MiB by default). The limit is 256 bytes here, so the fixtures
+# stay small: `id` and `wide`, whose values are all different, switch inside every row group,
+# while the dictionaries of the other columns (at most 18 entries) stay below it. pyarrow writes
+# no dictionary for a BOOLEAN column, so `flag` is PLAIN among dictionary columns.
+#   id     INT32    required, i                      switches to PLAIN
+#   small  INT32    required, INTS[i % 8]
+#   big    INT64    optional, null when i % 3 == 0
+#   value  FLOAT    optional, null when i % 7 == 3, FLOAT_BITS with their NaN payloads
+#   real   DOUBLE   required, DOUBLE_BITS
+#   flag   BOOLEAN  optional, null when i % 5 == 2  PLAIN
+#   gone   INT32    optional, always null            a dictionary of no entries
+#   wide   INT64    required, all different, of both signs  switches to PLAIN
+DICTIONARY_SETTINGS = dict(TYPES_SETTINGS, version='2.6', use_dictionary=True, column_encoding=None,
+                           dictionary_pagesize_limit=256)
+DICTIONARY_V1_SETTINGS = dict(DICTIONARY_SETTINGS, version='1.0')
+DICTIONARY_SCHEMA = pa.schema([pa.field('id', pa.int32(), nullable=False),
+                               pa.field('small', pa.int32(), nullable=False),
+                               pa.field('big', pa.int64()),
+                               pa.field('value', pa.float32()),
+                               pa.field('real', pa.float64(), nullable=False),
+                               pa.field('flag', pa.bool_()),
+                               pa.field('gone', pa.int32()),
+                               pa.field('wide', pa.int64(), nullable=False)])
+DICTIONARY_ROWS = 1025
+DICTIONARY_QUERIES = {
+    'full': (None, None),
+    'project_gone_small_value': (['gone', 'small', 'value'], None),
+    'small_eq_7_project_id_small': (['id', 'small'], ('small', 'Eq', 7)),
+    'id_lt_300_project_id_value': (['id', 'value'], ('id', 'Lt', 300)),
+    'big_ne_zero_project_id_big': (['id', 'big'], ('big', 'Ne', 0)),
+    'value_gt_20_project_value': (['value'], ('value', 'Gt', 20.0)),
+    'real_le_zero_project_id_real': (['id', 'real'], ('real', 'Le', 0.0)),
+    'wide_gt_zero_project_wide_small': (['wide', 'small'], ('wide', 'Gt', 0)),
+    'flag_eq_true_project_small_flag': (['small', 'flag'], ('flag', 'Eq', True)),
+    'gone_eq_zero': (None, ('gone', 'Eq', 0)),
+}
+# The dictionary-encoded columns, and those that switch to PLAIN pages in every row group.
+DICTIONARY_ENCODED = {'id', 'small', 'big', 'value', 'real', 'gone', 'wide'}
+DICTIONARY_SWITCHED = {'id', 'wide'}
+
+
+def dictionary_values(n):
+    """The columns of the `dictionary` fixtures, as Python values (FLOAT and DOUBLE as bits)."""
+    small = [INTS[i % len(INTS)] for i in range(n)]
+    big = [None if i % 3 == 0 else LONGS[i % len(LONGS)] for i in range(n)]
+    value = [None if i % 7 == 3 else FLOAT_BITS[i % len(FLOAT_BITS)] for i in range(n)]
+    real = [DOUBLE_BITS[(i * 5) % len(DOUBLE_BITS)] for i in range(n)]
+    flag = [None if i % 5 == 2 else i % 3 == 0 for i in range(n)]
+    wide = [(i - 512) * 9007199254740997 for i in range(n)]
+    return small, big, value, real, flag, wide
+
+
+def generate_dictionary(output, name, settings, data_encoding):
+    n = DICTIONARY_ROWS
+    small, big, value, real, flag, wide = dictionary_values(n)
+    table = pa.Table.from_arrays([
+        pa.array(range(n), type=pa.int32()), pa.array(small, type=pa.int32()),
+        pa.array(big, type=pa.int64()), bits_array(pa.float32(), 4, '<I', value),
+        bits_array(pa.float64(), 8, '<Q', real), pa.array(flag, type=pa.bool_()),
+        pa.array([None] * n, type=pa.int32()), pa.array(wide, type=pa.int64())], schema=DICTIONARY_SCHEMA)
+    path = output / f'{name}.parquet'
+    pq.write_table(table, path, row_group_size=257, **settings)
+    file = pq.ParquetFile(path)
+    actual = file.read(use_threads=False)
+    if (column_values(actual['id']) != list(range(n)) or column_values(actual['small']) != small
+            or column_values(actual['big']) != big
+            or column_values(actual['value']) != [None if b is None else f'{b:08x}' for b in value]
+            or column_values(actual['real']) != [f'{b:016x}' for b in real]
+            or column_values(actual['flag']) != flag
+            or column_values(actual['gone']) != [None] * n or column_values(actual['wide']) != wide):
+        raise ValueError(f'{name}: value/bit roundtrip mismatch')
+    groups = inspect_pages(path)
+    names = [f.name for f in DICTIONARY_SCHEMA]
+    # inspect_pages decoded every page with a reader of its own, dictionary indexes included;
+    # check its values against pyarrow's, chunk by chunk, and the encodings against the plan above.
+    first = 0
+    for g, columns in enumerate(groups):
+        rows = file.metadata.row_group(g).num_rows
+        for c, col in enumerate(columns):
+            col.pop('payload')
+            if col.pop('values') != column_values(actual.column(c).slice(first, rows)):
+                raise ValueError(f'{name}: group {g} column {names[c]} decodes to other values')
+            kinds = {p.get('encoding', 'PLAIN') for p in col['pages'] if 'rows' in p}
+            has_dictionary = any('dictionary' in p for p in col['pages'])
+            if has_dictionary != (names[c] in DICTIONARY_ENCODED):
+                raise ValueError(f'{name}: group {g} column {names[c]} has_dictionary {has_dictionary}')
+            if names[c] in DICTIONARY_ENCODED and data_encoding not in kinds:
+                raise ValueError(f'{name}: group {g} column {names[c]} has no {data_encoding} page')
+            switched = names[c] in DICTIONARY_SWITCHED
+            if switched != ('PLAIN' in kinds and has_dictionary):
+                raise ValueError(f'{name}: group {g} column {names[c]} pages {sorted(kinds)}')
+        first += rows
+    gone = groups[0][names.index('gone')]['pages'][0]
+    if gone.get('dictionary') != 0:
+        raise ValueError(f'{name}: gone should have a dictionary of no entries')
+    queries = {q: dump_reference(path, projection, filter=flt)
+               for q, (projection, flt) in DICTIONARY_QUERIES.items()}
+    reference = output / f'{name}.reference.json'
+    write_json(reference, queries)
+    return {'file': path.name, 'rows': n, 'classification': 'initial_scope',
+            'reference': reference.name, 'writer_settings': settings,
             'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
             'reference_sha256': hashlib.sha256(reference.read_bytes()).hexdigest(),
             'row_groups': groups}
@@ -217,6 +329,7 @@ def generate(output):
             expected = [b''.join(struct.pack('<i', v) for v in ids[offset:offset + group_rows]),
                         raw[offset * 4:(offset + group_rows) * 4]]
             for col, payload in zip(columns, expected):
+                col.pop('values')
                 if col.pop('payload') != payload:
                     raise ValueError('page payload differs from original values')
             offset += group_rows
@@ -236,6 +349,8 @@ def generate(output):
             'row_groups': groups})
     manifest['fixtures'].append(generate_types(output))
     manifest['fixtures'].append(generate_nullable(output))
+    manifest['fixtures'].append(generate_dictionary(output, 'dictionary', DICTIONARY_SETTINGS, 'RLE_DICTIONARY'))
+    manifest['fixtures'].append(generate_dictionary(output, 'dictionary_v1', DICTIONARY_V1_SETTINGS, 'PLAIN_DICTIONARY'))
     count = generate_variants(output, SETTINGS)
     manifest['case_manifest'] = 'cases.manifest.json'
     write_json(output / 'manifest.json', manifest)

@@ -1,0 +1,11 @@
+$ vinyl scan fixtures/generated/dictionary.parquet --batches 16k --select id,real --limit 3
+batch 1: 514 rows
+id                     real
+--  -----------------------
+ 0                        0
+ 1  -2.225073858507201e-308
+ 2                       20
+batch 2: 511 rows
+... 1022 more rows (--limit all prints them)
+1025 rows in X ms on cpu
+-- exit 0

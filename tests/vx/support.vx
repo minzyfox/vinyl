@@ -278,9 +278,14 @@ fn check_hand_built() -> void {
   UNSUPPORTED, 32u64, "the column has a codec this reader does not know"), "codec 99");
   check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 54 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 54 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
   UNSUPPORTED, 17u64, "the column has a physical type this reader does not know"), "physical type 42");
-  // A dictionary_page_offset with only PLAIN and RLE listed: either sign of a dictionary refuses.
+  // Dictionary encoding is read (alpha step A4): a dictionary_page_offset, and PLAIN, RLE and
+  // RLE_DICTIONARY listed. An encoding of a later milestone, DELTA_BINARY_PACKED, still refuses.
   check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 26 08 00 00 16 14 16 02 00 00",
-  UNSUPPORTED, 32u64, "dictionary encoding needs milestone 2"), "a dictionary page offset");
+  0, 0u64, ""), "a dictionary page offset");
+  check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 35 00 06 10 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
+  0, 0u64, ""), "RLE_DICTIONARY among the encodings");
+  check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 0a 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
+  UNSUPPORTED, 32u64, "the column uses an encoding that needs a later milestone"), "DELTA_BINARY_PACKED");
   // An annotated INT32 refuses its column: converted type DATE, or logical type INTEGER(16).
   check(hand_built("15 02 19 2c 35 00 18 06 73 63 68 65 6d 61 15 02 00 15 02 25 00 18 02 69 64 25 0c 00 16 02 19 1c 19 1c 26 00 1c 15 02 19 25 00 06 19 18 02 69 64 15 00 16 02 16 14 16 14 26 08 00 00 16 14 16 02 00 00",
   UNSUPPORTED, 17u64, "logical types need milestone 4"), "a converted type");
@@ -297,7 +302,8 @@ fn main(root : Root) -> i32 {
   accepted(files, "fixtures/generated/multi_page_groups.parquet");
   accepted(files, "fixtures/generated/types.parquet");
   accepted(files, "fixtures/generated/nullable.parquet");
-  refused(files, "fixtures/generated/unsupported/dictionary.parquet", "dictionary encoding needs milestone 2");
+  accepted(files, "fixtures/generated/dictionary.parquet");
+  accepted(files, "fixtures/generated/dictionary_v1.parquet");
   refused(files, "fixtures/generated/unsupported/snappy.parquet", "SNAPPY compression needs milestone 3");
   refused(files, "fixtures/generated/unsupported/page_v2.parquet", "data page V2 needs milestone 2");
   refused(files, "fixtures/generated/unsupported/byte_array.parquet",

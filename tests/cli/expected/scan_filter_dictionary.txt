@@ -1,0 +1,14 @@
+$ vinyl scan fixtures/generated/dictionary.parquet --filter value>20 --select id,value,small --limit 8
+id          value        small
+--  -------------  -----------
+11             21  -2147483648
+12  3.4028235e+38            7
+14            inf          -17
+29             21           42
+30  3.4028235e+38          -17
+32            inf            0
+47             21          256
+48  3.4028235e+38            0
+... 139 more rows (--limit all prints them)
+147 rows in X ms on cpu
+-- exit 0

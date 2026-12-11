@@ -14,8 +14,6 @@ def generate_variants(output, settings):
     basic = pa.Table.from_arrays([pa.array([0, -1, 7, 42], type=pa.int32()),
                                   pa.array([0, 1, 20, 21], type=pa.float32())], schema=required)
     variants = [
-        ('dictionary', 'dictionary_encoding', 'Dictionary pages require milestone 2.', basic,
-         {'use_dictionary': ['id'], 'column_encoding': None}),
         ('snappy', 'compression_snappy', 'Snappy requires milestone 3.', basic, {'compression': 'SNAPPY'}),
         ('page_v2', 'data_page_v2', 'Data page V2 requires milestone 2.', basic, {'data_page_version': '2.0'}),
     ]
@@ -54,8 +52,6 @@ def generate_variants(output, settings):
         actual = file.read(use_threads=False)
         if actual.to_pydict() != table.to_pydict():
             raise ValueError(f'{name}: unsupported fixture must roundtrip as valid Parquet')
-        if name == 'dictionary' and not file.metadata.row_group(0).column(0).has_dictionary_page:
-            raise ValueError('dictionary fixture did not write a dictionary')
         if name == 'snappy' and file.metadata.row_group(0).column(0).compression != 'SNAPPY':
             raise ValueError('Snappy fixture was not compressed')
         if name == 'mixed':

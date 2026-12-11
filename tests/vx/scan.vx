@@ -503,6 +503,58 @@ fn mixed_file(files : &Files) -> void {
   plan_fails(&big_int32, INVALID_REQUEST, "the filter constant's type is not the column's type");
 }
 
+// The dictionary fixture (alpha step A4): each chunk's range starts at its dictionary page, the
+// plan marks the dictionary columns, `explain` shows them, and the Apple GPU refuses them.
+fn dictionary_file(files : &Files) -> void {
+  let path = "fixtures/generated/dictionary.parquet";
+  let mut s = open(files, path);
+  s.select(names2("id", "flag"));
+  s.filter(compare(text("small"), CompareOp::Eq, int32(7)));
+  let p = planned(&s, Engine::Cpu);
+  check_column(&p, 0, "small", 1, TYPE_INT32, 1);
+  check_column(&p, 1, "id", 0, TYPE_INT32, 0);
+  check_column(&p, 2, "flag", 5, TYPE_BOOLEAN, 0);
+  check(p.columns.get_ref(0).dictionary && p.columns.get_ref(1).dictionary && !p.columns.get_ref(2).dictionary,
+  "small and id have dictionaries, flag none");
+  let small = chunk_of(&s, 1);
+  let flag = chunk_of(&s, 5);
+  let d = match small.dictionary_page_offset {
+    Option<i64>::Some(d) => {
+      d
+    }
+    Option<i64>::None() => {
+      -1i64
+    }
+  };
+  check(d > 0i64 && d < small.data_page_offset, "small's dictionary page comes before its data pages");
+  let chunks = &p.row_groups.get_ref(0).chunks;
+  check(chunks.get(0).offset == d as u64, "small's chunk starts at its dictionary page");
+  check(chunks.get(2).offset == flag.data_page_offset as u64, "flag's chunk starts at its first data page");
+  check(chunks.get(0).len == small.total_compressed_size as u64, "small's chunk holds its dictionary page");
+  let mut want = text("rows: 1025 in 4 row groups\ndecode small INT32 dictionary: filter only\n");
+  want.push_str(&text("decode id INT32 dictionary: output\ndecode flag BOOLEAN optional: output\n"));
+  want.push_str(&text("filter: small == 7\noutput: id flag\nread: "));
+  want.push_str(&p.read_bytes.to_string());
+  want.push_str(&text(" bytes in 12 column chunks\n"));
+  let shown = p.describe();
+  if !(shown == want) {
+    println!("{}", shown);
+    panic("explain does not mark the dictionary columns");
+  }
+  let mut real = open(files, path);
+  real.select(names1("real"));
+  match real.plan(Engine::AppleGpu) {
+    Result<ScanPlan, ParseError>::Ok(_p) => {
+      panic("the Apple GPU planned a dictionary-encoded column");
+    }
+    Result<ScanPlan, ParseError>::Err(e) => {
+      check(error_kind_code(e.kind) == UNSUPPORTED &&
+      same_text(e.reason, "the Apple GPU does not read dictionary-encoded columns yet") &&
+      e.offset == s.meta.schema.get_ref(5).offset, "the Apple GPU refuses real with the wrong error");
+    }
+  }
+}
+
 fn main(root : Root) -> i32 {
   let files = &root.files;
   whole_file_plans(files);
@@ -512,6 +564,7 @@ fn main(root : Root) -> i32 {
   mixed_file(files);
   explain_text(files);
   short_chunks(files);
+  dictionary_file(files);
   println!("scan: ok");
   return 0;
 }

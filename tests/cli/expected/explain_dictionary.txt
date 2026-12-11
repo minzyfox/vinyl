@@ -1,0 +1,10 @@
+$ vinyl explain fixtures/generated/dictionary.parquet --select id,flag --filter small==7
+engine: cpu
+rows: 1025 in 4 row groups
+decode small INT32 dictionary: filter only
+decode id INT32 dictionary: output
+decode flag BOOLEAN optional: output
+filter: small == 7
+output: id flag
+read: 19784 bytes in 12 column chunks
+-- exit 0

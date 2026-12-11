@@ -498,6 +498,20 @@ fn main(root : Root) -> i32 {
   let np = plan_of(&ns);
   check(packs(files, nullable, CpuExecutor {}.cost(&np, 0, 1)) == 4, "nullable packs one row group a batch");
   check(batches_of(&mut ns, CpuExecutor {}, 0u64).smallest_budget() > 0u64, "nullable has no smallest budget");
+  // In `dictionary`, id (INT32) switches from dictionary indexes to PLAIN inside each row group,
+  // and value (optional FLOAT) is dictionary-encoded: a filter on either goes through the match
+  // table, and the PLAIN rows of id through the comparison.
+  sweep_fixture(files, "fixtures/generated/dictionary.parquet");
+  // The cost of row group 0 (257 rows) of a scan of id alone: its output array, 4 bytes a row,
+  // and its decoded chunk: 4 bytes of value and 4 of index a row, and twice the chunk's bytes
+  // for the dictionary and its match table.
+  let mut ds = open(files, "fixtures/generated/dictionary.parquet");
+  ds.select(names("id", ""));
+  let dp = plan_of(&ds);
+  check(dp.columns.get_ref(0).dictionary, "id has a dictionary");
+  let id_chunk = dp.row_groups.get_ref(0).chunks.get(0).len;
+  check(CpuExecutor {}.cost(&dp, 0, 1) == 4u64 * 257u64 + 8u64 * 257u64 + 2u64 * id_chunk,
+  "the cost of a dictionary chunk");
 
   // multi_page_groups has row groups of 257, 257, 257 and 254 rows. The costs of the runs from
   // row group 0 give one, two, three and four row groups a batch.

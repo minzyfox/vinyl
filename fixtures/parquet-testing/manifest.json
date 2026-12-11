@@ -1173,8 +1173,8 @@
   ],
   "counts": {
     "malformed": 35,
-    "supported": 4,
-    "unsupported": 218
+    "supported": 5,
+    "unsupported": 217
   },
   "format": 1,
   "parquet_files": [
@@ -1599,8 +1599,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/alltypes_dictionary.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "encoding_plain_dictionary",
         "physical_type_byte_array",
         "physical_type_int96"
       ],
@@ -1693,8 +1691,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/alltypes_plain.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "encoding_plain_dictionary",
         "physical_type_byte_array",
         "physical_type_int96"
       ],
@@ -1788,8 +1784,6 @@
       "file": "data/alltypes_plain.snappy.parquet",
       "reason_codes": [
         "codec_snappy",
-        "dictionary_encoding",
-        "encoding_plain_dictionary",
         "physical_type_byte_array",
         "physical_type_int96"
       ],
@@ -1896,7 +1890,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/alltypes_tiny_pages.parquet",
       "reason_codes": [
-        "encoding_plain_dictionary",
         "logical_type",
         "physical_type_byte_array",
         "physical_type_int96"
@@ -2351,7 +2344,7 @@
     },
     {
       "bytes": 400,
-      "classification": "unsupported",
+      "classification": "supported",
       "columns": [
         {
           "definition_level": 1,
@@ -2368,10 +2361,10 @@
           "repetition_level": 0
         }
       ],
-      "evidence": "schema and column-chunk metadata",
+      "evidence": "V1 page inspection and checksum-verified pyarrow read",
       "file": "data/column_chunk_key_value_metadata.parquet",
       "reason_codes": [
-        "dictionary_encoding"
+        "initial_scope"
       ],
       "row_groups": 1,
       "rows": 0,
@@ -2437,8 +2430,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/data_index_bloom_encoding_with_length.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -2559,7 +2550,6 @@
       "reason_codes": [
         "codec_snappy",
         "encoding_delta_binary_packed",
-        "encoding_rle_dictionary",
         "logical_type",
         "nested_schema",
         "physical_type_byte_array"
@@ -3455,8 +3445,7 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/dict-page-offset-zero.parquet",
       "reason_codes": [
-        "codec_snappy",
-        "dictionary_encoding"
+        "codec_snappy"
       ],
       "row_groups": 1,
       "rows": 39,
@@ -3716,8 +3705,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/float16_nonzeros_and_nans.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "physical_type_fixed_len_byte_array"
       ],
@@ -3740,8 +3727,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/float16_zeros_and_nans.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "physical_type_fixed_len_byte_array"
       ],
@@ -3828,8 +3813,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/geospatial/crs-arbitrary-value.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -3859,8 +3842,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/geospatial/crs-default.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -3890,8 +3871,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/geospatial/crs-geography.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -3921,8 +3900,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/geospatial/crs-projjson.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -3952,8 +3929,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/geospatial/crs-srid.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -3984,8 +3959,6 @@
       "file": "data/geospatial/geography-lines.parquet",
       "reason_codes": [
         "codec_zstd",
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -4016,8 +3989,6 @@
       "file": "data/geospatial/geography-points.parquet",
       "reason_codes": [
         "codec_zstd",
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -4048,8 +4019,6 @@
       "file": "data/geospatial/geography-polygons.parquet",
       "reason_codes": [
         "codec_zstd",
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -4086,8 +4055,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/geospatial/geospatial-with-nan.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -4124,8 +4091,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/geospatial/geospatial.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -4163,7 +4128,6 @@
       "file": "data/hadoop_lz4_compressed.parquet",
       "reason_codes": [
         "codec_unknown",
-        "encoding_plain_dictionary",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -4305,8 +4269,6 @@
       "file": "data/int96_from_spark.parquet",
       "reason_codes": [
         "codec_snappy",
-        "dictionary_encoding",
-        "encoding_plain_dictionary",
         "physical_type_int96"
       ],
       "row_groups": 1,
@@ -4328,8 +4290,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/int96_timestamp_order.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "encoding_plain_dictionary",
         "physical_type_int96"
       ],
       "row_groups": 1,
@@ -4381,8 +4341,6 @@
       "file": "data/large_string_map.brotli.parquet",
       "reason_codes": [
         "codec_brotli",
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "nested_schema",
         "physical_type_byte_array"
@@ -4414,8 +4372,6 @@
       "file": "data/list_columns.parquet",
       "reason_codes": [
         "codec_snappy",
-        "dictionary_encoding",
-        "encoding_plain_dictionary",
         "logical_type",
         "nested_schema",
         "physical_type_byte_array"
@@ -4519,8 +4475,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/map_no_value.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "nested_schema"
       ],
       "row_groups": 1,
@@ -4542,9 +4496,7 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/nan_in_stats.parquet",
       "reason_codes": [
-        "codec_snappy",
-        "dictionary_encoding",
-        "encoding_plain_dictionary"
+        "codec_snappy"
       ],
       "row_groups": 1,
       "rows": 2,
@@ -4615,7 +4567,6 @@
       "file": "data/nested_lists.snappy.parquet",
       "reason_codes": [
         "codec_snappy",
-        "encoding_plain_dictionary",
         "logical_type",
         "nested_schema",
         "physical_type_byte_array"
@@ -4668,7 +4619,6 @@
       "file": "data/nested_maps.snappy.parquet",
       "reason_codes": [
         "codec_snappy",
-        "encoding_plain_dictionary",
         "logical_type",
         "nested_schema",
         "physical_type_byte_array"
@@ -6198,8 +6148,6 @@
       "file": "data/nested_structs.rust.parquet",
       "reason_codes": [
         "codec_zstd",
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "nested_schema"
       ],
@@ -6237,8 +6185,6 @@
       "file": "data/non_hadoop_lz4_compressed.parquet",
       "reason_codes": [
         "codec_unknown",
-        "dictionary_encoding",
-        "encoding_plain_dictionary",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -6473,7 +6419,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/nullable.impala.parquet",
       "reason_codes": [
-        "encoding_plain_dictionary",
         "logical_type",
         "nested_schema",
         "physical_type_byte_array"
@@ -6561,9 +6506,7 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/page_v2_empty_compressed.parquet",
       "reason_codes": [
-        "codec_zstd",
-        "dictionary_encoding",
-        "encoding_rle_dictionary"
+        "codec_zstd"
       ],
       "row_groups": 1,
       "rows": 10,
@@ -6591,8 +6534,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/plain-dict-uncompressed-checksum.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "encoding_plain_dictionary",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -6628,8 +6569,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/repeated_no_annotation.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "nested_schema",
         "physical_type_byte_array"
@@ -6674,8 +6613,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/repeated_primitive_no_list.parquet",
       "reason_codes": [
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "nested_schema",
         "physical_type_byte_array"
@@ -6707,8 +6644,6 @@
       "file": "data/rle-dict-snappy-checksum.parquet",
       "reason_codes": [
         "codec_snappy",
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -6763,9 +6698,7 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/single_nan.parquet",
       "reason_codes": [
-        "codec_snappy",
-        "dictionary_encoding",
-        "encoding_plain_dictionary"
+        "codec_snappy"
       ],
       "row_groups": 1,
       "rows": 1,
@@ -6794,8 +6727,6 @@
       "file": "data/sort_columns.parquet",
       "reason_codes": [
         "codec_snappy",
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -6838,8 +6769,6 @@
       "file": "data/unknown-logical-type.parquet",
       "reason_codes": [
         "codec_snappy",
-        "dictionary_encoding",
-        "encoding_rle_dictionary",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -8496,5 +8425,5 @@
   "reader_results": "not_run_reader_not_implemented",
   "repository": "https://github.com/apache/parquet-testing",
   "revision": "0e00127a431f83388d38eebb22cf644d06e86a15",
-  "scope": "flat_required_or_optional_INT32_INT64_FLOAT_DOUBLE_BOOLEAN_plain_uncompressed_V1"
+  "scope": "flat_required_or_optional_INT32_INT64_FLOAT_DOUBLE_BOOLEAN_plain_or_dictionary_uncompressed_V1"
 }

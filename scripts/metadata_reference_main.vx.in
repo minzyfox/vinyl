@@ -326,3 +326,17 @@ definition_level_encoding : i32, repetition_level_encoding : i32) -> void {
     }
   }
 }
+
+// Page `k` of chunk (g, c) is a dictionary page with `num_values` values in `encoding`.
+fn dictionary_page_is(f : &Fixture, g : i32, c : i32, k : i32, num_values : i32, encoding : i32) -> void {
+  let p = pages_of(f, g, c).get(k);
+  match p.header.dictionary_page_header {
+    Option<DictionaryPageHeader>::Some(d) => {
+      check(d.num_values == num_values, "DictionaryPageHeader.num_values");
+      check(d.encoding == encoding, "DictionaryPageHeader.encoding");
+    }
+    Option<DictionaryPageHeader>::None() => {
+      panic("PageHeader.dictionary_page_header is missing");
+    }
+  }
+}

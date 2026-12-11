@@ -382,6 +382,71 @@ fn refusals() -> void {
   }
 }
 
+// Dictionary indexes (alpha step A4): at every width, random streams of values below 2^31 read
+// back through `read_indices` with a dictionary just large enough, and are refused, at the
+// largest index's offset, with a dictionary one entry smaller.
+fn indices_round_trip(rng : &mut Rng) -> void {
+  let mut width : u32 = 0u32;
+  while width <= 32u32 {
+    let mut trial : i32 = 0;
+    while trial < 40 {
+      let limit = if mask(width) + 1u64 < 0x8000_0000u64 { mask(width) + 1u64 } else { 0x8000_0000u64 };
+      let e = encode_random(rng, width, limit);
+      let b = unsafe { tensor_view_1d(e.bytes.as_mut_ptr() as *const u8, i64::from(e.bytes.len())) };
+      let mut largest : i64 = -1i64;
+      let mut i : i32 = 0;
+      while i64::from(i) < e.n {
+        if i64::from(e.vals.get(i)) > largest {
+          largest = i64::from(e.vals.get(i));
+        }
+        i += 1;
+      }
+      // Write after 2 slots that must stay untouched.
+      let mut out = Vec<i32>::new();
+      let mut k : i64 = 0i64;
+      while k < e.n + 2i64 {
+        let _pushed = out.push(-7);
+        k += 1i64;
+      }
+      match read_indices(&b, BASE, AT, e.len, e.n, width, largest + 1i64, true, &mut out, 2) {
+        Result<i64, ParseError>::Ok(got) => {
+          check(got == e.n, "reading indexes gave a wrong count");
+        }
+        Result<i64, ParseError>::Err(_e) => {
+          println!("width {} trial {}", width, trial);
+          panic("reading refused valid indexes");
+        }
+      }
+      check(out.get(0) == -7 && out.get(1) == -7, "reading indexes wrote before its first slot");
+      i = 0;
+      while i64::from(i) < e.n {
+        if i64::from(out.get(i + 2)) != i64::from(e.vals.get(i)) {
+          println!("width {} trial {} index {}: {} != {}", width, trial, i, out.get(i + 2), e.vals.get(i));
+          panic("an index round trip changed a value");
+        }
+        i += 1;
+      }
+      let mut none = Vec<i32>::new();
+      match read_indices(&b, BASE, AT, e.len, e.n, width, largest, false, &mut none, 0) {
+        Result<i64, ParseError>::Ok(_n) => {
+          panic("an index past its dictionary was accepted");
+        }
+        Result<i64, ParseError>::Err(err) => {
+          if !(error_kind_code(err.kind) == MALFORMED && err.offset >= BASE + (AT as u64) &&
+          err.offset <= BASE + ((AT + e.len) as u64)) {
+            println!("width {} trial {}: kind {} at {}, stream {} to {}", width, trial, error_kind_code(err.kind),
+            err.offset, BASE + (AT as u64), BASE + ((AT + e.len) as u64));
+          }
+          check(error_kind_code(err.kind) == MALFORMED && err.offset >= BASE + (AT as u64) &&
+          err.offset <= BASE + ((AT + e.len) as u64), "an index past its dictionary: kind or offset");
+        }
+      }
+      trial += 1;
+    }
+    width += 1u32;
+  }
+}
+
 fn main() -> i32 {
   check(bit_width(0u32) == 0u32 && bit_width(1u32) == 1u32 && bit_width(2u32) == 2u32, "bit_width of small values");
   check(bit_width(3u32) == 2u32 && bit_width(4u32) == 3u32 && bit_width(0xFFFF_FFFFu32) == 32u32, "bit_width");
@@ -390,6 +455,7 @@ fn main() -> i32 {
   };
   values_round_trip(&mut rng);
   levels_round_trip(&mut rng);
+  indices_round_trip(&mut rng);
   refusals();
   println!("hybrid: ok");
   return 0;
