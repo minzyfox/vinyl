@@ -20,13 +20,11 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 
 ## Open items
 
-Rechecked at Vx `92adf25c94fe` (2026-12-09, 67 commits after `311a9f4d3459`). F18 is fixed
-and moves to [FIXED](#fixed): a tensor moved from GPU memory to CPU memory can leave the scope
-that moved it, so `to_host` keeps the transferred tensor instead of copying it. F23 is unchanged
-(see its entry). Every other reproducer reports what its entry says, and every other linked Vx
-issue is still open. F18 was fixed at `92adf25c94fe`, F20 at `311a9f4d3459`, F16 at
-`ea0d9e8ca321`, F9 and F10 at `06d0dc17338b`, F13 at `c764af261852`, F5 at `d0d9d25d5c98`, F15
-at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
+Rechecked at Vx `375390d4b6d8` (2026-12-11, release 0.0.7, 43 commits after `92adf25c94fe`).
+No entry is fixed: every reproducer reports what its entry says, F23 is unchanged (see its
+entry), and every linked Vx issue is still open. F18 was fixed at `92adf25c94fe`, F20 at
+`311a9f4d3459`, F16 at `ea0d9e8ca321`, F9 and F10 at `06d0dc17338b`, F13 at `c764af261852`, F5
+at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 
 | Entry | Status at the pinned revision |
 |---|---|
@@ -67,6 +65,10 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   Lengths, capacities and indices are still `i32`. `reserve`, `set_len`, `resize`
   and a bounded `extend_from_slice` (which needs F8) are still absent. The safe
   `File::read` (F7) reads into a `Vec<u8>`, so one call reads less than 2^31 bytes.
+- **Rechecked at `375390d4b6d8`:** `push` now grows a `Vec` past 2^30 elements, up to the
+  largest `i32` capacity ([Vx PR #4948](https://github.com/vx-lang/Vx/issues/4948)), and LLVM inlines
+  `push` into a loop again ([PR #5015](https://github.com/vx-lang/Vx/issues/5015)). Lengths are still
+  `i32`; `resize` and `extend_from_slice` are still absent.
 - **Reproducer:** `stdlib/std/vec.vx` in Vx: `with_capacity(capacity : i32)`,
   `len() -> i32`, `get(index : i32)`.
 - **Expected:** lengths of 2^31 and more. A Parquet column of a large file can have more
@@ -413,6 +415,9 @@ at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 - **Rechecked at `92adf25c94fe`:** unchanged: still `define hidden` (199 functions), and
   `f32_bits_matches` is still a call in the loop of both builds, its body 186 lines. Medians of 5:
   `lt` 303 ms `hidden`, 403 `internal`; `eq` 179 and 197; the range form 85 in both.
+- **Rechecked at `375390d4b6d8`:** unchanged: still `define hidden` (203 functions), and
+  `f32_bits_matches` is still a call in the loop of both builds, its body 184 lines. Medians of 5:
+  `lt` 300 ms `hidden`, 397 `internal`; `eq` 176 and 195; the range form 81 in both.
 - **Reproducer:** `probes/filter_select.vx`, the `bits` way: `f32_bits_matches(v, op, c)` in a
   loop over 128,000,000 values, with `op` from the command line. To see the call and the effect
   of the linkage (LLVM tools on `PATH`):
