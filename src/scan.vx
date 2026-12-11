@@ -132,6 +132,9 @@ struct PlannedColumn {
   physical_type : i32,
   // True for an optional column, whose rows may be null (maximum definition level 1).
   nullable : bool,
+  // True when the metadata of a chunk of the column lists a dictionary page or a dictionary
+  // encoding (alpha step A4). Its pages may still switch to PLAIN, chunk by chunk and page by page.
+  dictionary : bool,
   role : ColumnRole,
 }
 
@@ -144,7 +147,8 @@ struct Predicate {
 
 impl Copy for Predicate {}
 
-// The bytes of one column chunk: its pages, from the first page header on.
+// The bytes of one column chunk: its pages, from the first page header on, which is the
+// dictionary page's when the chunk has one.
 struct ChunkRange {
   offset : u64,
   len : u64,
@@ -249,6 +253,42 @@ fn constant_fits(value : Constant, t : i32) -> bool {
   }
 }
 
+// The file offset of the first page of the chunk that `cm` describes: its dictionary page, when
+// it has one before its first data page, as Arrow C++ reads it, or when it has no data page: a
+// chunk of no rows may have only a dictionary page of no values, and a data_page_offset of 0
+// (data/column_chunk_key_value_metadata.parquet in parquet-testing). A dictionary_page_offset
+// inside the opening magic is not a page: some writers give 0 to a chunk without one
+// (data/dict-page-offset-zero.parquet), and its dictionary page is at data_page_offset.
+fn chunk_start(cm : &ColumnMetaData) -> i64 {
+  match cm.dictionary_page_offset {
+    Option<i64>::Some(d) => {
+      if d >= 4 && (d < cm.data_page_offset || cm.data_page_offset < 4) {
+        return d;
+      }
+    }
+    Option<i64>::None() => {}
+  }
+  return cm.data_page_offset;
+}
+
+// True when a chunk of file column `c` has a dictionary, by its metadata. `check_file_shape`
+// checked that every row group has the chunk and its metadata.
+fn column_has_dictionary(m : &FileMetaData, c : i32) -> bool {
+  let mut g : i32 = 0;
+  while g < m.row_groups.len() {
+    match m.row_groups.get_ref(g).columns.get_ref(c).meta_data {
+      Option<ColumnMetaData>::Some(cm) => {
+        if chunk_has_dictionary(&cm) {
+          return true;
+        }
+      }
+      Option<ColumnMetaData>::None() => {}
+    }
+    g += 1;
+  }
+  return false;
+}
+
 // The physical types that Vinyl reads, in flat columns of PLAIN values.
 fn reads_type(t : i32) -> bool {
   return t == TYPE_INT32 || t == TYPE_INT64 || t == TYPE_FLOAT || t == TYPE_DOUBLE || t == TYPE_BOOLEAN;
@@ -257,8 +297,8 @@ fn reads_type(t : i32) -> bool {
 // True when `engine` decodes and filters columns of physical type `t`. Both engines read the
 // same types: INT32, INT64, FLOAT, DOUBLE and BOOLEAN, PLAIN, in uncompressed V1 pages.
 // The Apple GPU compares DOUBLE values by their bits, as Metal has no `double`.
-// `check_column` and `check_page` refuse the rest for every engine. This table and
-// `engine_reads_nulls` are where the engines differ.
+// `check_column` and `check_page` refuse the rest for every engine. This table,
+// `engine_reads_nulls` and `engine_reads_dictionaries` are where the engines differ.
 fn engine_reads(engine : Engine, t : i32) -> bool {
   match engine {
     Engine::Cpu() => {
@@ -266,6 +306,19 @@ fn engine_reads(engine : Engine, t : i32) -> bool {
     }
     Engine::AppleGpu() => {
       return reads_type(t);
+    }
+  }
+}
+
+// True when `engine` reads dictionary-encoded columns. The Apple GPU does not decode dictionary
+// indexes yet, so a forced GPU scan of such a column is refused, never run on the CPU.
+fn engine_reads_dictionaries(engine : Engine) -> bool {
+  match engine {
+    Engine::Cpu() => {
+      return true;
+    }
+    Engine::AppleGpu() => {
+      return false;
     }
   }
 }
@@ -678,6 +731,11 @@ impl Scan {
         parse_error(ErrorKind::Unsupported, e.offset, "the Apple GPU does not read optional columns yet")
         );
       }
+      let dictionary = column_has_dictionary(m, c);
+      if dictionary && !engine_reads_dictionaries(engine) {
+        return Result<ScanPlan, ParseError>::Err(parse_error(ErrorKind::Unsupported, e.offset,
+        "the Apple GPU does not read dictionary-encoded columns yet"));
+      }
       let mut is_output = false;
       let mut j : i32 = 0;
       while j < outputs.len() {
@@ -694,7 +752,8 @@ impl Scan {
         ColumnRole::FilterOnly
       };
       let _pushed = columns.push(PlannedColumn {
-        name: name_string(e.name, e.offset)?, column: c, physical_type: t, nullable: nullable, role: role
+        name: name_string(e.name, e.offset)?, column: c, physical_type: t, nullable: nullable,
+        dictionary: dictionary, role: role
       });
       i += 1;
     }
@@ -742,8 +801,9 @@ impl Scan {
         // A chunk with no values and no bytes has no pages. pyarrow writes 0 as its
         // data_page_offset, inside the opening magic, so its offset is not checked.
         let no_pages = cm.num_values == 0 && cm.total_compressed_size == 0;
-        if !no_pages && (cm.data_page_offset < 4 || cm.total_compressed_size < 0 ||
-        !range_fits(cm.data_page_offset as u64, cm.total_compressed_size as u64, data_end)) {
+        let first_page = chunk_start(&cm);
+        if !no_pages && (first_page < 4 || cm.total_compressed_size < 0 ||
+        !range_fits(first_page as u64, cm.total_compressed_size as u64, data_end)) {
           return Result<ScanPlan, ParseError>::Err(
           parse_error(ErrorKind::BadLength, chunk.offset, "a column chunk lies outside the file's data")
           );
@@ -754,7 +814,7 @@ impl Scan {
           );
         }
         let _pushed = chunks.push(ChunkRange {
-          offset: cm.data_page_offset as u64, len: cm.total_compressed_size as u64, num_values: cm.num_values
+          offset: first_page as u64, len: cm.total_compressed_size as u64, num_values: cm.num_values
         });
         read_bytes += cm.total_compressed_size as u64;
         i2 += 1;
@@ -825,7 +885,8 @@ impl ScanPlan {
       let mut name = String::new();
       name.push_str(&c.name);
       let _pushed = columns.push(PlannedColumn {
-        name: name, column: c.column, physical_type: c.physical_type, nullable: c.nullable, role: c.role
+        name: name, column: c.column, physical_type: c.physical_type, nullable: c.nullable,
+        dictionary: c.dictionary, role: c.role
       });
       i += 1;
     }
@@ -914,6 +975,9 @@ impl ScanPlan {
       s.push_str(&text(type_name(c.physical_type)));
       if c.nullable {
         s.push_str(&text(" optional"));
+      }
+      if c.dictionary {
+        s.push_str(&text(" dictionary"));
       }
       s.push_str(&text(": "));
       s.push_str(&text(role_name(c.role)));

@@ -98,6 +98,33 @@ struct DeviceBatch {
 
 struct GpuExecutor {}
 
+// Refuse a work list with a dictionary-encoded page, which the kernels do not decode. `plan`
+// refuses a column whose chunk metadata lists a dictionary; this catches a chunk whose
+// metadata does not, before any kernel reads the page's indexes as values.
+fn only_plain_pages(work : &WorkList) -> Result<u32, ParseError> {
+  let plan = work.plan();
+  let mut c : i32 = 0;
+  while c < plan.columns.len() {
+    let mut g : i32 = 0;
+    while g < plan.row_groups.len() {
+      let spans = work.spans(g, c);
+      let mut p : i32 = 0;
+      while p < spans.len() {
+        if is_indexed(spans.get_ref(p)) {
+          let mut e = parse_error(ErrorKind::Unsupported, plan.row_groups.get_ref(g).chunks.get(c).offset,
+          "the Apple GPU does not read dictionary-encoded columns yet");
+          e.column = Option<i32>::Some(plan.columns.get_ref(c).column);
+          return Result<u32, ParseError>::Err(e);
+        }
+        p += 1;
+      }
+      g += 1;
+    }
+    c += 1;
+  }
+  return Result<u32, ParseError>::Ok(0u32);
+}
+
 // The pages of one planned column over every row group, in row order: where each page's values
 // start in the file, and the output row of its first value.
 struct PageTable {
@@ -674,6 +701,7 @@ impl Executor for GpuExecutor {
       parse_error(ErrorKind::Unsupported, 0u64, "an output column of 2^31 values or more")
       );
     }
+    let _plain = only_plain_pages(work)?;
     let n = plan.num_rows as i32;
     let size = file.size();
     // `file` outlives the view and its transfer, which are dropped when this function returns.

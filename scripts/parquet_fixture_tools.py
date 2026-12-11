@@ -107,7 +107,39 @@ def hybrid_levels(data, n, width):
     return out[:n]
 
 
+# Encoding ids of the Parquet format.
+PLAIN, PLAIN_DICTIONARY, RLE, RLE_DICTIONARY = 0, 2, 3, 8
+ENCODING_NAMES = {PLAIN: 'PLAIN', PLAIN_DICTIONARY: 'PLAIN_DICTIONARY', RLE_DICTIONARY: 'RLE_DICTIONARY'}
+
+
+def plain_values(physical_type, body, count):
+    """`count` PLAIN values of `body`, as `column_values` writes them: integers, booleans, and
+    FLOAT and DOUBLE as lowercase hex of their bits."""
+    if physical_type == 'BOOLEAN':
+        return [bool((body[i // 8] >> (i % 8)) & 1) for i in range(count)]
+    code, width, digits = {'INT32': ('<i', 4, 0), 'INT64': ('<q', 8, 0),
+                           'FLOAT': ('<I', 4, 8), 'DOUBLE': ('<Q', 8, 16)}[physical_type]
+    values = [struct.unpack_from(code, body, i * width)[0] for i in range(count)]
+    return [f'{v:0{digits}x}' for v in values] if digits else values
+
+
+def chunk_start(column):
+    """The file offset of a column chunk's first page: its dictionary page when that is inside
+    the data (past the opening magic) and comes before the first data page, or when there is no
+    data page (a data_page_offset inside the magic, as some writers give a chunk of no rows)."""
+    start = column.data_page_offset
+    if column.has_dictionary_page:
+        d = column.dictionary_page_offset
+        if d >= 4 and (d < start or start < 4):
+            return d
+    return start
+
+
 def inspect_pages(path):
+    """Walk every page of every column chunk with a reader of its own, check it, and decode its
+    values: PLAIN, or dictionary indexes looked up in the chunk's dictionary page. Each column
+    gets its pages, `payload` (the PLAIN value bytes of a required column without a dictionary)
+    and `values` (one per row, None for a null), which callers pop before writing a manifest."""
     data = path.read_bytes()
     if data[:4] != b'PAR1' or data[-4:] != b'PAR1':
         raise ValueError('invalid fixture magic')
@@ -120,30 +152,51 @@ def inspect_pages(path):
         for c in range(group.num_columns):
             column = group.column(c)
             optional = metadata.schema.column(c).max_definition_level == 1
-            if column.compression != 'UNCOMPRESSED' or column.has_dictionary_page:
-                raise ValueError('fixture must be uncompressed without dictionaries')
+            if column.compression != 'UNCOMPRESSED':
+                raise ValueError('fixture must be uncompressed')
             if group.num_rows == 0 and column.total_compressed_size == 0:
-                columns.append({'name': column.path_in_schema, 'pages': [], 'payload': b''})
+                columns.append({'name': column.path_in_schema, 'pages': [], 'payload': b'', 'values': []})
                 continue
-            start = column.data_page_offset
+            start = chunk_start(column)
             end = start + column.total_compressed_size
             if not 4 <= start <= end <= footer_start:
                 raise ValueError('invalid fixture chunk bounds')
             reader = PageHeader(data[start:end])
             pages = []
             payload = bytearray()
+            values = []
+            dictionary = None
             while reader.pos < len(reader.data):
                 offset = start + reader.pos
                 header = reader.fields()
-                # PageType.DATA_PAGE=0; Encoding.PLAIN=0; definition levels Encoding.RLE=3. A flat
-                # column has no repetition levels, so their encoding may be RLE or BIT_PACKED (4).
+                if header.get(2) != header.get(3):
+                    raise ValueError('fixture page sizes differ')
+                if header.get(1) == 2:
+                    # PageType.DICTIONARY_PAGE: first, PLAIN values (named PLAIN or PLAIN_DICTIONARY).
+                    page = header.get(7, {})
+                    if pages or dictionary is not None or page.get(2) not in (PLAIN, PLAIN_DICTIONARY):
+                        raise ValueError('fixture dictionary page is not first or not PLAIN')
+                    count = page[1]
+                    body = reader.take(header[3])
+                    if count < 0 or len(body) != plain_bytes(column.physical_type, count):
+                        raise ValueError('dictionary page length mismatch')
+                    dictionary = plain_values(column.physical_type, body, count)
+                    pages.append({'offset': offset, 'dictionary': count})
+                    continue
+                # PageType.DATA_PAGE=0; values PLAIN or dictionary indexes; definition levels
+                # Encoding.RLE=3. A flat column has no repetition levels, so their encoding may be
+                # RLE or BIT_PACKED (4).
                 page = header.get(5, {})
-                if (header.get(1) != 0 or header.get(2) != header.get(3)
-                        or page.get(2) != 0 or page.get(3) != 3 or page.get(4) not in (3, 4)):
-                    raise ValueError('fixture is not plain uncompressed data page V1')
+                encoding = page.get(2)
+                if (header.get(1) != 0 or encoding not in ENCODING_NAMES
+                        or page.get(3) != RLE or page.get(4) not in (RLE, 4)):
+                    raise ValueError('fixture is not uncompressed data page V1')
                 count = page[1]
                 body = reader.take(header[3])
                 entry = {'offset': offset, 'rows': count}
+                if encoding != PLAIN:
+                    entry['encoding'] = ENCODING_NAMES[encoding]
+                levels = [1] * count
                 if optional:
                     # V1: a 4-byte length, the RLE definition levels, then the present values.
                     size = int.from_bytes(body[:4], 'little')
@@ -153,14 +206,30 @@ def inspect_pages(path):
                     entry['present'] = present
                 else:
                     present = count
-                if count < 0 or len(body) != plain_bytes(column.physical_type, present):
-                    raise ValueError('page payload length mismatch')
-                payload.extend(body)
+                if count < 0:
+                    raise ValueError('a page of fewer than no values')
+                if encoding == PLAIN:
+                    if len(body) != plain_bytes(column.physical_type, present):
+                        raise ValueError('page payload length mismatch')
+                    found = plain_values(column.physical_type, body, present)
+                    payload.extend(body)
+                else:
+                    # A bit width, then `present` indexes in the RLE/bit-packed hybrid encoding.
+                    if dictionary is None:
+                        raise ValueError('a dictionary-encoded page before any dictionary page')
+                    if present and (not body or body[0] > 32):
+                        raise ValueError('a dictionary-encoded page without a valid bit width')
+                    indexes = hybrid_levels(body[1:], present, body[0]) if present else []
+                    if any(i >= len(dictionary) for i in indexes):
+                        raise ValueError('a dictionary index past its dictionary')
+                    found = [dictionary[i] for i in indexes]
+                it = iter(found)
+                values.extend(next(it) if level else None for level in levels)
                 pages.append(entry)
-            if sum(p['rows'] for p in pages) != group.num_rows:
+            if sum(p.get('rows', 0) for p in pages) != group.num_rows:
                 raise ValueError('page row counts disagree with metadata')
             columns.append({'name': column.path_in_schema, 'pages': pages,
-                            'payload': bytes(payload)})
+                            'payload': bytes(payload), 'values': values})
         groups.append(columns)
     return groups
 

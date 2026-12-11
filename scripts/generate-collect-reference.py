@@ -53,6 +53,15 @@ QUERIES = {
     'flag_eq_false_project_id_flag': (['id', 'flag'], ('flag', 'Eq', 'boolean(false)')),
     'gone_eq_zero': (None, ('gone', 'Eq', 'int32(0)')),
     'id_lt_100_project_note_value_flag': (['note', 'value', 'flag'], ('id', 'Lt', 'int32(100)')),
+    # The `dictionary` fixtures (DICTIONARY_QUERIES in scripts/generate-parquet-fixtures.py), which
+    # also run `full`, `big_ne_zero_project_id_big` and `gone_eq_zero` above.
+    'project_gone_small_value': (['gone', 'small', 'value'], None),
+    'small_eq_7_project_id_small': (['id', 'small'], ('small', 'Eq', 'int32(7)')),
+    'id_lt_300_project_id_value': (['id', 'value'], ('id', 'Lt', 'int32(300)')),
+    'value_gt_20_project_value': (['value'], ('value', 'Gt', 'float32_bits(0x41a0_0000u32)')),
+    'real_le_zero_project_id_real': (['id', 'real'], ('real', 'Le', 'float64_bits(0u64)')),
+    'wide_gt_zero_project_wide_small': (['wide', 'small'], ('wide', 'Gt', 'int64(0i64)')),
+    'flag_eq_true_project_small_flag': (['small', 'flag'], ('flag', 'Eq', 'boolean(true)')),
 }
 
 

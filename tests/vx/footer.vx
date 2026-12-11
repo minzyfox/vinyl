@@ -137,8 +137,8 @@ fn main(root : Root) -> i32 {
   check(footer_of(files, "fixtures/generated/edges.parquet").is_ok(), "edges.parquet");
   check(footer_of(files, "fixtures/generated/multi_page_groups.parquet").is_ok(),
   "multi_page_groups.parquet");
-  check(footer_of(files, "fixtures/generated/unsupported/dictionary.parquet").is_ok(),
-  "unsupported/dictionary.parquet");
+  check(footer_of(files, "fixtures/generated/dictionary.parquet").is_ok(),
+  "dictionary.parquet");
   check(footer_of(files, "fixtures/generated/unsupported/snappy.parquet").is_ok(),
   "unsupported/snappy.parquet");
   check(footer_of(files, "fixtures/generated/unsupported/nested_list.parquet").is_ok(),

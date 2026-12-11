@@ -72,16 +72,13 @@ class FixtureTests(unittest.TestCase):
         manifest = json.loads((self.output / 'cases.manifest.json').read_text())
         cases = {Path(c['file']).stem: c for c in manifest['cases']
                  if c['classification'] == 'unsupported'}
-        self.assertEqual(set(cases), {'dictionary', 'snappy', 'page_v2',
-                                      'byte_array', 'nested_list', 'mixed'})
+        self.assertEqual(set(cases), {'snappy', 'page_v2', 'byte_array', 'nested_list', 'mixed'})
         for name, case in cases.items():
             file = pq.ParquetFile(self.output / case['file'])
             self.assertGreater(file.read().num_rows, 0, name)
             self.assertEqual(case['expected']['category'], 'unsupported')
             self.assertTrue(case['expected']['reason_code'])
-            if name == 'dictionary':
-                self.assertTrue(file.metadata.row_group(0).column(0).has_dictionary_page)
-            elif name == 'snappy':
+            if name == 'snappy':
                 self.assertEqual(file.metadata.row_group(0).column(0).compression, 'SNAPPY')
             elif name == 'mixed':
                 rg = file.metadata.row_group(0)
@@ -137,6 +134,55 @@ class FixtureTests(unittest.TestCase):
         ne = dump_reference(path, ['big'], filter=('big', 'Ne', 0))
         self.assertNotIn(None, ne['columns']['big'])
         self.assertEqual(dump_reference(path, filter=('gone', 'Eq', 0))['row_ids'], [])
+
+    def test_dictionary_fixtures_switch_to_plain_and_name_both_encodings(self):
+        for name, data, dictionary in [('dictionary', 'RLE_DICTIONARY', 'PLAIN'),
+                                       ('dictionary_v1', 'PLAIN_DICTIONARY', 'PLAIN_DICTIONARY')]:
+            path = self.output / f'{name}.parquet'
+            file = pq.ParquetFile(path)
+            names = file.schema_arrow.names
+            self.assertEqual(names, ['id', 'small', 'big', 'value', 'real', 'flag', 'gone', 'wide'])
+            for g in range(file.metadata.num_row_groups):
+                for c, column in enumerate(names):
+                    chunk = file.metadata.row_group(g).column(c)
+                    self.assertEqual(chunk.has_dictionary_page, column != 'flag', (name, g, column))
+                    if column != 'flag':
+                        self.assertIn(data, chunk.encodings)
+                        self.assertIn(dictionary, chunk.encodings)
+            groups = inspect_pages(path)
+            for g in groups:
+                for c, column in enumerate(names):
+                    kinds = {p.get('encoding', 'PLAIN') for p in g[c]['pages'] if 'rows' in p}
+                    if column in ('id', 'wide'):
+                        self.assertEqual(kinds, {data, 'PLAIN'}, (name, column))
+                    elif column == 'flag':
+                        self.assertEqual(kinds, {'PLAIN'})
+                    else:
+                        self.assertEqual(kinds, {data}, (name, column))
+                # The dictionary page comes first; `gone` has one of no entries.
+                self.assertEqual(g[6]['pages'][0], {'offset': g[6]['pages'][0]['offset'], 'dictionary': 0})
+                self.assertEqual(set(g[6]['values']), {None})
+            full = dump_reference(path)
+            # The dictionary keeps both NaN payloads apart.
+            self.assertEqual([full['columns']['value'][i] for i in (16, 35)], ['7fc00001', 'ffc00042'])
+            self.assertEqual(sum(v > 0 for v in full['columns']['wide']), 512)
+
+    def test_page_inspector_checks_dictionary_pages(self):
+        source = self.output / 'dictionary.parquet'
+        data = bytearray(source.read_bytes())
+        page = inspect_pages(source)[0][1]['pages'][0]
+        offset = page['offset']
+        # PageHeader: type (2), both sizes, then DictionaryPageHeader with num_values 8, as
+        # the zigzag varint 16.
+        header = PageHeader(bytes(data[offset:]))
+        fields = header.fields()
+        self.assertEqual((fields[1], fields[7][1]), (2, 8))
+        at = data.index(b'\x15\x10', offset, offset + header.pos)
+        data[at + 1] = 0x0e  # 7 entries for 8 values' bytes
+        mutant = Path(self.temp.name) / 'short-dictionary.parquet'
+        mutant.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, 'dictionary page length'):
+            inspect_pages(mutant)
 
     def test_hybrid_levels_reads_both_run_kinds(self):
         from parquet_fixture_tools import hybrid_levels

@@ -8,7 +8,10 @@
 // answers of `i32_matches`, `i64_matches`, `f32_bits_matches` and `f64_bits_matches`, the
 // definitions that the GPU's kernels call. A BOOLEAN value is compared as the INT32 0 or 1. A
 // null never matches a comparison: a null row holds 0 among the decoded values, so the rows are
-// selected by value first and the null ones dropped after.
+// selected by value first and the null ones dropped after. In a dictionary-encoded page, each
+// dictionary entry is compared once, into a table of one byte for each entry, and each row looks
+// its index up in the table (docs/DECODE.md, "Dictionary encoding"); its value is not decoded
+// unless the filter column is output.
 //
 // The work goes one column at a time, so one decoded chunk is in memory at once, beside the
 // selections and the output:
@@ -54,84 +57,220 @@ fn decode_planned(work : &WorkList, file : &MappedFile, g : i32, c : i32) -> Res
   );
 }
 
-// The rows of `v` whose key lies in range `r`, ascending: the rows where `v[i] op c` holds.
-// The range's fields are read once, so the loop holds only scalars. The room is the row group's
-// rows, so the selection never grows: `cost` counts 4 bytes a row. One function for each type,
-// as each computes its key with a different function.
-fn select_i32(v : &Vec<i32>, r : &KeyRange) -> Vec<i32> {
-  let lo = r.lo;
-  let span = r.span;
-  let invert = r.invert;
-  let mut sel = Vec<i32>::with_capacity(v.len());
-  let mut i : i32 = 0;
-  while i < v.len() {
-    if key_in(i32_key(v.get(i)), lo, span, invert) {
+// The filter column of row group `g`, planned column `c`, with each row's dictionary index. The
+// values of its dictionary-encoded pages are looked up only when `output`.
+fn decode_filter(work : &WorkList, file : &MappedFile, g : i32, c : i32, output : bool) -> Result<Decoded, ParseError> {
+  let plan = work.plan();
+  let range = plan.row_groups.get_ref(g).chunks.get(c);
+  let pc = plan.columns.get_ref(c);
+  // `file` outlives the view, which is dropped when this function returns.
+  let p = unsafe { file.range_ptr(range.offset, range.len) }?;
+  let bytes = unsafe { tensor_view_1d(p, range.len as i64) };
+  return Result<Decoded, ParseError>::Ok(
+  decode_indexed(&bytes, range.offset, work.spans(g, c), range.num_values, pc.physical_type, pc.nullable, output)
+  );
+}
+
+// Append to `sel` the rows `from .. to` of a dictionary-encoded page whose index has a 1 in
+// `table`.
+fn select_indexed(idx : &Vec<i32>, table : &Vec<u8>, from : i32, to : i32, sel : &mut Vec<i32>) -> void {
+  let mut i = from;
+  while i < to {
+    if table.get(idx.get(i)) != 0u8 {
       let _pushed = sel.push(i);
     }
     i += 1;
   }
-  return sel;
 }
 
-fn select_f32_bits(v : &Vec<u32>, r : &KeyRange) -> Vec<i32> {
+// The rows of the pages `spans` that pass, ascending: in a PLAIN page, the rows whose key in `v`
+// lies in range `r`, where `v[i] op c` holds; in a dictionary-encoded page, the rows whose index
+// in `idx` has a 1 in `table`. The range's fields are read once, so the loop holds only scalars.
+// The room is the row group's rows, so the selection never grows: `cost` counts 4 bytes a row.
+// One function for each type, as each computes its key with a different function.
+fn select_i32(v : &Vec<i32>, r : &KeyRange, spans : &Vec<PageSpan>, idx : &Vec<i32>, table : &Vec<u8>) -> Vec<i32> {
   let lo = r.lo;
   let span = r.span;
   let invert = r.invert;
   let mut sel = Vec<i32>::with_capacity(v.len());
-  let mut i : i32 = 0;
-  while i < v.len() {
-    if key_in(f32_key(v.get(i)), lo, span, invert) {
-      let _pushed = sel.push(i);
+  let mut p : i32 = 0;
+  while p < spans.len() {
+    let s = spans.get_ref(p);
+    let end = s.first_value + s.num_values;
+    if is_indexed(s) {
+      select_indexed(idx, table, s.first_value, end, &mut sel);
+    } else {
+      let mut i = s.first_value;
+      while i < end {
+        if key_in(i32_key(v.get(i)), lo, span, invert) {
+          let _pushed = sel.push(i);
+        }
+        i += 1;
+      }
     }
-    i += 1;
+    p += 1;
   }
   return sel;
 }
 
-fn select_i64(v : &Vec<i64>, r : &KeyRange64) -> Vec<i32> {
+fn select_f32_bits(v : &Vec<u32>, r : &KeyRange, spans : &Vec<PageSpan>, idx : &Vec<i32>, table : &Vec<u8>) -> Vec<i32> {
   let lo = r.lo;
   let span = r.span;
   let invert = r.invert;
   let mut sel = Vec<i32>::with_capacity(v.len());
-  let mut i : i32 = 0;
-  while i < v.len() {
-    if key_in64(i64_key(v.get(i)), lo, span, invert) {
-      let _pushed = sel.push(i);
+  let mut p : i32 = 0;
+  while p < spans.len() {
+    let s = spans.get_ref(p);
+    let end = s.first_value + s.num_values;
+    if is_indexed(s) {
+      select_indexed(idx, table, s.first_value, end, &mut sel);
+    } else {
+      let mut i = s.first_value;
+      while i < end {
+        if key_in(f32_key(v.get(i)), lo, span, invert) {
+          let _pushed = sel.push(i);
+        }
+        i += 1;
+      }
     }
-    i += 1;
+    p += 1;
   }
   return sel;
 }
 
-fn select_f64_bits(v : &Vec<u64>, r : &KeyRange64) -> Vec<i32> {
+fn select_i64(v : &Vec<i64>, r : &KeyRange64, spans : &Vec<PageSpan>, idx : &Vec<i32>, table : &Vec<u8>) -> Vec<i32> {
   let lo = r.lo;
   let span = r.span;
   let invert = r.invert;
   let mut sel = Vec<i32>::with_capacity(v.len());
-  let mut i : i32 = 0;
-  while i < v.len() {
-    if key_in64(f64_key(v.get(i)), lo, span, invert) {
-      let _pushed = sel.push(i);
+  let mut p : i32 = 0;
+  while p < spans.len() {
+    let s = spans.get_ref(p);
+    let end = s.first_value + s.num_values;
+    if is_indexed(s) {
+      select_indexed(idx, table, s.first_value, end, &mut sel);
+    } else {
+      let mut i = s.first_value;
+      while i < end {
+        if key_in64(i64_key(v.get(i)), lo, span, invert) {
+          let _pushed = sel.push(i);
+        }
+        i += 1;
+      }
     }
-    i += 1;
+    p += 1;
+  }
+  return sel;
+}
+
+fn select_f64_bits(v : &Vec<u64>, r : &KeyRange64, spans : &Vec<PageSpan>, idx : &Vec<i32>, table : &Vec<u8>) -> Vec<i32> {
+  let lo = r.lo;
+  let span = r.span;
+  let invert = r.invert;
+  let mut sel = Vec<i32>::with_capacity(v.len());
+  let mut p : i32 = 0;
+  while p < spans.len() {
+    let s = spans.get_ref(p);
+    let end = s.first_value + s.num_values;
+    if is_indexed(s) {
+      select_indexed(idx, table, s.first_value, end, &mut sel);
+    } else {
+      let mut i = s.first_value;
+      while i < end {
+        if key_in64(f64_key(v.get(i)), lo, span, invert) {
+          let _pushed = sel.push(i);
+        }
+        i += 1;
+      }
+    }
+    p += 1;
   }
   return sel;
 }
 
 // A BOOLEAN value is compared as the INT32 0 or 1 (src/values/compare.vx).
-fn select_bool(v : &Vec<u8>, r : &KeyRange) -> Vec<i32> {
+fn select_bool(v : &Vec<u8>, r : &KeyRange, spans : &Vec<PageSpan>, idx : &Vec<i32>, table : &Vec<u8>) -> Vec<i32> {
   let lo = r.lo;
   let span = r.span;
   let invert = r.invert;
   let mut sel = Vec<i32>::with_capacity(v.len());
-  let mut i : i32 = 0;
-  while i < v.len() {
-    if key_in(i32_key(v.get(i) as i32), lo, span, invert) {
-      let _pushed = sel.push(i);
+  let mut p : i32 = 0;
+  while p < spans.len() {
+    let s = spans.get_ref(p);
+    let end = s.first_value + s.num_values;
+    if is_indexed(s) {
+      select_indexed(idx, table, s.first_value, end, &mut sel);
+    } else {
+      let mut i = s.first_value;
+      while i < end {
+        if key_in(i32_key(v.get(i) as i32), lo, span, invert) {
+          let _pushed = sel.push(i);
+        }
+        i += 1;
+      }
     }
-    i += 1;
+    p += 1;
   }
   return sel;
+}
+
+// The match table of a chunk's dictionary: one byte for each entry, 1 when the entry passes the
+// filter, as `select_*` compares a PLAIN value. It keeps one entry when the dictionary has none,
+// so that the 0 index of a null row can be looked up; `drop_nulls` removes that row after.
+fn match_table(dict : ColumnValues, ranges : &Ranges) -> Vec<u8> {
+  let lo = ranges.r32.lo;
+  let span = ranges.r32.span;
+  let invert = ranges.r32.invert;
+  let lo64 = ranges.r64.lo;
+  let span64 = ranges.r64.span;
+  let invert64 = ranges.r64.invert;
+  match dict {
+    ColumnValues::Int32(d) => {
+      let mut t = unsafe { Vec<u8>::zeroed(if d.len() > 0 { d.len() } else { 1 }) };
+      for k in 0..d.len() {
+        if key_in(i32_key(d.get(k)), lo, span, invert) {
+          t[k] = 1u8;
+        }
+      }
+      return t;
+    }
+    ColumnValues::Int64(d) => {
+      let mut t = unsafe { Vec<u8>::zeroed(if d.len() > 0 { d.len() } else { 1 }) };
+      for k in 0..d.len() {
+        if key_in64(i64_key(d.get(k)), lo64, span64, invert64) {
+          t[k] = 1u8;
+        }
+      }
+      return t;
+    }
+    ColumnValues::Float32Bits(d) => {
+      let mut t = unsafe { Vec<u8>::zeroed(if d.len() > 0 { d.len() } else { 1 }) };
+      for k in 0..d.len() {
+        if key_in(f32_key(d.get(k)), lo, span, invert) {
+          t[k] = 1u8;
+        }
+      }
+      return t;
+    }
+    ColumnValues::Float64Bits(d) => {
+      let mut t = unsafe { Vec<u8>::zeroed(if d.len() > 0 { d.len() } else { 1 }) };
+      for k in 0..d.len() {
+        if key_in64(f64_key(d.get(k)), lo64, span64, invert64) {
+          t[k] = 1u8;
+        }
+      }
+      return t;
+    }
+    ColumnValues::Boolean(d) => {
+      let mut t = unsafe { Vec<u8>::zeroed(if d.len() > 0 { d.len() } else { 1 }) };
+      for k in 0..d.len() {
+        if key_in(i32_key(d.get(k) as i32), lo, span, invert) {
+          t[k] = 1u8;
+        }
+      }
+      return t;
+    }
+  }
 }
 
 // Remove from `sel` the rows that are null in `valid`, which is empty for a required column, in
@@ -270,41 +409,45 @@ fn filter_rows(work : &WorkList, file : &MappedFile, p : Predicate, output : boo
   let mut count : i64 = 0;
   let mut g : i32 = 0;
   while g < plan.row_groups.len() {
-    let decoded = decode_planned(work, file, g, p.column)?;
+    let decoded = decode_filter(work, file, g, p.column, output)?;
     let valid = decoded.valid;
+    let idx = decoded.indices;
+    let spans = work.spans(g, p.column);
+    // No dictionary-encoded page leaves the table unread.
+    let table = if idx.len() > 0 { match_table(decoded.dictionary, &ranges) } else { Vec<u8>::new() };
     let mut sel = Vec<i32>::new();
     // Past 2^31 values the check below fails the scan, so the gathers are skipped.
     match decoded.values {
       ColumnValues::Int32(v) => {
-        sel = select_i32(&v, &ranges.r32);
+        sel = select_i32(&v, &ranges.r32, spans, &idx, &table);
         drop_nulls(&mut sel, &valid);
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather(&mut kept.ints, &v, &sel);
         }
       }
       ColumnValues::Int64(v) => {
-        sel = select_i64(&v, &ranges.r64);
+        sel = select_i64(&v, &ranges.r64, spans, &idx, &table);
         drop_nulls(&mut sel, &valid);
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather(&mut kept.longs, &v, &sel);
         }
       }
       ColumnValues::Float32Bits(v) => {
-        sel = select_f32_bits(&v, &ranges.r32);
+        sel = select_f32_bits(&v, &ranges.r32, spans, &idx, &table);
         drop_nulls(&mut sel, &valid);
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather(&mut kept.floats, &v, &sel);
         }
       }
       ColumnValues::Float64Bits(v) => {
-        sel = select_f64_bits(&v, &ranges.r64);
+        sel = select_f64_bits(&v, &ranges.r64, spans, &idx, &table);
         drop_nulls(&mut sel, &valid);
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather(&mut kept.doubles, &v, &sel);
         }
       }
       ColumnValues::Boolean(v) => {
-        sel = select_bool(&v, &ranges.r32);
+        sel = select_bool(&v, &ranges.r32, spans, &idx, &table);
         drop_nulls(&mut sel, &valid);
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather(&mut kept.flags, &v, &sel);
@@ -555,7 +698,11 @@ impl Executor for CpuExecutor {
   // - with a filter column that is also output, its values before they move into their array:
   //   `w r` more (`filter_rows` gives them room for every row);
   // - one decoded chunk at a time: `w m`, with the widest `w` of the planned columns, and for an
-  //   optional column `m` more, a byte for each row's validity.
+  //   optional column `m` more, a byte for each row's validity. A chunk of a column with a
+  //   dictionary also holds an index for each row, `4 m`, and its dictionary and match table:
+  //   at most twice the chunk's bytes, as a dictionary entry takes as many bytes decoded as in
+  //   the file and its table byte at most as many, or 16 times for a BOOLEAN dictionary, whose
+  //   entries are bits in the file. So the largest of these sums over the run's chunks.
   fn cost(self : &CpuExecutor, plan : &ScanPlan, g0 : i32, g1 : i32) -> u64 {
     let r = plan.run_rows(g0, g1) as u64;
     let mut bytes : u64 = 0u64;
@@ -577,17 +724,29 @@ impl Executor for CpuExecutor {
       }
       Option<Predicate>::None() => {}
     }
-    let mut widest : u64 = 0u64;
+    let mut largest : u64 = 0u64;
     k = 0;
     while k < plan.columns.len() {
       let pc = plan.columns.get_ref(k);
-      let w = value_bytes(pc.physical_type) + if pc.nullable { 1u64 } else { 0u64 };
-      if w > widest {
-        widest = w;
+      let dictionary = pc.dictionary;
+      let w = value_bytes(pc.physical_type) + if pc.nullable { 1u64 } else { 0u64 } +
+      if dictionary { 4u64 } else { 0u64 };
+      let factor = if pc.physical_type == TYPE_BOOLEAN { 16u64 } else { 2u64 };
+      let mut g = g0;
+      while g < g1 {
+        let rg = plan.row_groups.get_ref(g);
+        let mut chunk = w * (rg.num_rows as u64);
+        if dictionary {
+          chunk += factor * rg.chunks.get(k).len;
+        }
+        if chunk > largest {
+          largest = chunk;
+        }
+        g += 1;
       }
       k += 1;
     }
-    return bytes + widest * (plan.largest_group(g0, g1) as u64);
+    return bytes + largest;
   }
 
   fn run(self : &mut CpuExecutor, work : &WorkList, file : &MappedFile) -> Result<HostBatch, ParseError> {

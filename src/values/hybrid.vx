@@ -1,6 +1,6 @@
 // The RLE / bit-packed hybrid encoding of Parquet, which the format calls `RLE`.
 //
-// Definition levels use it (alpha step A3), and dictionary indexes will (A4). A stream is a
+// Definition levels use it (alpha step A3), and so do dictionary indexes (A4). A stream is a
 // sequence of runs, each starting with a ULEB128 header:
 //
 //   header & 1 == 0: an RLE run of `header >> 1` copies of one value, stored in
@@ -19,6 +19,7 @@
 // The functions read a tensor in CPU memory, and check every index against the stream's end
 // before they read it. A stream is `bytes[at .. at + len)`, and `base` is the file offset of
 // `bytes[0]`, so errors report file offsets.
+import core::convert;
 import core::result;
 import std::vec;
 import vinyl::error;
@@ -216,4 +217,48 @@ pub fn read_levels(bytes : &Tensor<u8, [?]>, base : u64, at : i64, len : i64, n 
     done += take;
   }
   return Result<i64, ParseError>::Ok(present);
+}
+
+
+// Read `n` dictionary indexes of `width` bits (0 to 32) from the stream `bytes[at .. at + len)`,
+// and check that each is below `size`, the entries of the dictionary. When `write`, `out[o + i]`
+// becomes index `i`; `out` holds at least `o + n` values. An index of `size` or more is
+// `Malformed`, at the file offset of its run's value or of its byte in a bit-packed run.
+pub fn read_indices(bytes : &Tensor<u8, [?]>, base : u64, at : i64, len : i64, n : i64, width : u32, size : i64, write : bool, out : &mut Vec<i32>, o : i32) -> Result<i64, ParseError> {
+  let mut s = hybrid_stream(at, len, base, width);
+  let mut done : i64 = 0i64;
+  while done < n {
+    let run = s.next_run(bytes, n - done)?;
+    let take = if run.count < n - done { run.count } else { n - done };
+    if !run.packed {
+      if i64::from(run.value) >= size {
+        return Result<i64, ParseError>::Err(parse_error(ErrorKind::Malformed, base + (run.at as u64),
+        "a dictionary index is past the end of its dictionary"));
+      }
+      if write {
+        let index = run.value as i32;
+        let mut i : i64 = 0i64;
+        while i < take {
+          out[o + ((done + i) as i32)] = index;
+          i += 1i64;
+        }
+      }
+    } else {
+      let mut i : i64 = 0i64;
+      while i < take {
+        let v = unpacked_at(bytes, run.at, i, s.width);
+        if i64::from(v) >= size {
+          return Result<i64, ParseError>::Err(parse_error(ErrorKind::Malformed,
+          base + ((run.at + (i * (s.width as i64)) / 8i64) as u64),
+          "a dictionary index is past the end of its dictionary"));
+        }
+        if write {
+          out[o + ((done + i) as i32)] = v as i32;
+        }
+        i += 1i64;
+      }
+    }
+    done += take;
+  }
+  return Result<i64, ParseError>::Ok(n);
 }

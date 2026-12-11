@@ -179,7 +179,7 @@ fn main(root : Root) -> i32 {
   let t2 = check_footer(files, "fixtures/generated/edges.parquet");
   let t3 = check_footer(files, "fixtures/generated/multi_page_groups.parquet");
   let t4 = check_footer(files, "fixtures/generated/nullable.parquet");
-  let t5 = check_footer(files, "fixtures/generated/unsupported/dictionary.parquet");
+  let t5 = check_footer(files, "fixtures/generated/dictionary.parquet");
   let t6 = check_footer(files, "fixtures/generated/unsupported/nested_list.parquet");
   let t7 = check_footer(files, "fixtures/generated/unsupported/byte_array.parquet");
   ok = t0.ok + t1.ok + t2.ok + t3.ok + t4.ok + t5.ok + t6.ok + t7.ok;

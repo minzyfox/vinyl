@@ -1,0 +1,4 @@
+$ vinyl explain fixtures/generated/dictionary.parquet --engine apple_gpu --select real
+engine: apple_gpu
+unsupported: the Apple GPU does not read dictionary-encoded columns yet (byte 61411)
+-- exit 0

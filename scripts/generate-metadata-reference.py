@@ -150,11 +150,14 @@ def pages(col, data):
     while at < end:
         h, n = decode(data[at:])
         dph = get(h, 5, TType.STRUCT)
+        dict_header = get(h, 7, TType.STRUCT)
         out.append({'offset': at, 'type': get(h, 1, TType.I32),
                     'uncompressed': get(h, 2, TType.I32), 'compressed': get(h, 3, TType.I32),
                     'header_len': n,
                     'data_page_header': None if dph is None else
-                    [get(dph, i, TType.I32) for i in (1, 2, 3, 4)]})
+                    [get(dph, i, TType.I32) for i in (1, 2, 3, 4)],
+                    'dictionary_page_header': None if dict_header is None else
+                    [get(dict_header, i, TType.I32) for i in (1, 2)]})
         at += n + get(h, 3, TType.I32)
     assert at == end, 'pages do not end at the chunk size'
     return out
@@ -202,7 +205,7 @@ def cross_check(path, ref):
 
 
 def manifest_check(name, ref):
-    """The page walk finds the data pages that the fixture manifest records."""
+    """The page walk finds the data and dictionary pages that the fixture manifest records."""
     manifest = json.loads((FIXTURES / 'manifest.json').read_text())
     for f in manifest['fixtures']:
         if f['file'] != name:
@@ -210,8 +213,13 @@ def manifest_check(name, ref):
         for rg, want in zip(ref['row_groups'], f['row_groups']):
             for col, w in zip(rg['columns'], want):
                 data = [p for p in col['pages'] if p['data_page_header'] is not None]
-                assert [p['offset'] for p in data] == [p['offset'] for p in w['pages']]
-                assert [p['data_page_header'][0] for p in data] == [p['rows'] for p in w['pages']]
+                want = [p for p in w['pages'] if 'rows' in p]
+                assert [p['offset'] for p in data] == [p['offset'] for p in want]
+                assert [p['data_page_header'][0] for p in data] == [p['rows'] for p in want]
+                dictionary = [p for p in col['pages'] if p['dictionary_page_header'] is not None]
+                want = [p for p in w['pages'] if 'dictionary' in p]
+                assert [p['offset'] for p in dictionary] == [p['offset'] for p in want]
+                assert [p['dictionary_page_header'][0] for p in dictionary] == [p['dictionary'] for p in want]
 
 
 def fixtures():
@@ -265,6 +273,9 @@ def render_fixture(i, name, ref):
                     f'  page_is(&f, {g}, {c}, {k}, {p["offset"]}u64, {p["type"]}, '
                     f'{p["uncompressed"]}, {p["compressed"]}, {p["header_len"]}u64, '
                     f'{d[0]}, {d[1]}, {d[2]}, {d[3]});')
+                if p['dictionary_page_header'] is not None:
+                    n, e = p['dictionary_page_header']
+                    lines.append(f'  dictionary_page_is(&f, {g}, {c}, {k}, {n}, {e});')
     lines += ['}', '']
     return lines
 

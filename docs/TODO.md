@@ -509,13 +509,40 @@ never run on the CPU. Each step is one PR, in this order, and the CLI shows each
       `unsupported/nullable.parquet` is gone, and the mixed fixture's optional `note` now reads.
       The CLI prints `null`, and `explain` marks an optional column; a forced Apple GPU scan of
       one is refused ("the Apple GPU does not read optional columns yet").
-- [#72][72] **A4. Dictionary encoding.** Dictionary pages, `RLE_DICTIONARY` and `PLAIN_DICTIONARY`
+- Done: **A4. Dictionary encoding.** Dictionary pages, `RLE_DICTIONARY` and `PLAIN_DICTIONARY`
       data pages, with each index checked against the dictionary's size. CPU first; the GPU
       refuses them until it decodes them. A chunk may switch to `PLAIN` pages once the
       dictionary outgrows the writer's limit (about 1 MiB), so the decoder picks the encoding
       per page, and a fixture with enough distinct values to force that switch is part of the
       step. Evaluate the filter once per dictionary entry into a per-index match table, then
-      select rows by index, rather than comparing each decoded value.
+      select rows by index, rather than comparing each decoded value. ([#72][72].) The page walk
+      reads the dictionary page (`DictionaryPageHeader` in src/file/metadata.vx) and checks every
+      index of each dictionary-encoded page with `read_indices` (src/values/hybrid.vx), so
+      `decode_spans` looks values up with no check; a chunk's range starts at its dictionary page
+      (`chunk_start`, src/scan.vx). `decode_indexed` keeps each row's index, and the CPU filter
+      compares each entry once into `match_table` (src/exec/cpu.vx); `cost` counts the indexes,
+      the dictionary and the table (docs/DECODE.md, "Dictionary encoding"). tests/vx/decode.vx
+      decodes hand-built dictionary chunks and checks 12 refusals with kind, offset and page;
+      tests/vx/hybrid.vx round-trips random indexes at every bit width.
+      `fixtures/generated/dictionary.parquet` and `dictionary_v1.parquet` (pinned pyarrow, format
+      2.6 with RLE_DICTIONARY and 1.0 with PLAIN_DICTIONARY; 8 columns, pages of 10 rows, row
+      groups of 257) have 10 reference queries each in `tests/vx/collect_reference.vx`; `id` and
+      `wide` switch to `PLAIN` pages in every row group, as the generator lowers
+      `dictionary_pagesize_limit` to 256 bytes to keep the files small (the switch is the same
+      at pyarrow's 1 MiB default), `flag` stays `PLAIN` (pyarrow writes no BOOLEAN dictionary),
+      and `gone` has a dictionary of no entries. The generator decodes every page with an
+      independent Python reader and checks each chunk against pyarrow, and the metadata
+      reference checks each `DictionaryPageHeader` with Apache Thrift. `tests/vx/batches.vx`
+      sweeps budgets over it and states the cost of a dictionary chunk. Breaking the match
+      table, the look-up, the walk's index check, the chunk start, the look-up of an output
+      filter column, the spread of optional indexes, or the cost's dictionary term each fails a
+      test. The corpus manifest now counts 5 supported files:
+      `column_chunk_key_value_metadata.parquet` (a dictionary page and no data page) joins, and
+      the numeric columns of `alltypes_dictionary.parquet`, `alltypes_plain.parquet` and
+      `plain-dict-uncompressed-checksum.parquet` read as pyarrow does, checked through the CLI.
+      `unsupported/dictionary.parquet` is gone. `explain` marks a dictionary column; a forced
+      Apple GPU scan of one is refused ("the Apple GPU does not read dictionary-encoded columns
+      yet"), at plan time and again in the driver if a chunk's metadata hides its dictionary.
 - [#73][73] **A5. Snappy, in Vx.** Decompression only, on the CPU, with declared and actual lengths
       checked and allocations bounded by the page header. Compared with a reference codec on
       the fixtures and the corpus, and on synthetic streams that sweep the fraction of output
@@ -542,6 +569,7 @@ Tracking issue: [#42][42].
 - [#77][77] Add RLE/bit-packed decoding, nullable definition levels, and validity bitmaps.
       The CPU half is A3 ([#71][71]); left: definition levels and validity on the GPU.
 - [#78][78] Add dictionary pages and checked `RLE_DICTIONARY` indices.
+      The CPU half is A4 ([#72][72]); left: dictionary decoding on the GPU.
 - [#79][79] Add data page V2, including its separate level and compressed-value sections.
 - [#80][80] Extend CPU and Metal execution where supported. Document each engine's limits.
 - [#81][81] Measure performance and generated-code quality for each common decode path.
@@ -590,6 +618,8 @@ Basic projection and comparison filtering already ship in milestone 1.
 - [#92][92] Add row-group statistics pruning, column/offset indexes, and page pruning.
 - [#93][93] Evaluate dictionary predicates once per entry and decode selected rows where
       beneficial. Compare prefiltering with full decoding across selectivities.
+      A4 ([#72][72]) evaluates the filter once per entry on the CPU; left: decoding only the
+      selected rows, and the comparison.
 - [#94][94] Tune CPU scheduling across columns, row groups, and pages. Measure 1-to-N
       thread scaling and preserve bounded memory and output order.
 - [#95][95] Tune GPU page batching and overlap input with execution. Measure scheduling,

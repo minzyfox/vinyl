@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 
 import pyarrow.parquet as pq
-from parquet_fixture_tools import PYARROW_VERSION, PageHeader, inspect_pages, write_json
+from parquet_fixture_tools import PYARROW_VERSION, PageHeader, chunk_start, inspect_pages, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'https://github.com/apache/parquet-testing'
@@ -63,7 +63,7 @@ def page_types(path):
         group = metadata.row_group(r)
         for c in range(group.num_columns):
             column = group.column(c)
-            start = column.data_page_offset
+            start = chunk_start(column)
             reader = PageHeader(data[start:start + column.total_compressed_size])
             while reader.pos < len(reader.data):
                 header = reader.fields()
@@ -94,16 +94,14 @@ def classify(path):
             col = group.column(c)
             if col.compression != 'UNCOMPRESSED':
                 reasons.add('codec_' + col.compression.lower())
-            if col.has_dictionary_page:
-                reasons.add('dictionary_encoding')
-            for encoding in set(col.encodings) - {'PLAIN', 'RLE', 'BIT_PACKED'}:
+            for encoding in set(col.encodings) - {'PLAIN', 'RLE', 'BIT_PACKED', 'PLAIN_DICTIONARY', 'RLE_DICTIONARY'}:
                 reasons.add('encoding_' + encoding.lower())
     if not reasons and 3 in page_types(path):
         # PageType.DATA_PAGE_V2 = 3.
         reasons.add('data_page_v2')
     if not reasons:
         # Only the strict initial-scope candidates are decoded. Known corrupt files
-        # never reach this branch. Verify V1 headers, plain payloads and page CRCs.
+        # never reach this branch. Verify V1 headers, plain or dictionary payloads and page CRCs.
         inspect_pages(path)
         file = pq.ParquetFile(path, page_checksum_verification=True)
         file.read(use_threads=False)
@@ -123,7 +121,7 @@ def inventory(corpus):
     cases = json.loads((corpus / 'shredded_variant/cases.json').read_text())
     cases = {'shredded_variant/' + c['parquet_file']: c for c in cases if 'parquet_file' in c}
     result = {'format': 1, 'repository': REPOSITORY, 'revision': revision,
-              'pyarrow': PYARROW_VERSION, 'scope': 'flat_required_or_optional_INT32_INT64_FLOAT_DOUBLE_BOOLEAN_plain_uncompressed_V1',
+              'pyarrow': PYARROW_VERSION, 'scope': 'flat_required_or_optional_INT32_INT64_FLOAT_DOUBLE_BOOLEAN_plain_or_dictionary_uncompressed_V1',
               'reader_results': 'not_run_reader_not_implemented', 'parquet_files': [], 'auxiliary_files': []}
     for relative in sorted(git(corpus, 'ls-files').splitlines()):
         path = corpus / relative

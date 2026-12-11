@@ -21,7 +21,8 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(sum(actual['counts'].values()), 257)
         self.assertEqual(len(actual['auxiliary_files']), 234)
         supported = [e['file'] for e in actual['parquet_files'] if e['classification'] == 'supported']
-        self.assertEqual(supported, ['data/datapage_v1-uncompressed-checksum.parquet',
+        self.assertEqual(supported, ['data/column_chunk_key_value_metadata.parquet',
+                                     'data/datapage_v1-uncompressed-checksum.parquet',
                                      'data/empty_data_pages_v1.parquet',
                                      'data/int32_with_null_pages.parquet',
                                      'data/overflow_i16_page_cnt.parquet'])
@@ -48,6 +49,8 @@ class CorpusTests(unittest.TestCase):
         result = module.classify(ROOT / 'fixtures/generated/unsupported/byte_array.parquet')
         self.assertIn('physical_type_byte_array', result['reason_codes'])
         result = module.classify(ROOT / 'fixtures/generated/types.parquet')
+        self.assertEqual(result['classification'], 'supported')
+        result = module.classify(ROOT / 'fixtures/generated/dictionary.parquet')
         self.assertEqual(result['classification'], 'supported')
 
     def test_metadata_failure_is_not_silently_classified(self):
