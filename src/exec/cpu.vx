@@ -43,20 +43,20 @@ import vinyl::zeroed;
 // (docs/FRICTION.md, F3; docs/ENGINES.md, R8).
 const CPU_MAX_VALUES: i64 = 0x7FFF_FFFF;
 
-struct CpuExecutor {}
+pub struct CpuExecutor {}
 
 // How the CPU driver decodes an output column other than the filter column, chunk by chunk
 // (docs/DECODE.md, "Decoding only the selected rows"): `DECODE_AUTO` chooses, `DECODE_ALL`
 // decodes every row and gathers the selected ones, and `DECODE_SELECTED` decodes only the
 // selected rows. With no filter, every row is decoded.
-const DECODE_AUTO: i32 = 0;
-const DECODE_ALL: i32 = 1;
-const DECODE_SELECTED: i32 = 2;
+pub const DECODE_AUTO: i32 = 0;
+pub const DECODE_ALL: i32 = 1;
+pub const DECODE_SELECTED: i32 = 2;
 
 // The CPU driver with its decode chosen: for tests, which hold both ways to the same rows, and
 // for benchmarks. `CpuExecutor` is `ForcedCpuExecutor { decode: DECODE_AUTO }`. Its `cost` is
 // `CpuExecutor`'s, which counts what `DECODE_AUTO` holds.
-struct ForcedCpuExecutor {
+pub struct ForcedCpuExecutor {
   decode: i32,
 }
 

@@ -4,8 +4,9 @@
 //
 // Expected: "28 7", as two private functions of one name in two files are fine (each file sees
 // its own). Actual: E6012, "const 'LIMIT' is declared in more than one input", on both code
-// generators. `pub const` does not parse ("Expected 'fn' after 'pub'"), so a const is visible in
-// every file and cannot be kept private to one.
+// generators. Since Vx `a41e74d89a85` a const with no level is private to its file and `pub const`
+// parses, but the clash remains, and each file's use of its own `LIMIT` is E5005 ("`LIMIT` is
+// private to `a.vx`"). Two private structs of one name are fine.
 import p::a;
 import p::b;
 

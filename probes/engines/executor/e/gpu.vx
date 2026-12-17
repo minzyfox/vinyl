@@ -24,7 +24,7 @@ impl DeviceColumn {
   }
 }
 
-struct GpuExecutor {}
+pub struct GpuExecutor {}
 
 impl Executor for GpuExecutor {
   type Output = DeviceColumn;

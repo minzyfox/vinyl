@@ -41,7 +41,7 @@ const EXIT_FILE: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 
 
-struct Options {
+pub struct Options {
   command: i32,
   path: String,
   select: Vec<String>,
@@ -208,14 +208,9 @@ pub fn parse_args(args: &Vec<String>) -> Result<Options, String> {
   return Result<Options, String>::Ok(o);
 }
 
-/// The engine is taken as a parameter: the flat code generator declines a `match` on an enum
-/// read through a reference (docs/FRICTION.md, F22).
+/// True when the options choose the Apple GPU engine.
 pub fn uses_gpu(o: &Options) -> bool {
-  return is_gpu(o.engine);
-}
-
-fn is_gpu(engine: Engine) -> bool {
-  match engine {
+  match o.engine {
     Engine::Cpu() => {
       return false;
     }
@@ -581,7 +576,7 @@ fn value_text(a: &HostArray, r: i32) -> String {
 }
 
 // Prints rows of a scan's output, a batch at a time, up to a limit across all of them.
-struct Printer {
+pub struct Printer {
   limit: i64,
   printed: i64,
   rows: i64,

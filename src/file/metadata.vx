@@ -24,51 +24,51 @@ import vinyl::file::thrift;
 import vinyl::file::footer;
 
 // `Type`, the physical type.
-const TYPE_BOOLEAN: i32 = 0;
-const TYPE_INT32: i32 = 1;
-const TYPE_INT64: i32 = 2;
-const TYPE_INT96: i32 = 3;
-const TYPE_FLOAT: i32 = 4;
-const TYPE_DOUBLE: i32 = 5;
-const TYPE_BYTE_ARRAY: i32 = 6;
-const TYPE_FIXED_LEN_BYTE_ARRAY: i32 = 7;
+pub const TYPE_BOOLEAN: i32 = 0;
+pub const TYPE_INT32: i32 = 1;
+pub const TYPE_INT64: i32 = 2;
+pub const TYPE_INT96: i32 = 3;
+pub const TYPE_FLOAT: i32 = 4;
+pub const TYPE_DOUBLE: i32 = 5;
+pub const TYPE_BYTE_ARRAY: i32 = 6;
+pub const TYPE_FIXED_LEN_BYTE_ARRAY: i32 = 7;
 
 // `FieldRepetitionType`.
-const REPETITION_REQUIRED: i32 = 0;
-const REPETITION_OPTIONAL: i32 = 1;
-const REPETITION_REPEATED: i32 = 2;
+pub const REPETITION_REQUIRED: i32 = 0;
+pub const REPETITION_OPTIONAL: i32 = 1;
+pub const REPETITION_REPEATED: i32 = 2;
 
 // `CompressionCodec`.
-const CODEC_UNCOMPRESSED: i32 = 0;
-const CODEC_SNAPPY: i32 = 1;
-const CODEC_GZIP: i32 = 2;
+pub const CODEC_UNCOMPRESSED: i32 = 0;
+pub const CODEC_SNAPPY: i32 = 1;
+pub const CODEC_GZIP: i32 = 2;
 const CODEC_LZO: i32 = 3;
 const CODEC_BROTLI: i32 = 4;
 const CODEC_LZ4: i32 = 5;
-const CODEC_ZSTD: i32 = 6;
-const CODEC_LZ4_RAW: i32 = 7;
+pub const CODEC_ZSTD: i32 = 6;
+pub const CODEC_LZ4_RAW: i32 = 7;
 
 // `PageType`.
-const PAGE_DATA: i32 = 0;
+pub const PAGE_DATA: i32 = 0;
 const PAGE_INDEX: i32 = 1;
-const PAGE_DICTIONARY: i32 = 2;
-const PAGE_DATA_V2: i32 = 3;
+pub const PAGE_DICTIONARY: i32 = 2;
+pub const PAGE_DATA_V2: i32 = 3;
 
 // `Encoding`. 1 is unused.
-const ENCODING_PLAIN: i32 = 0;
-const ENCODING_PLAIN_DICTIONARY: i32 = 2;
-const ENCODING_RLE: i32 = 3;
+pub const ENCODING_PLAIN: i32 = 0;
+pub const ENCODING_PLAIN_DICTIONARY: i32 = 2;
+pub const ENCODING_RLE: i32 = 3;
 const ENCODING_BIT_PACKED: i32 = 4;
 const ENCODING_DELTA_BINARY_PACKED: i32 = 5;
 const ENCODING_DELTA_LENGTH_BYTE_ARRAY: i32 = 6;
 const ENCODING_DELTA_BYTE_ARRAY: i32 = 7;
-const ENCODING_RLE_DICTIONARY: i32 = 8;
+pub const ENCODING_RLE_DICTIONARY: i32 = 8;
 const ENCODING_BYTE_STREAM_SPLIT: i32 = 9;
 const ENCODING_ALP: i32 = 10;
 
 // One element of the flattened schema: a group (with `num_children`) or a leaf column (with
 // `physical_type`). The first element is the root.
-struct SchemaElement {
+pub struct SchemaElement {
   name: ByteReader,
   physical_type: Option<i32>,
   type_length: Option<i32>,
@@ -88,7 +88,7 @@ impl Copy for SchemaElement {}
 const ENCODING_OTHER_BIT: u32 = 0x8000_0000u32;
 
 // `ColumnMetaData`: where a column chunk's pages are and how they are written.
-struct ColumnMetaData {
+pub struct ColumnMetaData {
   physical_type: i32,
   // The encodings the chunk uses, as a set: bit `e` for encoding `e` below 31, and
   // `ENCODING_OTHER_BIT` for any other id. Each page names its own encoding as well.
@@ -133,7 +133,7 @@ fn encoding_bit(e: i32) -> u32 {
 }
 
 // `ColumnChunk`: one column of one row group.
-struct ColumnChunk {
+pub struct ColumnChunk {
   meta_data: Option<ColumnMetaData>,
   // `file_path` is present: the chunk is stored in another file.
   has_file_path: bool,
@@ -150,7 +150,7 @@ struct RowGroup {
   offset: u64,
 }
 
-struct FileMetaData {
+pub struct FileMetaData {
   version: i32,
   schema: Vec<SchemaElement>,
   num_rows: i64,
@@ -161,7 +161,7 @@ struct FileMetaData {
 }
 
 // `DataPageHeader`, the header of a V1 data page.
-struct DataPageHeader {
+pub struct DataPageHeader {
   num_values: i32,
   encoding: i32,
   definition_level_encoding: i32,
@@ -172,14 +172,14 @@ impl Copy for DataPageHeader {}
 
 // `DictionaryPageHeader`, the header of a dictionary page: its values and their encoding.
 // `is_sorted` is skipped.
-struct DictionaryPageHeader {
+pub struct DictionaryPageHeader {
   num_values: i32,
   encoding: i32,
 }
 
 impl Copy for DictionaryPageHeader {}
 
-struct PageHeader {
+pub struct PageHeader {
   page_type: i32,
   uncompressed_page_size: i32,
   compressed_page_size: i32,
@@ -512,7 +512,7 @@ fn file_meta_data_missing(id: i32) -> *const i8 {
 // The footer signature that may follow FileMetaData when its columns are encrypted and the
 // footer is not: a 12-byte nonce and a 16-byte tag (Parquet Modular Encryption, "Plaintext
 // footer mode").
-const FOOTER_SIGNATURE: u64 = 28u64;
+pub const FOOTER_SIGNATURE: u64 = 28u64;
 
 /// Decode `FileMetaData` from `r`, which must hold exactly that struct. With encrypted columns
 /// (`encryption_algorithm`), it may be followed by the 28-byte footer signature.

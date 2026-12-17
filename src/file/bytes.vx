@@ -15,7 +15,7 @@ import std::string;
 import std::vec;
 import vinyl::error;
 
-struct ByteReader {
+pub struct ByteReader {
   data: *const u8,
   len: u64,
   pos: u64,

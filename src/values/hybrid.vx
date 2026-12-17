@@ -60,7 +60,7 @@ pub fn unpacked_at(bytes: &Tensor<u8, [?]>, at: i64, i: i64, width: u32) -> u32 
 }
 
 // One run, as its header declares it.
-struct HybridRun {
+pub struct HybridRun {
   packed: bool,
   // The values the run declares: copies of `value`, or 8 for each group of a bit-packed run.
   count: i64,
@@ -73,7 +73,7 @@ struct HybridRun {
 impl Copy for HybridRun {}
 
 // A stream being read: the index of its next byte, and the index after its last.
-struct HybridStream {
+pub struct HybridStream {
   pos: i64,
   end: i64,
   base: u64,

@@ -12,7 +12,7 @@ ensures reads_only(src)
   return (b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)) as i32;
 }
 
-trait Executor {
+pub trait Executor {
   type Output;
   // A number for the engine, as `plan` and `explain` would use it.
   fn engine_id(self : &Self) -> i32;

@@ -28,7 +28,7 @@ const MAX_RANGE: u64 = 0x7FFF_FFFF;
 // The size of the scratch buffer for the rest of a range after a short read.
 const SCRATCH_BYTES: u64 = 65536;
 
-struct LocalFile {
+pub struct LocalFile {
   file: File,
   size: u64,
 }
@@ -37,7 +37,7 @@ struct LocalFile {
 // reads each part of the file when it is first read. If another program makes the file shorter
 // while it is mapped, reading the lost part stops the program (SIGBUS); Vinyl reads files that
 // do not change while they are scanned.
-struct MappedFile {
+pub struct MappedFile {
   mapping: Mapping,
   size: u64,
 }

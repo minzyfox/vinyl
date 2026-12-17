@@ -6,7 +6,7 @@
 import core::option;
 import core::result;
 
-enum ErrorKind {
+pub enum ErrorKind {
   // The operating system failed to open or read the file.
   Io,
   // The input ended before a value that it declares.
@@ -32,7 +32,7 @@ enum ErrorKind {
 
 impl Copy for ErrorKind {}
 
-struct ParseError {
+pub struct ParseError {
   kind: ErrorKind,
   offset: u64,
   column: Option<i32>,
