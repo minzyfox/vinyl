@@ -548,6 +548,25 @@ fn main(root: Root) -> i32 {
   check(CpuExecutor {}.cost(&dp, 0, 1) == 4u64 * 257u64 + 8u64 * 257u64 + 2u64 * id_chunk,
     "the cost of a dictionary chunk");
 
+  // The Snappy fixtures (alpha step A5) give the same batches as their uncompressed twins.
+  sweep_fixture(files, "fixtures/generated/types_snappy.parquet");
+  sweep_fixture(files, "fixtures/generated/nullable_snappy.parquet");
+  sweep_fixture(files, "fixtures/generated/dictionary_snappy.parquet");
+  // A Snappy chunk also costs its decompressed pages, held for the whole run: its
+  // total_uncompressed_size. The cost of row group 0 of a scan of id alone is the uncompressed
+  // one's plus that.
+  let mut ts = open(files, "fixtures/generated/types_snappy.parquet");
+  ts.select(names("id", ""));
+  let tp = plan_of(&ts);
+  let mut us = open(files, "fixtures/generated/types.parquet");
+  us.select(names("id", ""));
+  let up = plan_of(&us);
+  let unpacked = tp.row_groups.get_ref(0).chunks.get(0).uncompressed;
+  check(unpacked > 0u64 && up.row_groups.get_ref(0).chunks.get(0).uncompressed == 0u64,
+    "only the Snappy chunk has decompressed bytes");
+  check(CpuExecutor {}.cost(&tp, 0, 1) == CpuExecutor {}.cost(&up, 0, 1) + unpacked,
+    "the cost of a Snappy chunk");
+
   // multi_page_groups has row groups of 257, 257, 257 and 254 rows. The costs of the runs from
   // row group 0 give one, two, three and four row groups a batch.
   let mut s = open(files, multi);

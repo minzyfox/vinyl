@@ -139,7 +139,9 @@ def inspect_pages(path):
     """Walk every page of every column chunk with a reader of its own, check it, and decode its
     values: PLAIN, or dictionary indexes looked up in the chunk's dictionary page. Each column
     gets its pages, `payload` (the PLAIN value bytes of a required column without a dictionary)
-    and `values` (one per row, None for a null), which callers pop before writing a manifest."""
+    and `values` (one per row, None for a null), which callers pop before writing a manifest.
+    A SNAPPY chunk's pages are decompressed with pyarrow's codec first, and the column gets
+    `codec`: 'SNAPPY'; an uncompressed one has no `codec`."""
     data = path.read_bytes()
     if data[:4] != b'PAR1' or data[-4:] != b'PAR1':
         raise ValueError('invalid fixture magic')
@@ -152,8 +154,20 @@ def inspect_pages(path):
         for c in range(group.num_columns):
             column = group.column(c)
             optional = metadata.schema.column(c).max_definition_level == 1
-            if column.compression != 'UNCOMPRESSED':
-                raise ValueError('fixture must be uncompressed')
+            if column.compression not in ('UNCOMPRESSED', 'SNAPPY'):
+                raise ValueError('fixture must be uncompressed or SNAPPY')
+            snappy = column.compression == 'SNAPPY'
+
+            def take_body(header):
+                body = reader.take(header[3])
+                if not snappy:
+                    if header.get(2) != header.get(3):
+                        raise ValueError('fixture page sizes differ')
+                    return body
+                out = pa.decompress(body, decompressed_size=header[2], codec='snappy', asbytes=True)
+                if len(out) != header[2]:
+                    raise ValueError('a Snappy page did not decompress to its uncompressed size')
+                return out
             if group.num_rows == 0 and column.total_compressed_size == 0:
                 columns.append({'name': column.path_in_schema, 'pages': [], 'payload': b'', 'values': []})
                 continue
@@ -169,15 +183,13 @@ def inspect_pages(path):
             while reader.pos < len(reader.data):
                 offset = start + reader.pos
                 header = reader.fields()
-                if header.get(2) != header.get(3):
-                    raise ValueError('fixture page sizes differ')
                 if header.get(1) == 2:
                     # PageType.DICTIONARY_PAGE: first, PLAIN values (named PLAIN or PLAIN_DICTIONARY).
                     page = header.get(7, {})
                     if pages or dictionary is not None or page.get(2) not in (PLAIN, PLAIN_DICTIONARY):
                         raise ValueError('fixture dictionary page is not first or not PLAIN')
                     count = page[1]
-                    body = reader.take(header[3])
+                    body = take_body(header)
                     if count < 0 or len(body) != plain_bytes(column.physical_type, count):
                         raise ValueError('dictionary page length mismatch')
                     dictionary = plain_values(column.physical_type, body, count)
@@ -190,9 +202,9 @@ def inspect_pages(path):
                 encoding = page.get(2)
                 if (header.get(1) != 0 or encoding not in ENCODING_NAMES
                         or page.get(3) != RLE or page.get(4) not in (RLE, 4)):
-                    raise ValueError('fixture is not uncompressed data page V1')
+                    raise ValueError('fixture is not data page V1')
                 count = page[1]
-                body = reader.take(header[3])
+                body = take_body(header)
                 entry = {'offset': offset, 'rows': count}
                 if encoding != PLAIN:
                     entry['encoding'] = ENCODING_NAMES[encoding]
@@ -228,8 +240,11 @@ def inspect_pages(path):
                 pages.append(entry)
             if sum(p.get('rows', 0) for p in pages) != group.num_rows:
                 raise ValueError('page row counts disagree with metadata')
-            columns.append({'name': column.path_in_schema, 'pages': pages,
-                            'payload': bytes(payload), 'values': values})
+            entry = {'name': column.path_in_schema, 'pages': pages,
+                     'payload': bytes(payload), 'values': values}
+            if snappy:
+                entry['codec'] = 'SNAPPY'
+            columns.append(entry)
         groups.append(columns)
     return groups
 

@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/types_snappy.parquet --batches 12k --select flag,real --limit 3 --engine apple_gpu
+-- stderr
+error: unsupported: the Apple GPU does not read compressed columns yet (byte 47736)
+-- exit 1

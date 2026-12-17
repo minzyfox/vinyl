@@ -2,7 +2,9 @@
 //
 // A plan names the column chunks to read; the work list adds the checked pages of each one. It is
 // made once, on the host, before any engine runs, so every check of the pages is written once
-// and every engine gets the same spans (R3). It reads page headers and decodes no value.
+// and every engine gets the same spans (R3). It reads page headers and decodes no value. It
+// decompresses the pages of a compressed chunk, as their levels and indexes are checked here,
+// and keeps the decompressed bytes, which the spans of that chunk point into (alpha step A5).
 //
 // The pages are walked in the order the drivers decode: planned column 0 (the filter column,
 // when there is one) through every row group, then the next column. So the first error that a
@@ -20,30 +22,44 @@ pub struct WorkList {
   plan: ScanPlan,
   // `pages[c][g]` holds the spans of planned column `c` in planned row group `g`, in page order.
   pages: Vec<Vec<Vec<PageSpan>>>,
+  // `decompressed[c][g]` holds that chunk's decompressed pages, and is empty when it is not
+  // compressed. They are kept apart from the spans because Vx cannot return a reference to a
+  // field of a `Vec` element (docs/FRICTION.md, F25).
+  compressed: Vec<Vec<bool>>,
+  decompressed: Vec<Vec<Vec<u8>>>,
 }
 
 /// The work list of `plan`, with the pages of each column chunk of `file` walked and checked.
 pub fn work_list(plan: ScanPlan, file: &MappedFile) -> Result<WorkList, ParseError> {
   let mut pages = Vec<Vec<Vec<PageSpan>>>::new();
+  let mut compressed = Vec<Vec<bool>>::new();
+  let mut decompressed = Vec<Vec<Vec<u8>>>::new();
   let mut c: i32 = 0;
   while c < plan.columns.len() {
     let column = plan.columns.get_ref(c).column;
     let t = plan.columns.get_ref(c).physical_type;
     let mut groups = Vec<Vec<PageSpan>>::new();
+    let mut flags = Vec<bool>::new();
+    let mut bytes = Vec<Vec<u8>>::new();
     let mut g: i32 = 0;
     while g < plan.row_groups.len() {
       let range = plan.row_groups.get_ref(g).chunks.get(c);
       // `file` outlives `r`, which is used only in this iteration.
       let r = unsafe { file.reader(range.offset, range.len) }?;
-      let spans = pages_of(r, range.num_values, t, plan.columns.get_ref(c).nullable, column)?;
-      let _pushed = groups.push(spans);
+      let p = walk_pages(r, range.num_values, t, plan.columns.get_ref(c).nullable, range.codec, range.uncompressed,
+        column)?;
+      let _pushed = groups.push(p.spans);
+      let _flagged = flags.push(p.compressed);
+      let _kept = bytes.push(p.decompressed);
       g += 1;
     }
     let _pushed = pages.push(groups);
+    let _flagged = compressed.push(flags);
+    let _kept = decompressed.push(bytes);
     c += 1;
   }
   return Result<WorkList, ParseError>::Ok(WorkList {
-    plan: plan, pages: pages
+    plan: plan, pages: pages, compressed: compressed, decompressed: decompressed
   });
 }
 
@@ -56,5 +72,17 @@ impl WorkList {
   /// The spans of planned column `c` in planned row group `g`.
   pub fn spans(self: &WorkList, g: i32, c: i32) -> &Vec<PageSpan> {
     return self.pages.get_ref(c).get_ref(g);
+  }
+
+  /// True when the chunk of planned column `c` in planned row group `g` is compressed: its spans
+  /// then index `decompressed(g, c)`, not the file.
+  pub fn is_compressed(self: &WorkList, g: i32, c: i32) -> bool {
+    return self.compressed.get_ref(c).get(g);
+  }
+
+  /// The decompressed pages of the chunk of planned column `c` in planned row group `g`; empty
+  /// when it is not compressed.
+  pub fn decompressed(self: &WorkList, g: i32, c: i32) -> &Vec<u8> {
+    return self.decompressed.get_ref(c).get_ref(g);
   }
 }

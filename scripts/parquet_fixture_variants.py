@@ -14,11 +14,12 @@ def generate_variants(output, settings):
     basic = pa.Table.from_arrays([pa.array([0, -1, 7, 42], type=pa.int32()),
                                   pa.array([0, 1, 20, 21], type=pa.float32())], schema=required)
     variants = [
-        ('snappy', 'compression_snappy', 'Snappy requires milestone 3.', basic, {'compression': 'SNAPPY'}),
+        ('zstd', 'compression_zstd', 'ZSTD requires alpha step A5b.', basic, {'compression': 'ZSTD'}),
         ('page_v2', 'data_page_v2', 'Data page V2 requires milestone 2.', basic, {'data_page_version': '2.0'}),
     ]
-    # Columns that Vinyl reads (required INT32, INT64 and FLOAT, and the optional INT32 `note`)
-    # before one it does not: Snappy-compressed. A scan that skips `packed` reads it.
+    # Columns that Vinyl reads (required INT32, INT64 and FLOAT, and the optional INT32 `note`,
+    # Snappy-compressed) before one it does not: ZSTD-compressed. A scan that skips `packed` reads
+    # it, and one that skips `note` too reads it on the Apple GPU.
     mixed_schema = pa.schema([pa.field('id', pa.int32(), nullable=False),
                               pa.field('big', pa.int64(), nullable=False),
                               pa.field('value', pa.float32(), nullable=False),
@@ -30,10 +31,10 @@ def generate_variants(output, settings):
                                   pa.array([1, None, 3, None], type=pa.int32()),
                                   pa.array([5, 6, 7, 8], type=pa.int32())], schema=mixed_schema)
     variants.append(('mixed', 'mixed_columns',
-                     'Column packed (Snappy) is outside the scope; id, big, value and note '
-                     '(optional) are inside it, so a scan that skips packed reads the file.',
+                     'Column packed (ZSTD) is outside the scope; id, big, value and note '
+                     '(optional, Snappy) are inside it, so a scan that skips packed reads the file.',
                      mixed, {'compression': {'id': 'NONE', 'big': 'NONE', 'value': 'NONE',
-                                             'note': 'NONE', 'packed': 'SNAPPY'}}))
+                                             'note': 'SNAPPY', 'packed': 'ZSTD'}}))
     for name, dtype, values in [
         ('byte_array', pa.binary(), [b'', b'hello']),
         ('nested_list', pa.list_(pa.int32()), [[1, 2], []]),
@@ -52,12 +53,12 @@ def generate_variants(output, settings):
         actual = file.read(use_threads=False)
         if actual.to_pydict() != table.to_pydict():
             raise ValueError(f'{name}: unsupported fixture must roundtrip as valid Parquet')
-        if name == 'snappy' and file.metadata.row_group(0).column(0).compression != 'SNAPPY':
-            raise ValueError('Snappy fixture was not compressed')
+        if name == 'zstd' and file.metadata.row_group(0).column(0).compression != 'ZSTD':
+            raise ValueError('ZSTD fixture was not compressed')
         if name == 'mixed':
             rg = file.metadata.row_group(0)
             codecs = [rg.column(c).compression for c in range(rg.num_columns)]
-            if codecs != ['UNCOMPRESSED'] * 4 + ['SNAPPY']:
+            if codecs != ['UNCOMPRESSED'] * 3 + ['SNAPPY', 'ZSTD']:
                 raise ValueError(f'mixed fixture has codecs {codecs}')
             if [file.schema.column(c).max_definition_level for c in range(5)] != [0, 0, 0, 1, 0]:
                 raise ValueError('mixed fixture: only note may be optional')

@@ -437,7 +437,7 @@ fn collects_optional(files: &Files) -> void {
 fn refuses(files: &Files) -> void {
   let mut a = open(files, "fixtures/generated/unsupported/mixed.parquet");
   a.select(names1("packed"));
-  refuses_like_plan(&mut a, "collect of a Snappy column");
+  refuses_like_plan(&mut a, "collect of a ZSTD column");
 
   let mut b = open(files, "fixtures/generated/edges.parquet");
   b.filter(compare(text("id"), CompareOp::Gt, float32(1.0f32)));

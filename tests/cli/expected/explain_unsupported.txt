@@ -1,4 +1,4 @@
-$ vinyl explain fixtures/generated/unsupported/snappy.parquet
+$ vinyl explain fixtures/generated/unsupported/zstd.parquet
 engine: cpu
-unsupported: SNAPPY compression needs milestone 3 (byte 178)
+unsupported: ZSTD compression is not supported yet (alpha step A5b) (byte 192)
 -- exit 0

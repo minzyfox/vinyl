@@ -57,7 +57,16 @@ TYPES_QUERIES = {
 }
 
 
-def generate_types(output):
+def check_codec(name, groups, settings):
+    """Every chunk is SNAPPY when `settings` ask for it (alpha step A5), and none otherwise."""
+    want = 'SNAPPY' if settings['compression'] == 'SNAPPY' else None
+    for columns in groups:
+        for col in columns:
+            if col.get('codec') != want:
+                raise ValueError(f'{name}: column {col["name"]} has codec {col.get("codec")}, not {want}')
+
+
+def generate_types(output, name='types', settings=TYPES_SETTINGS):
     n = TYPES_ROWS
     longs = [LONGS[i % len(LONGS)] for i in range(n)]
     floats = [FLOAT_BITS[i % len(FLOAT_BITS)] for i in range(n)]
@@ -70,31 +79,32 @@ def generate_types(output):
         pa.Array.from_buffers(pa.float32(), n, [None, pa.py_buffer(f_raw)]),
         pa.Array.from_buffers(pa.float64(), n, [None, pa.py_buffer(d_raw)]),
         pa.array(flags, type=pa.bool_())], schema=TYPES_SCHEMA)
-    path = output / 'types.parquet'
-    pq.write_table(table, path, row_group_size=257, **TYPES_SETTINGS)
+    path = output / f'{name}.parquet'
+    pq.write_table(table, path, row_group_size=257, **settings)
     file = pq.ParquetFile(path)
     actual = file.read(use_threads=False)
     if (column_values(actual['id']) != list(range(n)) or column_values(actual['big']) != longs
             or column_values(actual['value']) != [f'{b:08x}' for b in floats]
             or column_values(actual['real']) != [f'{b:016x}' for b in doubles]
             or column_values(actual['flag']) != flags):
-        raise ValueError('types: value/bit roundtrip mismatch')
+        raise ValueError(f'{name}: value/bit roundtrip mismatch')
     if any(file.schema.column(c).max_definition_level != 0 for c in range(5)):
-        raise ValueError('types: fixture columns must be required')
+        raise ValueError(f'{name}: fixture columns must be required')
     groups = inspect_pages(path)
+    check_codec(name, groups, settings)
     for columns in groups:
         for col in columns:
             col.pop('payload')
             col.pop('values')
     flag_pages = [p['rows'] for g in groups[:3] for p in g[4]['pages']]
     if len(groups) != 4 or len(flag_pages) < 3 or all(r % 8 == 0 for r in flag_pages):
-        raise ValueError('types: BOOLEAN pages must not all hold a multiple of 8 values')
-    queries = {name: dump_reference(path, projection, filter=flt)
-               for name, (projection, flt) in TYPES_QUERIES.items()}
-    reference = output / 'types.reference.json'
+        raise ValueError(f'{name}: BOOLEAN pages must not all hold a multiple of 8 values')
+    queries = {q: dump_reference(path, projection, filter=flt)
+               for q, (projection, flt) in TYPES_QUERIES.items()}
+    reference = output / f'{name}.reference.json'
     write_json(reference, queries)
     return {'file': path.name, 'rows': n, 'classification': 'initial_scope',
-            'reference': reference.name, 'writer_settings': TYPES_SETTINGS,
+            'reference': reference.name, 'writer_settings': settings,
             'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
             'reference_sha256': hashlib.sha256(reference.read_bytes()).hexdigest(),
             'row_groups': groups}
@@ -150,7 +160,7 @@ def bits_array(dtype, width, code, bits):
     return pa.Array.from_buffers(dtype, len(bits), [validity, pa.py_buffer(raw)], null_count=nulls)
 
 
-def generate_nullable(output):
+def generate_nullable(output, name='nullable', settings=TYPES_SETTINGS):
     n = NULLABLE_ROWS
     note, big, value, real, flag = nullable_values(n)
     table = pa.Table.from_arrays([
@@ -158,8 +168,8 @@ def generate_nullable(output):
         pa.array(big, type=pa.int64()), bits_array(pa.float32(), 4, '<I', value),
         bits_array(pa.float64(), 8, '<Q', real), pa.array(flag, type=pa.bool_()),
         pa.array([None] * n, type=pa.int32())], schema=NULLABLE_SCHEMA)
-    path = output / 'nullable.parquet'
-    pq.write_table(table, path, row_group_size=257, **TYPES_SETTINGS)
+    path = output / f'{name}.parquet'
+    pq.write_table(table, path, row_group_size=257, **settings)
     file = pq.ParquetFile(path)
     actual = file.read(use_threads=False)
     if (column_values(actual['id']) != list(range(n)) or column_values(actual['note']) != note
@@ -168,11 +178,12 @@ def generate_nullable(output):
             or column_values(actual['real']) != [f'{b:016x}' for b in real]
             or column_values(actual['flag']) != flag
             or column_values(actual['gone']) != [None] * n):
-        raise ValueError('nullable: value/bit roundtrip mismatch')
+        raise ValueError(f'{name}: value/bit roundtrip mismatch')
     levels = [file.schema.column(c).max_definition_level for c in range(7)]
     if levels != [0, 1, 1, 1, 1, 1, 1]:
-        raise ValueError(f'nullable: definition levels {levels}, not id required and the rest optional')
+        raise ValueError(f'{name}: definition levels {levels}, not id required and the rest optional')
     groups = inspect_pages(path)
+    check_codec(name, groups, settings)
     # inspect_pages checked each page's size against the values its levels count; check the
     # counts against pyarrow's nulls too.
     for g, columns in enumerate(groups):
@@ -184,13 +195,13 @@ def generate_nullable(output):
             chunk = actual.column(c).slice(g * 257, file.metadata.row_group(g).num_rows)
             present = sum(p['present'] for p in col['pages'])
             if present != len(chunk) - chunk.null_count:
-                raise ValueError(f'nullable: group {g} column {c} levels count {present} values')
-    queries = {name: dump_reference(path, projection, filter=flt)
-               for name, (projection, flt) in NULLABLE_QUERIES.items()}
-    reference = output / 'nullable.reference.json'
+                raise ValueError(f'{name}: group {g} column {c} levels count {present} values')
+    queries = {q: dump_reference(path, projection, filter=flt)
+               for q, (projection, flt) in NULLABLE_QUERIES.items()}
+    reference = output / f'{name}.reference.json'
     write_json(reference, queries)
     return {'file': path.name, 'rows': n, 'classification': 'initial_scope',
-            'reference': reference.name, 'writer_settings': TYPES_SETTINGS,
+            'reference': reference.name, 'writer_settings': settings,
             'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
             'reference_sha256': hashlib.sha256(reference.read_bytes()).hexdigest(),
             'row_groups': groups}
@@ -215,6 +226,8 @@ def generate_nullable(output):
 DICTIONARY_SETTINGS = dict(TYPES_SETTINGS, version='2.6', use_dictionary=True, column_encoding=None,
                            dictionary_pagesize_limit=256)
 DICTIONARY_V1_SETTINGS = dict(DICTIONARY_SETTINGS, version='1.0')
+SNAPPY_TYPES_SETTINGS = dict(TYPES_SETTINGS, compression='SNAPPY')
+SNAPPY_DICTIONARY_SETTINGS = dict(DICTIONARY_SETTINGS, compression='SNAPPY')
 DICTIONARY_SCHEMA = pa.schema([pa.field('id', pa.int32(), nullable=False),
                                pa.field('small', pa.int32(), nullable=False),
                                pa.field('big', pa.int64()),
@@ -272,6 +285,7 @@ def generate_dictionary(output, name, settings, data_encoding):
             or column_values(actual['gone']) != [None] * n or column_values(actual['wide']) != wide):
         raise ValueError(f'{name}: value/bit roundtrip mismatch')
     groups = inspect_pages(path)
+    check_codec(name, groups, settings)
     names = [f.name for f in DICTIONARY_SCHEMA]
     # inspect_pages decoded every page with a reader of its own, dictionary indexes included;
     # check its values against pyarrow's, chunk by chunk, and the encodings against the plan above.
@@ -351,6 +365,12 @@ def generate(output):
     manifest['fixtures'].append(generate_nullable(output))
     manifest['fixtures'].append(generate_dictionary(output, 'dictionary', DICTIONARY_SETTINGS, 'RLE_DICTIONARY'))
     manifest['fixtures'].append(generate_dictionary(output, 'dictionary_v1', DICTIONARY_V1_SETTINGS, 'PLAIN_DICTIONARY'))
+    # The same tables with Snappy, pyarrow's default codec (alpha step A5). inspect_pages
+    # decompresses each page with pyarrow's codec and checks it as it checks the others.
+    manifest['fixtures'].append(generate_types(output, 'types_snappy', SNAPPY_TYPES_SETTINGS))
+    manifest['fixtures'].append(generate_nullable(output, 'nullable_snappy', SNAPPY_TYPES_SETTINGS))
+    manifest['fixtures'].append(generate_dictionary(output, 'dictionary_snappy', SNAPPY_DICTIONARY_SETTINGS,
+                                                    'RLE_DICTIONARY'))
     count = generate_variants(output, SETTINGS)
     manifest['case_manifest'] = 'cases.manifest.json'
     write_json(output / 'manifest.json', manifest)

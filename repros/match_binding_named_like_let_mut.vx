@@ -1,0 +1,34 @@
+// A `match` assigned to a `let mut` whose arm binds the same name (docs/FRICTION.md, F26):
+//
+//   scripts/vxc --legacy-codegen --run repros/match_binding_named_like_let_mut.vx
+//   scripts/vxc --run repros/match_binding_named_like_let_mut.vx
+//
+// Expected: both print "7". Actual at a41e74d89a85: the flat code generator prints it; the AST
+// code generator stops with "'llvm.load' op operand #0 must be LLVM pointer type, but got
+// '!llvm.struct<"H", (i32, i32)>'" and "MLIR verification failed". Naming the binding `h` builds.
+import core::option;
+
+struct H {
+  n: i32,
+  e: i32,
+}
+
+impl Copy for H {}
+
+fn pick(o: Option<H>) -> i32 {
+  let mut d = H { n: 0, e: 0 };
+  d = match o {
+    Option<H>::Some(d) => {
+      d
+    }
+    Option<H>::None() => {
+      H { n: 1, e: 1 }
+    }
+  };
+  return d.n + d.e;
+}
+
+fn main() -> i32 {
+  println!("{}", pick(Option<H>::Some(H { n: 3, e: 4 })));
+  return 0;
+}

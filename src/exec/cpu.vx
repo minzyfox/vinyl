@@ -94,6 +94,30 @@ fn decodes_selected(decode: i32, selected: i32, rows: i64, t: i32, spans: &Vec<P
   return decode == DECODE_SELECTED;
 }
 
+// The bytes that the spans of planned column `c` in row group `g` index: the chunk's bytes in
+// the file from file offset `base`, or its decompressed pages from index 0.
+struct ChunkBytes {
+  ptr: *const u8,
+  len: i64,
+  base: u64,
+}
+
+// Where the spans of planned column `c` in row group `g` point. The pointer stays valid while
+// `file` and `work` do.
+fn chunk_bytes(work: &WorkList, file: &MappedFile, g: i32, c: i32) -> Result<ChunkBytes, ParseError> {
+  if work.is_compressed(g, c) {
+    let d = work.decompressed(g, c);
+    return Result<ChunkBytes, ParseError>::Ok(ChunkBytes {
+      ptr: d.as_mut_ptr() as *const u8, len: d.len() as i64, base: 0u64
+    });
+  }
+  let range = work.plan().row_groups.get_ref(g).chunks.get(c);
+  let p = unsafe { file.range_ptr(range.offset, range.len) }?;
+  return Result<ChunkBytes, ParseError>::Ok(ChunkBytes {
+    ptr: p, len: range.len as i64, base: range.offset
+  });
+}
+
 // The values of planned column `c` in row group `g`, one for each row, and which rows have one.
 fn decode_planned(
   work: &WorkList,
@@ -104,11 +128,11 @@ fn decode_planned(
   let plan = work.plan();
   let range = plan.row_groups.get_ref(g).chunks.get(c);
   let pc = plan.columns.get_ref(c);
-  // `file` outlives the view, which is dropped when this function returns.
-  let p = unsafe { file.range_ptr(range.offset, range.len) }?;
-  let bytes = unsafe { tensor_view_1d(p, range.len as i64) };
+  let at = chunk_bytes(work, file, g, c)?;
+  // `file` and `work` outlive the view, which is dropped when this function returns.
+  let bytes = unsafe { tensor_view_1d(at.ptr, at.len) };
   return Result<Decoded, ParseError>::Ok(
-    decode_spans(&bytes, range.offset, work.spans(g, c), range.num_values, pc.physical_type, pc.nullable)
+    decode_spans(&bytes, at.base, work.spans(g, c), range.num_values, pc.physical_type, pc.nullable)
   );
 }
 
@@ -123,11 +147,11 @@ fn decode_selected(
   let plan = work.plan();
   let range = plan.row_groups.get_ref(g).chunks.get(c);
   let pc = plan.columns.get_ref(c);
-  // `file` outlives the view, which is dropped when this function returns.
-  let p = unsafe { file.range_ptr(range.offset, range.len) }?;
-  let bytes = unsafe { tensor_view_1d(p, range.len as i64) };
+  let at = chunk_bytes(work, file, g, c)?;
+  // `file` and `work` outlive the view, which is dropped when this function returns.
+  let bytes = unsafe { tensor_view_1d(at.ptr, at.len) };
   return Result<Decoded, ParseError>::Ok(
-    decode_rows(&bytes, range.offset, work.spans(g, c), pc.physical_type, pc.nullable, sel)
+    decode_rows(&bytes, at.base, work.spans(g, c), pc.physical_type, pc.nullable, sel)
   );
 }
 
@@ -143,11 +167,11 @@ fn decode_filter(
   let plan = work.plan();
   let range = plan.row_groups.get_ref(g).chunks.get(c);
   let pc = plan.columns.get_ref(c);
-  // `file` outlives the view, which is dropped when this function returns.
-  let p = unsafe { file.range_ptr(range.offset, range.len) }?;
-  let bytes = unsafe { tensor_view_1d(p, range.len as i64) };
+  let at = chunk_bytes(work, file, g, c)?;
+  // `file` and `work` outlive the view, which is dropped when this function returns.
+  let bytes = unsafe { tensor_view_1d(at.ptr, at.len) };
   return Result<Decoded, ParseError>::Ok(
-    decode_indexed(&bytes, range.offset, work.spans(g, c), range.num_values, pc.physical_type, pc.nullable, output)
+    decode_indexed(&bytes, at.base, work.spans(g, c), range.num_values, pc.physical_type, pc.nullable, output)
   );
 }
 
@@ -960,6 +984,8 @@ impl Executor for CpuExecutor {
   //   at most twice the chunk's bytes, as a dictionary entry takes as many bytes decoded as in
   //   the file and its table byte at most as many, or 16 times for a BOOLEAN dictionary, whose
   //   entries are bits in the file. So the largest of these sums over the run's chunks.
+  // - the decompressed pages of every compressed chunk of the run, which the work list holds
+  //   for the whole run: each one's total_uncompressed_size, which the page walk enforces.
   fn cost(self: &CpuExecutor, plan: &ScanPlan, g0: i32, g1: i32) -> u64 {
     let r = plan.run_rows(g0, g1) as u64;
     let mut bytes: u64 = 0u64;
@@ -982,6 +1008,15 @@ impl Executor for CpuExecutor {
       Option<Predicate>::None() => {}
     }
     let mut largest: u64 = 0u64;
+    k = 0;
+    while k < plan.columns.len() {
+      let mut g = g0;
+      while g < g1 {
+        bytes += plan.row_groups.get_ref(g).chunks.get(k).uncompressed;
+        g += 1;
+      }
+      k += 1;
+    }
     k = 0;
     while k < plan.columns.len() {
       let pc = plan.columns.get_ref(k);

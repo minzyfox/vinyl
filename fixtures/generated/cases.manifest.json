@@ -4,20 +4,20 @@
       "classification": "unsupported",
       "expected": {
         "category": "unsupported",
-        "reason": "Snappy requires milestone 3.",
-        "reason_code": "compression_snappy"
+        "reason": "ZSTD requires alpha step A5b.",
+        "reason_code": "compression_zstd"
       },
-      "file": "unsupported/snappy.parquet",
-      "reference": "unsupported/snappy.reference.json",
+      "file": "unsupported/zstd.parquet",
+      "reference": "unsupported/zstd.reference.json",
       "reference_sha256": "7e02e94e3cfe298dc34c783328d545c96c229fe03faaedb5127484aa04ba31fb",
-      "sha256": "c7b570da63e918d3c0d169e4e3b01ae3b9e8c9114d8582e95bb3dd40cbda324c",
+      "sha256": "4b40c69b8348858c0f69855478fce0bb48b627f0d839f05882bc2bfa37b12a4c",
       "validation": {
         "pyarrow_read": "accepted",
         "values_match_source": true
       },
       "writer_settings": {
         "column_encoding": "PLAIN",
-        "compression": "SNAPPY",
+        "compression": "ZSTD",
         "data_page_size": 128,
         "data_page_version": "1.0",
         "store_schema": false,
@@ -64,13 +64,13 @@
       "classification": "unsupported",
       "expected": {
         "category": "unsupported",
-        "reason": "Column packed (Snappy) is outside the scope; id, big, value and note (optional) are inside it, so a scan that skips packed reads the file.",
+        "reason": "Column packed (ZSTD) is outside the scope; id, big, value and note (optional, Snappy) are inside it, so a scan that skips packed reads the file.",
         "reason_code": "mixed_columns"
       },
       "file": "unsupported/mixed.parquet",
       "reference": "unsupported/mixed.reference.json",
       "reference_sha256": "14770087c4cf33afec9869e6d62d1d1f915278a25b8da61790ee57584c7924a7",
-      "sha256": "e2521296edad210ca6cccf27675a35db362f6bf787d2db3bc72eb02689bf8b41",
+      "sha256": "eb284b20bb4111e830ef82ac717cff0b70868f05c96657265756235e0a32baa1",
       "validation": {
         "pyarrow_read": "accepted",
         "values_match_source": true
@@ -80,8 +80,8 @@
         "compression": {
           "big": "NONE",
           "id": "NONE",
-          "note": "NONE",
-          "packed": "SNAPPY",
+          "note": "SNAPPY",
+          "packed": "ZSTD",
           "value": "NONE"
         },
         "data_page_size": 128,

@@ -35,6 +35,7 @@ import vinyl::file::support;
 import vinyl::values::plain;
 import vinyl::values::hybrid;
 import vinyl::zeroed;
+import vinyl::codec::snappy;
 
 // The most values that one chunk may hold: a `Vec` has `i32` lengths (docs/FRICTION.md, F3).
 const DECODE_MAX_VALUES: u64 = 0x7FFF_FFFF;
@@ -138,13 +139,18 @@ fn starts_with_dictionary(chunk: ByteReader) -> bool {
   }
 }
 
-/// Walk the pages of a column chunk of `num_values` rows of physical type `t`, optional when
-/// `nullable` (maximum definition level 1), and check each one. `chunk` holds the chunk's bytes,
-/// from its first page header to its end, at their file offsets. `column` is the file column, for
-/// errors. Returns one span for each data page, in order; a dictionary page, which may only come
-/// first, gives no span of its own, but each later span records where it is. Decodes no value;
-/// reads the levels of an optional column to count its values, and the indexes of a
-/// dictionary-encoded page to check each against the dictionary's size.
+/// The pages of a column chunk, checked, and the decompressed bytes of a compressed chunk.
+pub struct ChunkPages {
+  // One span for each data page, in order.
+  spans: Vec<PageSpan>,
+  // True when the chunk's codec is not UNCOMPRESSED. Its pages are then decompressed into
+  // `decompressed`, back to back, and the spans' offsets index that buffer (base 0) rather than
+  // the file. Errors still report file offsets.
+  compressed: bool,
+  decompressed: Vec<u8>,
+}
+
+/// `walk_pages` of a chunk whose codec is UNCOMPRESSED: its spans hold file offsets.
 pub fn pages_of(
   chunk: ByteReader,
   num_values: i64,
@@ -152,29 +158,199 @@ pub fn pages_of(
   nullable: bool,
   column: i32
 ) -> Result<Vec<PageSpan>, ParseError> {
+  let p = walk_pages(chunk, num_values, t, nullable, CODEC_UNCOMPRESSED, 0u64, column)?;
+  return Result<Vec<PageSpan>, ParseError>::Ok(p.spans);
+}
+
+// Decompress the page `block`, of codec `codec`, which holds `size` bytes, and append them to
+// `out`. `check_column` admitted the codec.
+fn decompress_page(codec: i32, block: ByteReader, size: u64, out: &mut Vec<u8>) -> Result<u64, ParseError> {
+  assert(codec == CODEC_SNAPPY, "decompress_page: the plan admitted another codec");
+  return snappy_decompress(block, size, out);
+}
+
+// The 4 little-endian bytes at `bytes[i]`. The caller has checked that they lie inside it.
+fn u32_le_at(bytes: &Tensor<u8, [?]>, i: i64) -> u32 {
+  return (bytes[i] as u32) | ((bytes[i + 1i64] as u32) << 8u32) | ((bytes[i + 2i64] as u32) << 16u32) |
+    ((bytes[i + 3i64] as u32) << 24u32);
+}
+
+// What a data page's header says about its body, which `check_body` reads.
+struct PageBody {
+  // The file offset of the page header, for errors about the page as a whole.
+  header_at: u64,
+  // The rows of the page, and its first row in the chunk.
+  num_values: i32,
+  first_value: u64,
+  indexed: bool,
+  dict_offset: u64,
+  dict_values: i32,
+}
+
+impl Copy for PageBody {}
+
+// Check the body of one data page, `bytes[at - base .. at - base + size)`, and give its span.
+// `at` is in the coordinates of the span's offsets: a file offset, or an index in the chunk's
+// decompressed bytes with `base` 0.
+fn check_body(
+  bytes: &Tensor<u8, [?]>,
+  base: u64,
+  at: u64,
+  size: u64,
+  b: PageBody,
+  t: i32,
+  nullable: bool,
+  column: i32,
+  page: i32
+) -> Result<PageSpan, ParseError> {
+  let n = b.num_values;
+  if !nullable && !b.indexed && size != plain_bytes(t, n as u64) {
+    return Result<PageSpan, ParseError>::Err(
+      page_error(ErrorKind::Malformed, b.header_at, "a page's size is not the size of its values", column, page)
+    );
+  }
+  let mut none = Vec<u8>::new();
+  let mut no_indices = Vec<i32>::new();
+  let mut levels_offset = at;
+  let mut levels_len: u64 = 0u64;
+  let mut values_at = at;
+  let mut present = n;
+  // An optional page of no rows may have no bytes at all, not even the levels' length.
+  if nullable && (n > 0 || size > 0u64) {
+    if size < 4u64 {
+      return Result<PageSpan, ParseError>::Err(page_error(ErrorKind::Truncated, at,
+        "a page is shorter than the length of its definition levels", column, page));
+    }
+    levels_len = u32_le_at(bytes, (at - base) as i64) as u64;
+    if levels_len > size - 4u64 {
+      return Result<PageSpan, ParseError>::Err(page_error(ErrorKind::BadLength, at,
+        "a page's definition levels run past the page", column, page));
+    }
+    levels_offset = at + 4u64;
+    values_at = levels_offset + levels_len;
+    let counted = read_levels(bytes, base, (levels_offset - base) as i64, levels_len as i64, n as i64, 1u32,
+      false, &mut none, 0);
+    present = match counted {
+      Result<i64, ParseError>::Ok(p) => {
+        p as i32
+      }
+      Result<i64, ParseError>::Err(e) => {
+        return Result<PageSpan, ParseError>::Err(in_page(e, column, page));
+      }
+    };
+    if !b.indexed && size - 4u64 - levels_len != plain_bytes(t, present as u64) {
+      return Result<PageSpan, ParseError>::Err(
+        page_error(ErrorKind::Malformed, b.header_at, "a page's size is not the size of its values", column, page)
+      );
+    }
+  }
+  let mut values_offset = values_at;
+  let mut values_len = plain_bytes(t, present as u64);
+  let mut width: u32 = 0u32;
+  if b.indexed {
+    // A byte of bit width, then the hybrid stream of `present` indexes, to the page's end. A
+    // page whose rows are all null may leave out both.
+    let room = size - (values_at - at);
+    if room == 0u64 {
+      if present > 0 {
+        return Result<PageSpan, ParseError>::Err(page_error(ErrorKind::Truncated, values_at,
+          "a dictionary-encoded page has no bit width for its indexes", column, page));
+      }
+      values_len = 0u64;
+    } else {
+      width = bytes[(values_at - base) as i64] as u32;
+      if width > 32u32 {
+        return Result<PageSpan, ParseError>::Err(page_error(ErrorKind::Malformed, values_at,
+          "a dictionary index has a bit width above 32", column, page));
+      }
+      values_offset = values_at + 1u64;
+      values_len = room - 1u64;
+      let checked = read_indices(bytes, base, (values_offset - base) as i64, values_len as i64, present as i64,
+        width, i64::from(b.dict_values), false, &mut no_indices, 0);
+      match checked {
+        Result<i64, ParseError>::Ok(_n) => {}
+        Result<i64, ParseError>::Err(e) => {
+          return Result<PageSpan, ParseError>::Err(in_page(e, column, page));
+        }
+      }
+    }
+  }
+  return Result<PageSpan, ParseError>::Ok(PageSpan {
+    body_offset: values_offset,
+    byte_len: values_len,
+    num_values: n,
+    first_value: b.first_value as i32,
+    levels_offset: levels_offset,
+    levels_len: levels_len,
+    present: present,
+    encoding: if b.indexed {
+      ENCODING_RLE_DICTIONARY
+    } else {
+      ENCODING_PLAIN
+    },
+    index_width: width,
+    dict_offset: b.dict_offset,
+    dict_values: b.dict_values
+  });
+}
+
+// `e`, moved to file offset `at`: an error found in decompressed bytes, which have no file
+// offset of their own, is reported at the page's compressed bytes.
+fn at_offset(e: ParseError, at: u64) -> ParseError {
+  let mut e = e;
+  e.offset = at;
+  return e;
+}
+
+/// Walk the pages of a column chunk of `num_values` rows of physical type `t`, optional when
+/// `nullable` (maximum definition level 1), stored with codec `codec`, and check each one.
+/// `limit` is a compressed chunk's total_uncompressed_size, which its decompressed pages may not
+/// pass.
+/// `chunk` holds the chunk's bytes, from its first page header to its end, at their file
+/// offsets. `column` is the file column, for errors. Gives one span for each data page, in
+/// order; a dictionary page, which may only come first, gives no span of its own, but each
+/// later span records where it is. Decodes no value; reads the levels of an optional column to
+/// count its values, and the indexes of a dictionary-encoded page to check each against the
+/// dictionary's size.
+///
+/// A compressed page is decompressed first, into the chunk's buffer. Before anything is
+/// allocated, its header's uncompressed size must be one that its compressed bytes can hold
+/// (`snappy_fits`), and the chunk's decompressed bytes must stay within `limit` and below 2^31.
+/// So a batch can count a chunk's decompressed bytes from its metadata. The checks of its
+/// body then read the buffer. An error in a page's decompressed bytes is reported at the file
+/// offset of its compressed bytes, with the column and page.
+pub fn walk_pages(
+  chunk: ByteReader,
+  num_values: i64,
+  t: i32,
+  nullable: bool,
+  codec: i32,
+  limit: u64,
+  column: i32
+) -> Result<ChunkPages, ParseError> {
   let start = chunk.file_offset();
+  let compressed = codec != CODEC_UNCOMPRESSED;
   if num_values < 0 {
-    return Result<Vec<PageSpan>, ParseError>::Err(in_column(
+    return Result<ChunkPages, ParseError>::Err(in_column(
       parse_error(ErrorKind::BadLength, start, "a column chunk has a negative num_values"), column));
   }
   let total = num_values as u64;
   if total > DECODE_MAX_VALUES {
-    return Result<Vec<PageSpan>, ParseError>::Err(in_column(
+    return Result<ChunkPages, ParseError>::Err(in_column(
       parse_error(ErrorKind::Unsupported, start, "a column chunk of 2^31 values or more"), column));
   }
   // A required chunk of PLAIN values holds a value for each row. An optional one may hold fewer,
-  // and dictionary indexes take fewer bytes than the values.
-  if !nullable && !starts_with_dictionary(chunk) && plain_bytes(t, total) > chunk.remaining() {
-    return Result<Vec<PageSpan>, ParseError>::Err(in_column(
+  // dictionary indexes take fewer bytes than the values, and compressed pages fewer still.
+  if !compressed && !nullable && !starts_with_dictionary(chunk) && plain_bytes(t, total) > chunk.remaining() {
+    return Result<ChunkPages, ParseError>::Err(in_column(
       parse_error(ErrorKind::BadLength, start, "a column chunk is shorter than its values"), column));
   }
   // `chunk` keeps its bytes valid while this function runs, and nothing writes them. The levels
-  // and indexes are read through this view.
+  // and indexes of an uncompressed page are read through this view.
   let view = unsafe {
     tensor_view_1d(chunk.as_ptr(), chunk.remaining() as i64)
   };
-  let mut none = Vec<u8>::new();
-  let mut no_indices = Vec<i32>::new();
+  let mut buffer = Vec<u8>::new();
   let mut spans = Vec<PageSpan>::new();
   let mut r = chunk;
   let mut filled: u64 = 0;
@@ -190,29 +366,54 @@ pub fn pages_of(
         h
       }
       Result<PageHeader, ParseError>::Err(e) => {
-        return Result<Vec<PageSpan>, ParseError>::Err(in_page(e, column, page));
+        return Result<ChunkPages, ParseError>::Err(in_page(e, column, page));
       }
     };
     match check_page(&h, at) {
       Result<u32, ParseError>::Ok(_n) => {}
       Result<u32, ParseError>::Err(e) => {
-        return Result<Vec<PageSpan>, ParseError>::Err(in_page(e, column, page));
+        return Result<ChunkPages, ParseError>::Err(in_page(e, column, page));
       }
     }
     if h.compressed_page_size < 0 {
-      return Result<Vec<PageSpan>, ParseError>::Err(
+      return Result<ChunkPages, ParseError>::Err(
         page_error(ErrorKind::BadLength, at, "a page has a negative compressed_page_size", column, page)
       );
     }
-    if h.compressed_page_size != h.uncompressed_page_size {
-      return Result<Vec<PageSpan>, ParseError>::Err(
+    if h.uncompressed_page_size < 0 {
+      return Result<ChunkPages, ParseError>::Err(
+        page_error(ErrorKind::BadLength, at, "a page has a negative uncompressed_page_size", column, page)
+      );
+    }
+    if !compressed && h.compressed_page_size != h.uncompressed_page_size {
+      return Result<ChunkPages, ParseError>::Err(
         page_error(ErrorKind::Malformed, at, "an uncompressed page has two different sizes", column, page)
       );
     }
     let size = h.compressed_page_size as u64;
+    let body_size = h.uncompressed_page_size as u64;
+    if compressed && !snappy_fits(size, body_size) {
+      return Result<ChunkPages, ParseError>::Err(page_error(ErrorKind::BadLength, at,
+        "a page's uncompressed size is more than its compressed bytes can hold", column, page));
+    }
+    if compressed && (buffer.len() as u64) + body_size > limit {
+      return Result<ChunkPages, ParseError>::Err(page_error(ErrorKind::BadLength, at,
+        "a column chunk's pages decompress to more than its total_uncompressed_size", column, page));
+    }
+    if compressed && (buffer.len() as u64) + body_size > DECODE_MAX_VALUES {
+      return Result<ChunkPages, ParseError>::Err(page_error(ErrorKind::Unsupported, at,
+        "a column chunk of 2^31 decompressed bytes or more", column, page));
+    }
+    // Every check of the header that needs no body comes before the body is read. A data page's
+    // row count and encoding are kept as numbers, not as a `let mut` header assigned from the
+    // `match` below, whose binding of the same name fails MLIR verification on the AST code
+    // generator (docs/FRICTION.md, F26).
+    let mut rows: i32 = 0;
+    let mut encoding: i32 = ENCODING_PLAIN;
+    let mut dict_count: i32 = 0;
     if h.page_type == PAGE_DICTIONARY {
       if page != 0 {
-        return Result<Vec<PageSpan>, ParseError>::Err(
+        return Result<ChunkPages, ParseError>::Err(
           page_error(ErrorKind::Malformed, at, "a dictionary page is not the first page of its column chunk", column, page)
         );
       }
@@ -221,179 +422,116 @@ pub fn pages_of(
           dh
         }
         Option<DictionaryPageHeader>::None() => {
-          return Result<Vec<PageSpan>, ParseError>::Err(
+          return Result<ChunkPages, ParseError>::Err(
             page_error(ErrorKind::Malformed, at, "a dictionary page has no dictionary_page_header", column, page)
           );
         }
       };
       if dh.encoding != ENCODING_PLAIN && dh.encoding != ENCODING_PLAIN_DICTIONARY {
-        return Result<Vec<PageSpan>, ParseError>::Err(page_error(ErrorKind::Unsupported, at,
+        return Result<ChunkPages, ParseError>::Err(page_error(ErrorKind::Unsupported, at,
           "a dictionary page in an encoding other than PLAIN is not supported", column, page));
       }
       if dh.num_values < 0 {
-        return Result<Vec<PageSpan>, ParseError>::Err(
+        return Result<ChunkPages, ParseError>::Err(
           page_error(ErrorKind::Malformed, at, "a dictionary page has a negative num_values", column, page)
         );
       }
-      if size != plain_bytes(t, dh.num_values as u64) {
-        return Result<Vec<PageSpan>, ParseError>::Err(
+      if body_size != plain_bytes(t, dh.num_values as u64) {
+        return Result<ChunkPages, ParseError>::Err(
           page_error(ErrorKind::Malformed, at, "a dictionary page's size is not the size of its values", column, page)
         );
       }
-      let mut skipped_dict: u32 = 0u32;
-      r.skip_status(h.header_len, &mut skipped_dict);
-      if size > r.remaining() {
-        return Result<Vec<PageSpan>, ParseError>::Err(
-          page_error(ErrorKind::Truncated, r.file_offset(), "a page runs past the end of its column chunk", column, page)
+      dict_count = dh.num_values;
+    } else {
+      let d = match h.data_page_header {
+        Option<DataPageHeader>::Some(d) => {
+          d
+        }
+        Option<DataPageHeader>::None() => {
+          return Result<ChunkPages, ParseError>::Err(
+            page_error(ErrorKind::Malformed, at, "a data page has no data_page_header", column, page)
+          );
+        }
+      };
+      if d.num_values < 0 || (d.num_values as u64) > total - filled {
+        return Result<ChunkPages, ParseError>::Err(
+          page_error(ErrorKind::Malformed, at, "a page holds more values than its column chunk", column, page)
         );
       }
-      dict_offset = r.file_offset();
-      dict_values = dh.num_values;
-      let _dict = r.take_or_empty(size);
-      page += 1;
-      continue;
-    }
-    let d = match h.data_page_header {
-      Option<DataPageHeader>::Some(d) => {
-        d
-      }
-      Option<DataPageHeader>::None() => {
-        return Result<Vec<PageSpan>, ParseError>::Err(
-          page_error(ErrorKind::Malformed, at, "a data page has no data_page_header", column, page)
+      // `check_page` admitted PLAIN and the two names of dictionary indexes.
+      if d.encoding != ENCODING_PLAIN && dict_values < 0 {
+        return Result<ChunkPages, ParseError>::Err(
+          page_error(ErrorKind::Malformed, at, "a dictionary-encoded page has no dictionary page before it", column, page)
         );
       }
-    };
-    let n = d.num_values;
-    if n < 0 || (n as u64) > total - filled {
-      return Result<Vec<PageSpan>, ParseError>::Err(
-        page_error(ErrorKind::Malformed, at, "a page holds more values than its column chunk", column, page)
-      );
-    }
-    // `check_page` admitted PLAIN and the two names of dictionary indexes.
-    let indexed = d.encoding != ENCODING_PLAIN;
-    if indexed && dict_values < 0 {
-      return Result<Vec<PageSpan>, ParseError>::Err(
-        page_error(ErrorKind::Malformed, at, "a dictionary-encoded page has no dictionary page before it", column, page)
-      );
-    }
-    if !nullable && !indexed && size != plain_bytes(t, n as u64) {
-      return Result<Vec<PageSpan>, ParseError>::Err(
-        page_error(ErrorKind::Malformed, at, "a page's size is not the size of its values", column, page)
-      );
-    }
-    if nullable && d.definition_level_encoding != ENCODING_RLE {
-      return Result<Vec<PageSpan>, ParseError>::Err(page_error(ErrorKind::Unsupported, at,
-        "definition levels in an encoding other than RLE are not supported", column, page));
+      if nullable && d.definition_level_encoding != ENCODING_RLE {
+        return Result<ChunkPages, ParseError>::Err(page_error(ErrorKind::Unsupported, at,
+          "definition levels in an encoding other than RLE are not supported", column, page));
+      }
+      rows = d.num_values;
+      encoding = d.encoding;
     }
     // `decode_page_header` read `header_len` bytes of the copy, so `r` has them.
     let mut skipped: u32 = 0u32;
     r.skip_status(h.header_len, &mut skipped);
     if size > r.remaining() {
-      return Result<Vec<PageSpan>, ParseError>::Err(
+      return Result<ChunkPages, ParseError>::Err(
         page_error(ErrorKind::Truncated, r.file_offset(), "a page runs past the end of its column chunk", column, page)
       );
     }
-    let body_at = r.file_offset();
-    let mut levels_offset = body_at;
-    let mut levels_len: u64 = 0u64;
-    let mut values_at = body_at;
-    let mut present = n;
-    // An optional page of no rows may have no bytes at all, not even the levels' length.
-    if nullable && (n > 0 || size > 0u64) {
-      if size < 4u64 {
-        return Result<Vec<PageSpan>, ParseError>::Err(page_error(ErrorKind::Truncated, body_at,
-          "a page is shorter than the length of its definition levels", column, page));
-      }
-      let mut lr = r;
-      levels_len = match lr.read_u32_le() {
-        Result<u32, ParseError>::Ok(len) => {
-          len as u64
-        }
-        Result<u32, ParseError>::Err(e) => {
-          return Result<Vec<PageSpan>, ParseError>::Err(in_page(e, column, page));
-        }
-      };
-      if levels_len > size - 4u64 {
-        return Result<Vec<PageSpan>, ParseError>::Err(page_error(ErrorKind::BadLength, body_at,
-          "a page's definition levels run past the page", column, page));
-      }
-      levels_offset = body_at + 4u64;
-      values_at = levels_offset + levels_len;
-      let counted = read_levels(&view, start, (levels_offset - start) as i64, levels_len as i64, n as i64, 1u32,
-        false, &mut none, 0);
-      present = match counted {
-        Result<i64, ParseError>::Ok(p) => {
-          p as i32
-        }
-        Result<i64, ParseError>::Err(e) => {
-          return Result<Vec<PageSpan>, ParseError>::Err(in_page(e, column, page));
-        }
-      };
-      if !indexed && size - 4u64 - levels_len != plain_bytes(t, present as u64) {
-        return Result<Vec<PageSpan>, ParseError>::Err(
-          page_error(ErrorKind::Malformed, at, "a page's size is not the size of its values", column, page)
-        );
-      }
-    }
-    let mut values_offset = values_at;
-    let mut values_len = plain_bytes(t, present as u64);
-    let mut width: u32 = 0u32;
-    if indexed {
-      // A byte of bit width, then the hybrid stream of `present` indexes, to the page's end. A
-      // page whose rows are all null may leave out both.
-      let room = size - (values_at - body_at);
-      if room == 0u64 {
-        if present > 0 {
-          return Result<Vec<PageSpan>, ParseError>::Err(page_error(ErrorKind::Truncated, values_at,
-            "a dictionary-encoded page has no bit width for its indexes", column, page));
-        }
-        values_len = 0u64;
-      } else {
-        width = view[(values_at - start) as i64] as u32;
-        if width > 32u32 {
-          return Result<Vec<PageSpan>, ParseError>::Err(page_error(ErrorKind::Malformed, values_at,
-            "a dictionary index has a bit width above 32", column, page));
-        }
-        values_offset = values_at + 1u64;
-        values_len = room - 1u64;
-        let checked = read_indices(&view, start, (values_offset - start) as i64, values_len as i64, present as i64,
-          width, i64::from(dict_values), false, &mut no_indices, 0);
-        match checked {
-          Result<i64, ParseError>::Ok(_n) => {}
-          Result<i64, ParseError>::Err(e) => {
-            return Result<Vec<PageSpan>, ParseError>::Err(in_page(e, column, page));
-          }
+    let block_at = r.file_offset();
+    let block = r.take_or_empty(size);
+    // Where the body is, in the coordinates of the spans.
+    let mut body_at = block_at;
+    if compressed {
+      body_at = buffer.len() as u64;
+      match decompress_page(codec, block, body_size, &mut buffer) {
+        Result<u64, ParseError>::Ok(_n) => {}
+        Result<u64, ParseError>::Err(e) => {
+          return Result<ChunkPages, ParseError>::Err(in_page(e, column, page));
         }
       }
     }
-    let _pushed = spans.push(PageSpan {
-      body_offset: values_offset,
-      byte_len: values_len,
-      num_values: n,
-      first_value: filled as i32,
-      levels_offset: levels_offset,
-      levels_len: levels_len,
-      present: present,
-      encoding: if indexed {
-        ENCODING_RLE_DICTIONARY
-      } else {
-        ENCODING_PLAIN
-      },
-      index_width: width,
-      dict_offset: dict_offset,
-      dict_values: dict_values
-    });
-    let _body = r.take_or_empty(size);
-    filled += n as u64;
+    if h.page_type == PAGE_DICTIONARY {
+      dict_offset = body_at;
+      dict_values = dict_count;
+      page += 1;
+      continue;
+    }
+    let b = PageBody {
+      header_at: at, num_values: rows, first_value: filled, indexed: encoding != ENCODING_PLAIN,
+      dict_offset: dict_offset, dict_values: dict_values
+    };
+    let checked = if compressed {
+      // `buffer` is not written while this view is in use.
+      let bytes = unsafe {
+        tensor_view_1d(buffer.as_mut_ptr() as *const u8, buffer.len() as i64)
+      };
+      match check_body(&bytes, 0u64, body_at, body_size, b, t, nullable, column, page) {
+        Result<PageSpan, ParseError>::Ok(s) => {
+          Result<PageSpan, ParseError>::Ok(s)
+        }
+        Result<PageSpan, ParseError>::Err(e) => {
+          Result<PageSpan, ParseError>::Err(at_offset(e, block_at))
+        }
+      }
+    } else {
+      check_body(&view, start, body_at, body_size, b, t, nullable, column, page)
+    };
+    let span = checked?;
+    let _pushed = spans.push(span);
+    filled += rows as u64;
     page += 1;
   }
   if filled != total {
-    return Result<Vec<PageSpan>, ParseError>::Err(in_column(
+    return Result<ChunkPages, ParseError>::Err(in_column(
       parse_error(ErrorKind::Malformed, r.file_offset(), "the pages hold fewer values than their column chunk"),
       column
     ));
   }
-  return Result<Vec<PageSpan>, ParseError>::Ok(spans);
+  return Result<ChunkPages, ParseError>::Ok(ChunkPages {
+    spans: spans, compressed: compressed, decompressed: buffer
+  });
 }
 
 // The values of one column chunk, one for each row, and which rows have one.
@@ -1078,9 +1216,35 @@ fn rows_bool(
   return ColumnValues::Boolean(out);
 }
 
-/// Decode a column chunk of `num_values` rows of physical type `t`, optional when `nullable`.
-/// `chunk` holds the chunk's bytes, from its first page header to its end, at their file
-/// offsets. `column` is the file column, for errors.
+/// Decode a column chunk of `num_values` rows of physical type `t`, optional when `nullable`,
+/// stored with codec `codec` in pages that decompress to at most `limit` bytes. `chunk` holds the
+/// chunk's bytes, from its first page header to its end, at their file offsets. `column` is the
+/// file column, for errors.
+pub fn decode_compressed_chunk(
+  chunk: ByteReader,
+  num_values: i64,
+  t: i32,
+  nullable: bool,
+  codec: i32,
+  limit: u64,
+  column: i32
+) -> Result<Decoded, ParseError> {
+  let mut p = walk_pages(chunk, num_values, t, nullable, codec, limit, column)?;
+  if p.compressed {
+    // `p.decompressed` is not written while this view is in use.
+    let bytes = unsafe {
+      tensor_view_1d(p.decompressed.as_mut_ptr() as *const u8, p.decompressed.len() as i64)
+    };
+    return Result<Decoded, ParseError>::Ok(decode_spans(&bytes, 0u64, &p.spans, num_values, t, nullable));
+  }
+  // `chunk` keeps its bytes valid while this function runs, and nothing writes them.
+  let bytes = unsafe {
+    tensor_view_1d(chunk.as_ptr(), chunk.remaining() as i64)
+  };
+  return Result<Decoded, ParseError>::Ok(decode_spans(&bytes, chunk.file_offset(), &p.spans, num_values, t, nullable));
+}
+
+/// `decode_compressed_chunk` of an UNCOMPRESSED chunk.
 pub fn decode_column_chunk(
   chunk: ByteReader,
   num_values: i64,
@@ -1088,12 +1252,7 @@ pub fn decode_column_chunk(
   nullable: bool,
   column: i32
 ) -> Result<Decoded, ParseError> {
-  let spans = pages_of(chunk, num_values, t, nullable, column)?;
-  // `chunk` keeps its bytes valid while this function runs, and nothing writes them.
-  let bytes = unsafe {
-    tensor_view_1d(chunk.as_ptr(), chunk.remaining() as i64)
-  };
-  return Result<Decoded, ParseError>::Ok(decode_spans(&bytes, chunk.file_offset(), &spans, num_values, t, nullable));
+  return decode_compressed_chunk(chunk, num_values, t, nullable, CODEC_UNCOMPRESSED, 0u64, column);
 }
 
 /// The values of a required column chunk: `decode_column_chunk` without levels.

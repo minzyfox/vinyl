@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/unsupported/mixed.parquet --select note,big --filter note>0 --engine apple_gpu
+-- stderr
+error: unsupported: the Apple GPU does not read optional columns yet (byte 408)
+-- exit 1

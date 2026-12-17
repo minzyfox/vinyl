@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/dictionary_snappy.parquet --filter value>20 --select id,value,small --limit 8 --engine apple_gpu
+-- stderr
+error: unsupported: the Apple GPU does not read optional columns yet (byte 61400)
+-- exit 1
