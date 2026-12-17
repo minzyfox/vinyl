@@ -20,9 +20,12 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 
 ## Open items
 
-Rechecked at Vx `375390d4b6d8` (2026-12-11, release 0.0.7, 43 commits after `92adf25c94fe`).
-No entry is fixed: every reproducer reports what its entry says, F23 is unchanged (see its
-entry), and every linked Vx issue is still open. F18 was fixed at `92adf25c94fe`, F20 at
+Rechecked at Vx `a41e74d89a85` (2026-12-16, 132 commits after `375390d4b6d8`). F22 is fixed
+(Vx PR [#4478](https://github.com/vx-lang/Vx/pull/4478)), and Vinyl drops its workaround. F14 is
+partly addressed: a `const` is private to its file now, but two private constants of one name
+still clash. The other reproducers report what their entries say. F23 still calls its function in
+the loop, but internal linkage is faster again (see its entry). [Vx#3818](https://github.com/vx-lang/Vx/issues/3818) (F21 (a)) was closed after this
+revision; the other linked Vx issues are still open. F22 was fixed at `a41e74d89a85`, F18 at `92adf25c94fe`, F20 at
 `311a9f4d3459`, F16 at `ea0d9e8ca321`, F9 and F10 at `06d0dc17338b`, F13 at `c764af261852`, F5
 at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 
@@ -32,12 +35,11 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 | F6: Metal subnormal FLOAT comparisons | Native comparisons flush subnormal inputs on Metal; all six bit-based IEEE predicates are implemented and verified. Tracked in [#118](https://github.com/minzyfox/vinyl/issues/118). |
 | F7: File errors | Mostly addressed: `File::open`, `read`, `write` and `seek_to` return `Result<_, FileError>`. Most failure categories still become `Os(code)`, and `read` always fills from the start of its buffer. `FileError` gained `InvalidInput`, so a full `match` needs a new arm. [Vx#1341](https://github.com/vx-lang/Vx/issues/1341) is closed; no open issue tracks these two gaps. Tracked in [#119](https://github.com/minzyfox/vinyl/issues/119). |
 | F8: Bounded byte slices | Partly addressed: `core::slice::Slice<T>` and `Vec::slice` give a checked, borrowing view with an `i32` length; tasks may share one, and `Slice<u8>::find_byte` exists. `&[u8]` still does not parse. A struct cannot keep a `Slice` into bytes that its own owner holds, so `ByteReader` stays. [Vx#534](https://github.com/vx-lang/Vx/issues/534). Tracked in [#120](https://github.com/minzyfox/vinyl/issues/120). |
-| F14: Private constants | A `const` is visible in every file, and `pub const` does not parse: two files cannot each have a private constant of one name (E6012). No Vx issue for constants. Tracked in [#121](https://github.com/minzyfox/vinyl/issues/121). |
+| F14: Private constants | Partly addressed: a `const` with no level is private to its file, and `pub const` and `pkg const` parse. Two files still cannot each have a private constant of one name (E6012), though two private structs of one name are fine. [Vx#5404](https://github.com/vx-lang/Vx/issues/5404). Tracked in [#121](https://github.com/minzyfox/vinyl/issues/121). |
 | F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). [Vx#4264](https://github.com/vx-lang/Vx/issues/4264). Tracked in [#122](https://github.com/minzyfox/vinyl/issues/122). |
 | F19: A kernel write at an index read from a tensor | A write in a loop of blocks at an index read from a tensor is E6032, even when the host made the indices disjoint. So no threadgroup per page and no scatter: each lane writes at `g * n + l` and finds its work by a search (ENGINES.md, R9). [Vx#3450](https://github.com/vx-lang/Vx/issues/3450). Tracked in [#123](https://github.com/minzyfox/vinyl/issues/123). |
-| F21: Contracts: struct invariants and a search loop | A struct's value `invariant` is accepted but not enforced ([Vx#3818](https://github.com/vx-lang/Vx/issues/3818) plans it). The prover does not prove the bounds invariant of a binary-search-shaped loop, even with a step of 1. The same with the Vx solver, now the default, and with z3. Vinyl puts no contract on either (ENGINES.md, R10). Tracked in [#124](https://github.com/minzyfox/vinyl/issues/124). |
-| F22: A `match` on an enum from a `Vec` element | `match v.get_ref(i).role { .. }`, also through a local copy, is declined by the flat code generator, and the program falls back to the AST code generator. Worked around by passing the value to a function that matches its parameter. No Vx issue yet. Tracked in [#125](https://github.com/minzyfox/vinyl/issues/125). |
-| F23: A `pub` function of an executable keeps external linkage | Every function but `main` is `hidden`, so LLVM does not inline a large one with several callers, and keeps a copy of each one it inlined everywhere. At `06d0dc17338b`, `f32_bits_matches` in the CPU filter's loop cost 1.6 times what it costs with internal linkage, which matched Rust. At `ea0d9e8ca321` and `311a9f4d3459` internal linkage no longer inlines it, and is the slower of the two (399 ms against 303 at `311a9f4d3459`); not traced. The CPU driver no longer calls it there. [Vx#4571](https://github.com/vx-lang/Vx/issues/4571). Tracked in [#126](https://github.com/minzyfox/vinyl/issues/126). |
+| F21: Contracts: struct invariants and a search loop | A struct's value `invariant` is accepted but not enforced at the pinned revision; [Vx#3818](https://github.com/vx-lang/Vx/issues/3818) was closed by Vx PR [#5337](https://github.com/vx-lang/Vx/pull/5337), merged after it. The prover does not prove the bounds invariant of a binary-search-shaped loop, even with a step of 1. The same with the Vx solver, now the default, and with z3. Vinyl puts no contract on either (ENGINES.md, R10). Tracked in [#124](https://github.com/minzyfox/vinyl/issues/124). |
+| F23: A `pub` function of an executable keeps external linkage | Every function but `main` is `hidden`, so LLVM does not inline a large one with several callers, and keeps a copy of each one it inlined everywhere. At `06d0dc17338b`, `f32_bits_matches` in the CPU filter's loop cost 1.6 times what it costs with internal linkage, which matched Rust. At `ea0d9e8ca321` and `311a9f4d3459` internal linkage no longer inlines it, and is the slower of the two (399 ms against 303 at `311a9f4d3459`); not traced. At `a41e74d89a85` internal linkage is faster again: 213 ms against 302, and 47 against 131 for the `flat` way. The CPU driver no longer calls it there. [Vx#4571](https://github.com/vx-lang/Vx/issues/4571). Tracked in [#126](https://github.com/minzyfox/vinyl/issues/126). |
 | F24: An `if` as the extent of a generic tensor | In a function generic over a tensor's element type, an `if` expression as the extent fails MLIR verification on the AST code generator; the flat code generator builds it. Worked around with the extent in a `let` first (`room` in src/exec/cpu.vx). [Vx#4963](https://github.com/vx-lang/Vx/issues/4963). Tracked in [#129](https://github.com/minzyfox/vinyl/issues/129). |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices
@@ -238,7 +240,7 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   without closing it. [PR #1709](https://github.com/vx-lang/Vx/pull/1709) (fat slice references)
   is still a draft.
 
-### F14. A `const` cannot be private to its file
+### F14. Partly addressed: two files cannot each have a private `const` of one name
 
 - **Revision:** `c1c1398dd8ad`, found while writing `src/file/metadata.vx`; rechecked unchanged at
   `b7c41ef05dfb`, `8b955de6e2e5`, `76d91b803741`, `d0d9d25d5c98` and `06d0dc17338b` (E6012 on both
@@ -256,15 +258,26 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   generators. `pub const` does not parse ("Expected 'fn' after 'pub', 'pkg' or 'extern'"). So
   every `const` is visible in every file of the program, and no two files may use one name.
   The corpus walker's own `FOOTER_SIGNATURE` clashed with the one in `src/file/metadata.vx`.
+- **Rechecked at `a41e74d89a85`:** partly addressed by Vx PR
+  [#5349](https://github.com/vx-lang/Vx/pull/5349) (step 7 of Vx's `docs/lang/visibility.md`).
+  A struct, an enum, a trait and a constant with no level are now private to their file, and
+  `pub const` and `pkg const` parse. The reproducer is still E6012, now with E5005 on a file's
+  use of its own `LIMIT` ("`LIMIT` is private to `b.vx`"): the name resolves to the other file's
+  constant. Two files that each declare a private `struct Box` build and print `28 7`, so only
+  constants clash. Vinyl now marks `pub` each struct, enum, trait and constant that another file
+  names, and leaves the rest private.
 - **Workaround:** give each constant a name that no other file uses, and declare it in one
-  place. `src/file/support.vx` reads `TYPE_INT32` and the other enum constants of
-  `src/file/metadata.vx` with no `pub`, which works only because a `const` is global; when Vx adds
-  `pub const`, those become `pub`.
-- **Issue:** none for constants. [Vx#489](https://github.com/vx-lang/Vx/issues/489), on item
-  visibility, was closed on 2026-12-03 as done for functions (`pub` and `docs/lang/visibility.md`);
-  at `06d0dc17338b` `pub const` still does not parse and the reproducer is still E6012.
-- **Suggested change:** make a `const` private to its file unless it is `pub` or `pkg`, as
-  for functions.
+  place. Since `a41e74d89a85` a constant that another file reads is `pub const`, as
+  `TYPE_INT32` and the other enum constants of `src/file/metadata.vx` are.
+- **Issue:** [Vx#5404](https://github.com/vx-lang/Vx/issues/5404), filed 2026-12-16: "Two files
+  cannot each declare a private constant of one name (E6012)". A likely cause: `declared_names`
+  in Vx's `src/name_clashes.rs`, which renames a clashing struct, enum, trait or function, does
+  not collect constants, so a clashing constant reaches the E6012 check. Searches of the Vx issues
+  and PRs before it was filed (the E6012 message, E6012, private constants or structs of one name
+  in two files) found none. [Vx#489](https://github.com/vx-lang/Vx/issues/489), on item
+  visibility, was closed on 2026-12-03 as done for functions.
+- **Suggested change:** let each file's private `const` be its own, as for a private function
+  or struct.
 
 ### F17. A struct cannot be generic over the memory of a tensor field
 
@@ -337,8 +350,10 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 - **(a) Reproducer:** `repros/struct_value_invariant.vx`. `struct Reader { len, pos, invariant
   pos <= len }` is accepted; the literal `Reader { len: 4, pos: 9 }` and a method that moves
   `pos` past `len` both compile, and the program prints `19`. Only `invariant true`, which keeps
-  construction in the type's file, has an effect. **Issue:** [Vx#3818](https://github.com/vx-lang/Vx/issues/3818),
-  open: "type invariants: the file of a type proves its invariant (step 2)".
+  construction in the type's file, has an effect. Still `19` at `a41e74d89a85`. **Issue:** [Vx#3818](https://github.com/vx-lang/Vx/issues/3818),
+  "type invariants: the file of a type proves its invariant (step 2)", closed on 2026-12-16 by
+  Vx PR [#5337](https://github.com/vx-lang/Vx/pull/5337) (`33901c894ab1`), which is after the
+  pinned revision. Recheck at the next pin.
 - **(b) Reproducer:** `repros/search_loop_invariant.vx`. A loop that moves `lo` up to `mid` or
   `hi` down to `mid - 1`, with `mid = lo + 1` and `lo < hi` in the body, is E8009 for the
   invariant `lo >= 0 && lo <= hi && hi < pages`, which holds. With the real midpoint
@@ -351,34 +366,6 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   to the tensor's length, so the unchecked writes would not be proven in bounds anyway.
 - **Workaround:** no contract where it cannot be proven; the GPU's `page_of` is tested directly
   (`tests/gpu/page_of.vx`) instead.
-
-### F22. A `match` on an enum from a `Vec` element leaves the flat path
-
-- **Revision:** `d0d9d25d5c98`, found while writing `batches` (`ScanPlan::filter_is_output`,
-  src/scan.vx).
-- **Reproducer:** `repros/match_enum_from_vec_element.vx`:
-
-  ```sh
-  VX_FLAT_DBG=1 scripts/vxc --run repros/match_enum_from_vec_element.vx
-  ```
-
-- **Expected:** prints `2 2 1`, then `2`, on the flat path. `h.items.get_ref(0).role` is a
-  `Role`, a payload-free enum that is `Copy`, as `h.role` is.
-- **Actual:** the right output, but only after "declined direct: no flat lowering for a match
-  subject that is not a number or a bool" and "program outside the flat subset; using the AST
-  path". A `match` on `h.role`, a field of the holder, stays flat. A `match` on the element's
-  field is declined, also after `let r = h.items.get_ref(0).role;`. Passing that field to a
-  function that matches its parameter stays flat. In Vx, `lower_match` (`src/hir/flatten.rs`)
-  loads the tag of a subject read through a reference only when the subject's AST type is a
-  reference; here the AST type is `Role` and the lowered value is a pointer to the field, so the
-  subject is neither a number nor a bool.
-- **Workaround:** take the value as a parameter: `is_output_and_filter(c.role)` in src/scan.vx,
-  as `is_output` in src/exec/cpu.vx already did. `scripts/test-vx.sh` shows the fallback, which
-  is how this was found.
-- **Issue:** none found. Searches of the Vx issues for the decline message, a flat-path `match`
-  on an enum, and `get_ref` found only other shapes ([Vx#4153](https://github.com/vx-lang/Vx/issues/4153) and [Vx#2814](https://github.com/vx-lang/Vx/issues/2814), closed and open).
-- **Suggested change:** in the flat `match`, load the tag whenever the lowered subject is a
-  pointer to a payload-free enum, whatever the AST type says.
 
 ### F23. A `pub` function of an executable keeps external linkage, which blocks inlining
 
@@ -418,6 +405,11 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 - **Rechecked at `375390d4b6d8`:** unchanged: still `define hidden` (203 functions), and
   `f32_bits_matches` is still a call in the loop of both builds, its body 184 lines. Medians of 5:
   `lt` 300 ms `hidden`, 397 `internal`; `eq` 176 and 195; the range form 81 in both.
+- **Rechecked at `a41e74d89a85`:** still `define hidden` (204 functions), and `f32_bits_matches`
+  is still a call in the loop of both builds, its body 186 lines. With `internal`, `sel_bits` and
+  `check_edges` are inlined into `main` again. The comparison has turned back: medians of 5, `lt`
+  302 ms `hidden` and 213 `internal`, `eq` 175 and 136. The `flat` way, which calls no element
+  function, takes 131 ms `hidden` and 47 `internal`. The range form takes 81 ms in both. Not traced.
 - **Reproducer:** `probes/filter_select.vx`, the `bits` way: `f32_bits_matches(v, op, c)` in a
   loop over 128,000,000 values, with `op` from the command line. To see the call and the effect
   of the linkage (LLVM tools on `PATH`):
@@ -1259,3 +1251,39 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
 - **Issue:** [Vx#4396](https://github.com/vx-lang/Vx/issues/4396), still open when this was
   verified. Related to [Vx#4378](https://github.com/vx-lang/Vx/issues/4378), which has a
   different cause.
+
+### F22. Fixed: a `match` on an enum from a `Vec` element left the flat path
+
+- **Original revision:** `d0d9d25d5c98`, found while writing `batches` (`ScanPlan::filter_is_output`,
+  src/scan.vx); unchanged at `375390d4b6d8`.
+- **Verified fixed at `a41e74d89a85`:** the reproducer prints `2 2 1`, then `2`, and
+  `VX_FLAT_DBG=1` shows "emitted module via the flat path"; it prints the same on the AST code
+  generator and at `-O3`.
+- **Reproducer:** `repros/match_enum_from_vec_element.vx`:
+
+  ```sh
+  VX_FLAT_DBG=1 scripts/vxc --run repros/match_enum_from_vec_element.vx
+  ```
+
+- **Expected:** prints `2 2 1`, then `2`, on the flat path. `h.items.get_ref(0).role` is a
+  `Role`, a payload-free enum that is `Copy`, as `h.role` is.
+- **Original behavior:** the right output, but only after "declined direct: no flat lowering for a match
+  subject that is not a number or a bool" and "program outside the flat subset; using the AST
+  path". A `match` on `h.role`, a field of the holder, stays flat. A `match` on the element's
+  field is declined, also after `let r = h.items.get_ref(0).role;`. Passing that field to a
+  function that matches its parameter stays flat. In Vx, `lower_match` (`src/hir/flatten.rs`)
+  loads the tag of a subject read through a reference only when the subject's AST type is a
+  reference; here the AST type is `Role` and the lowered value is a pointer to the field, so the
+  subject is neither a number nor a bool.
+- **Former workaround (removed):** take the value as a parameter: `is_output_and_filter(c.role)`
+  in src/scan.vx and `is_gpu(o.engine)` in cli/app.vx. `ScanPlan::filter_is_output` and
+  `uses_gpu` now match the field directly, and every test stays on the flat path.
+  `scripts/test-vx.sh` shows a fallback, which is how this was found.
+- **Issue:** [Vx#4477](https://github.com/vx-lang/Vx/issues/4477), "a match on an enum field of a
+  struct falls back to the AST code generator", filed on 2026-12-02 and closed by the fix. The
+  searches when this entry was written (the decline message, a flat-path `match` on an enum,
+  `get_ref`) missed it and found only other shapes ([Vx#4153](https://github.com/vx-lang/Vx/issues/4153) and [Vx#2814](https://github.com/vx-lang/Vx/issues/2814), closed and open).
+- **Fix:** Vx PR [#4478](https://github.com/vx-lang/Vx/pull/4478) (`462ab28d5`, for
+  [Vx#4477](https://github.com/vx-lang/Vx/issues/4477)): `load_field` gives a field of an enum
+  with no payloads the type `i32`, its stored tag, as a local or a parameter of the enum has.
+

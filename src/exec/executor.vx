@@ -24,7 +24,7 @@ import vinyl::file::work;
 // (docs/FRICTION.md, F3; docs/ENGINES.md, R8). cuDF cuts its output chunks at the same limit.
 const BATCH_MAX_ROWS: i64 = 0x7FFF_FFFF;
 
-trait Executor {
+pub trait Executor {
   // A `HostBatch` for the CPU driver, a batch in device memory for a GPU driver.
   type Output;
 
@@ -58,7 +58,7 @@ pub fn collect<E: Executor>(s: &mut Scan, e: &mut E) -> Result<E::Output, ParseE
 // A failure ends the scan at the batch that meets it: every batch before it is delivered, then the
 // error, then nothing. A malformed page fails its batch, and a row group whose cost alone is above
 // the budget fails as `OverBudget`.
-struct Batches<E: Executor> {
+pub struct Batches<E: Executor> {
   exec: E,
   plan: ScanPlan,
   file: MappedFile,

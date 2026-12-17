@@ -16,7 +16,7 @@ import vinyl::file::input;
 import vinyl::scan;
 import vinyl::file::pages;
 
-struct WorkList {
+pub struct WorkList {
   plan: ScanPlan,
   // `pages[c][g]` holds the spans of planned column `c` in planned row group `g`, in page order.
   pages: Vec<Vec<Vec<PageSpan>>>,

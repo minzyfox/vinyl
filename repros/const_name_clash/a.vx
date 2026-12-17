@@ -1,4 +1,4 @@
-// Private to this file: nothing marks it `pub`, and `pub const` does not parse.
+// Private to this file: nothing marks it `pub`.
 const LIMIT : u64 = 28u64;
 
 pub fn a_limit() -> u64 {

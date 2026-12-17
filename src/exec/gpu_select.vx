@@ -26,7 +26,7 @@ const SELECT_BLOCK: i32 = 256;
 
 // The selected rows: `rows[0 .. count]`, ascending. `rows` keeps one unused entry when `count` is
 // 0, as a tensor of no elements is not made.
-struct Selection {
+pub struct Selection {
   rows: Tensor<i32, [?], Memory::HBM>,
   count: i32,
 }

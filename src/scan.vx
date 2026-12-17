@@ -30,14 +30,14 @@ import vinyl::file::support;
 import vinyl::values::compare;
 
 // Where a scan runs. Both engines read the same plan.
-enum Engine {
+pub enum Engine {
   Cpu,
   AppleGpu,
 }
 
 impl Copy for Engine {}
 
-enum CompareOp {
+pub enum CompareOp {
   Eq,
   Ne,
   Lt,
@@ -50,7 +50,7 @@ impl Copy for CompareOp {}
 
 // The constant of a comparison. A FLOAT or DOUBLE constant keeps its bits, so -0.0 and NaN
 // payloads stay exact. A BOOLEAN compares as 0 or 1, so false < true.
-enum Constant {
+pub enum Constant {
   Int32(i32),
   Int64(i64),
   Float32Bits(u32),
@@ -96,7 +96,7 @@ pub fn boolean(v: bool) -> Constant {
 }
 
 // `column op value`, as the caller wrote it. `plan` resolves the column.
-struct Comparison {
+pub struct Comparison {
   column: String,
   op: CompareOp,
   value: Constant,
@@ -117,12 +117,12 @@ struct SchemaColumn {
   repetition: i32,
 }
 
-struct Schema {
+pub struct Schema {
   columns: Vec<SchemaColumn>,
 }
 
 // Why the plan decodes a column.
-enum ColumnRole {
+pub enum ColumnRole {
   // The column is output and the filter does not read it.
   Output,
   // The filter reads the column, and it is not output.
@@ -147,7 +147,7 @@ struct PlannedColumn {
 }
 
 // The filter, resolved. `column` is an index into `ScanPlan::columns`.
-struct Predicate {
+pub struct Predicate {
   column: i32,
   op: CompareOp,
   value: Constant,
@@ -174,7 +174,7 @@ struct PlannedRowGroup {
   chunks: Vec<ChunkRange>,
 }
 
-struct ScanPlan {
+pub struct ScanPlan {
   engine: Engine,
   // The columns to decode, in decode order: the filter column first.
   columns: Vec<PlannedColumn>,
@@ -190,7 +190,7 @@ struct ScanPlan {
 // A scan of one local file. It owns the file and the footer. `meta` borrows the footer's bytes.
 // `core::iter` also declares a `Scan`. A file that imports `vinyl::scan` sees this one, because a
 // direct import wins (docs/FRICTION.md, F15). A file that also imports `core::iter` cannot use it.
-struct Scan {
+pub struct Scan {
   file: LocalFile,
   footer: Footer,
   meta: FileMetaData,
@@ -446,22 +446,6 @@ pub fn type_name(t: i32) -> *const i8 {
     return "FIXED_LEN_BYTE_ARRAY";
   }
   return "UNKNOWN";
-}
-
-// The role is taken as a parameter: the flat code generator declines a `match` on an enum read
-// from a `Vec` element, such as `self.columns.get_ref(i).role` (docs/FRICTION.md, F22).
-fn is_output_and_filter(role: ColumnRole) -> bool {
-  match role {
-    ColumnRole::OutputAndFilter() => {
-      return true;
-    }
-    ColumnRole::Output() => {
-      return false;
-    }
-    ColumnRole::FilterOnly() => {
-      return false;
-    }
-  }
 }
 
 fn role_name(role: ColumnRole) -> *const i8 {
@@ -965,8 +949,12 @@ impl ScanPlan {
   pub fn filter_is_output(self: &ScanPlan) -> bool {
     let mut i: i32 = 0;
     while i < self.columns.len() {
-      if is_output_and_filter(self.columns.get_ref(i).role) {
-        return true;
+      match self.columns.get_ref(i).role {
+        ColumnRole::OutputAndFilter() => {
+          return true;
+        }
+        ColumnRole::Output() => {}
+        ColumnRole::FilterOnly() => {}
       }
       i += 1;
     }

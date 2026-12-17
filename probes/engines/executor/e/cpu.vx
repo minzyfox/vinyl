@@ -1,12 +1,12 @@
 // The CPU driver: a loop over the core's element function.
 import e::core;
 
-struct HostColumn {
+pub struct HostColumn {
   values : Tensor<i32, [?]>,
   len : i32,
 }
 
-struct CpuExecutor {}
+pub struct CpuExecutor {}
 
 impl Executor for CpuExecutor {
   type Output = HostColumn;

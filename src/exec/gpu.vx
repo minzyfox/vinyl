@@ -90,13 +90,13 @@ enum DeviceArray {
 }
 
 // The output of a scan in GPU memory: one array for each output column, in output order.
-struct DeviceBatch {
+pub struct DeviceBatch {
   names: Vec<String>,
   arrays: Vec<DeviceArray>,
   num_rows: i64,
 }
 
-struct GpuExecutor {}
+pub struct GpuExecutor {}
 
 // Refuse a work list with a dictionary-encoded page, which the kernels do not decode. `plan`
 // refuses a column whose chunk metadata lists a dictionary; this catches a chunk whose

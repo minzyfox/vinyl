@@ -21,30 +21,30 @@ import vinyl::error;
 import vinyl::file::bytes;
 
 // Wire type codes: the low nibble of a field header, or of a list or map header.
-const T_STOP: u8 = 0u8;
-const T_TRUE: u8 = 1u8;
-const T_FALSE: u8 = 2u8;
-const T_I8: u8 = 3u8;
-const T_I16: u8 = 4u8;
-const T_I32: u8 = 5u8;
-const T_I64: u8 = 6u8;
-const T_DOUBLE: u8 = 7u8;
-const T_BINARY: u8 = 8u8;
-const T_LIST: u8 = 9u8;
-const T_SET: u8 = 10u8;
-const T_MAP: u8 = 11u8;
-const T_STRUCT: u8 = 12u8;
+pub const T_STOP: u8 = 0u8;
+pub const T_TRUE: u8 = 1u8;
+pub const T_FALSE: u8 = 2u8;
+pub const T_I8: u8 = 3u8;
+pub const T_I16: u8 = 4u8;
+pub const T_I32: u8 = 5u8;
+pub const T_I64: u8 = 6u8;
+pub const T_DOUBLE: u8 = 7u8;
+pub const T_BINARY: u8 = 8u8;
+pub const T_LIST: u8 = 9u8;
+pub const T_SET: u8 = 10u8;
+pub const T_MAP: u8 = 11u8;
+pub const T_STRUCT: u8 = 12u8;
 
 // The deepest nesting of structs, lists, sets and maps, as in Apache Thrift.
-const MAX_DEPTH: u32 = 64u32;
+pub const MAX_DEPTH: u32 = 64u32;
 
 // The largest list, set or map size: a `Vec` length is an `i32` (F3).
-const MAX_SIZE: u64 = 0x7FFF_FFFFu64;
+pub const MAX_SIZE: u64 = 0x7FFF_FFFFu64;
 
 // One field header. `kind` is `T_STOP` at the end of a struct, and then `id` is 0. For a
 // bool field, `kind` is `T_TRUE` or `T_FALSE` and is the value. `offset` is the file offset
 // of the header, for errors about the field.
-struct FieldHeader {
+pub struct FieldHeader {
   id: i32,
   kind: u8,
   offset: u64,
@@ -73,7 +73,7 @@ impl FieldHeader {
 }
 
 // A list or set header: `size` elements of wire type `elem`, each written with no field header.
-struct ListHeader {
+pub struct ListHeader {
   size: u32,
   elem: u8,
 }
@@ -81,7 +81,7 @@ struct ListHeader {
 impl Copy for ListHeader {}
 
 // A map header: `size` pairs. `key` and `value` are 0 when `size` is 0.
-struct MapHeader {
+pub struct MapHeader {
   size: u32,
   key: u8,
   value: u8,
@@ -89,7 +89,7 @@ struct MapHeader {
 
 impl Copy for MapHeader {}
 
-struct CompactReader {
+pub struct CompactReader {
   bytes: ByteReader,
   // The id of the last field read in the current struct.
   last_id: i32,

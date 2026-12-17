@@ -41,7 +41,7 @@ const DECODE_MAX_VALUES: u64 = 0x7FFF_FFFF;
 
 // The values of one column chunk. A FLOAT or DOUBLE column keeps the bits of each value, and a
 // BOOLEAN column one byte for each value, 1 for true and 0 for false.
-enum ColumnValues {
+pub enum ColumnValues {
   Int32(Vec<i32>),
   Int64(Vec<i64>),
   Float32Bits(Vec<u32>),
@@ -89,7 +89,7 @@ fn page_error(
 // chunk they are. Its levels hold `num_values` levels, its values are `present` PLAIN values in
 // exactly `plain_bytes(t, present)` bytes or `present` dictionary indexes below the dictionary's
 // size, and all of it lies inside the chunk's bytes.
-struct PageSpan {
+pub struct PageSpan {
   // The file offset of the first byte of the page's values: the PLAIN values, or the hybrid
   // stream of dictionary indexes after their bit width. A driver that reads a view of part of
   // the file subtracts the view's first file offset.
@@ -397,7 +397,7 @@ pub fn pages_of(
 }
 
 // The values of one column chunk, one for each row, and which rows have one.
-struct Decoded {
+pub struct Decoded {
   values: ColumnValues,
   // One byte for each row of an optional column: 1 when the row has a value, 0 when it is null.
   // Empty for a required column, whose rows all have one.
