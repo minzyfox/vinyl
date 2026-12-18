@@ -1173,8 +1173,8 @@
   ],
   "counts": {
     "malformed": 35,
-    "supported": 5,
-    "unsupported": 217
+    "supported": 9,
+    "unsupported": 213
   },
   "format": 1,
   "parquet_files": [
@@ -1783,7 +1783,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/alltypes_plain.snappy.parquet",
       "reason_codes": [
-        "codec_snappy",
         "physical_type_byte_array",
         "physical_type_int96"
       ],
@@ -2451,7 +2450,7 @@
     },
     {
       "bytes": 3380,
-      "classification": "unsupported",
+      "classification": "supported",
       "columns": [
         {
           "definition_level": 0,
@@ -2468,10 +2467,10 @@
           "repetition_level": 0
         }
       ],
-      "evidence": "schema and column-chunk metadata",
+      "evidence": "V1 page inspection and checksum-verified pyarrow read",
       "file": "data/datapage_v1-snappy-compressed-checksum.parquet",
       "reason_codes": [
-        "codec_snappy"
+        "initial_scope"
       ],
       "row_groups": 1,
       "rows": 5120,
@@ -2548,7 +2547,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/datapage_v2.snappy.parquet",
       "reason_codes": [
-        "codec_snappy",
         "encoding_delta_binary_packed",
         "logical_type",
         "nested_schema",
@@ -2573,7 +2571,7 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/datapage_v2_empty_datapage.snappy.parquet",
       "reason_codes": [
-        "codec_snappy"
+        "data_page_v2"
       ],
       "row_groups": 1,
       "rows": 1,
@@ -3432,7 +3430,7 @@
     },
     {
       "bytes": 635,
-      "classification": "unsupported",
+      "classification": "supported",
       "columns": [
         {
           "definition_level": 1,
@@ -3442,10 +3440,10 @@
           "repetition_level": 0
         }
       ],
-      "evidence": "schema and column-chunk metadata",
+      "evidence": "V1 page inspection and checksum-verified pyarrow read",
       "file": "data/dict-page-offset-zero.parquet",
       "reason_codes": [
-        "codec_snappy"
+        "initial_scope"
       ],
       "row_groups": 1,
       "rows": 39,
@@ -4268,7 +4266,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/int96_from_spark.parquet",
       "reason_codes": [
-        "codec_snappy",
         "physical_type_int96"
       ],
       "row_groups": 1,
@@ -4371,7 +4368,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/list_columns.parquet",
       "reason_codes": [
-        "codec_snappy",
         "logical_type",
         "nested_schema",
         "physical_type_byte_array"
@@ -4483,7 +4479,7 @@
     },
     {
       "bytes": 329,
-      "classification": "unsupported",
+      "classification": "supported",
       "columns": [
         {
           "definition_level": 1,
@@ -4493,10 +4489,10 @@
           "repetition_level": 0
         }
       ],
-      "evidence": "schema and column-chunk metadata",
+      "evidence": "V1 page inspection and checksum-verified pyarrow read",
       "file": "data/nan_in_stats.parquet",
       "reason_codes": [
-        "codec_snappy"
+        "initial_scope"
       ],
       "row_groups": 1,
       "rows": 2,
@@ -4566,7 +4562,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/nested_lists.snappy.parquet",
       "reason_codes": [
-        "codec_snappy",
         "logical_type",
         "nested_schema",
         "physical_type_byte_array"
@@ -4618,7 +4613,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/nested_maps.snappy.parquet",
       "reason_codes": [
-        "codec_snappy",
         "logical_type",
         "nested_schema",
         "physical_type_byte_array"
@@ -6442,7 +6436,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/nulls.snappy.parquet",
       "reason_codes": [
-        "codec_snappy",
         "nested_schema"
       ],
       "row_groups": 1,
@@ -6643,7 +6636,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/rle-dict-snappy-checksum.parquet",
       "reason_codes": [
-        "codec_snappy",
         "physical_type_byte_array"
       ],
       "row_groups": 1,
@@ -6685,7 +6677,7 @@
     },
     {
       "bytes": 660,
-      "classification": "unsupported",
+      "classification": "supported",
       "columns": [
         {
           "definition_level": 1,
@@ -6695,10 +6687,10 @@
           "repetition_level": 0
         }
       ],
-      "evidence": "schema and column-chunk metadata",
+      "evidence": "V1 page inspection and checksum-verified pyarrow read",
       "file": "data/single_nan.parquet",
       "reason_codes": [
-        "codec_snappy"
+        "initial_scope"
       ],
       "row_groups": 1,
       "rows": 1,
@@ -6726,7 +6718,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/sort_columns.parquet",
       "reason_codes": [
-        "codec_snappy",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -6768,7 +6759,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/unknown-logical-type.parquet",
       "reason_codes": [
-        "codec_snappy",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -8425,5 +8415,5 @@
   "reader_results": "not_run_reader_not_implemented",
   "repository": "https://github.com/apache/parquet-testing",
   "revision": "0e00127a431f83388d38eebb22cf644d06e86a15",
-  "scope": "flat_required_or_optional_INT32_INT64_FLOAT_DOUBLE_BOOLEAN_plain_or_dictionary_uncompressed_V1"
+  "scope": "flat_required_or_optional_INT32_INT64_FLOAT_DOUBLE_BOOLEAN_plain_or_dictionary_uncompressed_or_snappy_V1"
 }

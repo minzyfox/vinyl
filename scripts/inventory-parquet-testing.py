@@ -92,7 +92,8 @@ def classify(path):
         group = file.metadata.row_group(r)
         for c in range(group.num_columns):
             col = group.column(c)
-            if col.compression != 'UNCOMPRESSED':
+            # Vinyl reads UNCOMPRESSED and SNAPPY chunks (alpha step A5).
+            if col.compression not in ('UNCOMPRESSED', 'SNAPPY'):
                 reasons.add('codec_' + col.compression.lower())
             for encoding in set(col.encodings) - {'PLAIN', 'RLE', 'BIT_PACKED', 'PLAIN_DICTIONARY', 'RLE_DICTIONARY'}:
                 reasons.add('encoding_' + encoding.lower())
@@ -121,7 +122,7 @@ def inventory(corpus):
     cases = json.loads((corpus / 'shredded_variant/cases.json').read_text())
     cases = {'shredded_variant/' + c['parquet_file']: c for c in cases if 'parquet_file' in c}
     result = {'format': 1, 'repository': REPOSITORY, 'revision': revision,
-              'pyarrow': PYARROW_VERSION, 'scope': 'flat_required_or_optional_INT32_INT64_FLOAT_DOUBLE_BOOLEAN_plain_or_dictionary_uncompressed_V1',
+              'pyarrow': PYARROW_VERSION, 'scope': 'flat_required_or_optional_INT32_INT64_FLOAT_DOUBLE_BOOLEAN_plain_or_dictionary_uncompressed_or_snappy_V1',
               'reader_results': 'not_run_reader_not_implemented', 'parquet_files': [], 'auxiliary_files': []}
     for relative in sorted(git(corpus, 'ls-files').splitlines()):
         path = corpus / relative

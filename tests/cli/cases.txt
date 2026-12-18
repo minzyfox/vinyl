@@ -2,19 +2,21 @@
 # standard output, standard error and exit code are in tests/cli/expected/NAME.txt. A case whose
 # name starts with `scan_` runs a second time on the Apple GPU with `scripts/test-cli.sh --gpu`,
 # and must give the same rows, or the output in tests/cli/expected/NAME.apple_gpu.txt when there
-# is one (the GPU refuses optional and dictionary-encoded columns).
+# is one (the GPU refuses optional, dictionary-encoded and compressed columns).
 schema_multi schema fixtures/generated/multi_page_groups.parquet
 schema_types schema fixtures/generated/types.parquet
 schema_nullable schema fixtures/generated/nullable.parquet
 schema_dictionary schema fixtures/generated/dictionary.parquet
 explain_cpu explain fixtures/generated/multi_page_groups.parquet --select value --filter id<3
 explain_gpu explain fixtures/generated/edges.parquet --engine apple_gpu --filter value>=20
-explain_unsupported explain fixtures/generated/unsupported/snappy.parquet
+explain_unsupported explain fixtures/generated/unsupported/zstd.parquet
 explain_types explain fixtures/generated/types.parquet --select id,real --filter real>20
 explain_nullable explain fixtures/generated/nullable.parquet --select id,note --filter big!=0
 explain_nullable_gpu explain fixtures/generated/nullable.parquet --engine apple_gpu --select id,note
 explain_dictionary explain fixtures/generated/dictionary.parquet --select id,flag --filter small==7
 explain_dictionary_gpu explain fixtures/generated/dictionary.parquet --engine apple_gpu --select real
+explain_snappy explain fixtures/generated/types_snappy.parquet --select id,real --filter real>20
+explain_snappy_gpu explain fixtures/generated/types_snappy.parquet --engine apple_gpu --select id
 scan_edges scan fixtures/generated/edges.parquet --limit all
 scan_limit scan fixtures/generated/multi_page_groups.parquet --limit 3
 scan_limit_zero scan fixtures/generated/edges.parquet --limit 0
@@ -36,6 +38,11 @@ scan_filter_dictionary scan fixtures/generated/dictionary.parquet --filter value
 scan_filter_dictionary_switch scan fixtures/generated/dictionary.parquet --filter wide>0 --select id,wide --limit 4
 scan_filter_dictionary_v1 scan fixtures/generated/dictionary_v1.parquet --filter small==7 --select id,small,big --limit 6
 scan_batches_dictionary scan fixtures/generated/dictionary.parquet --batches 16k --select id,real --limit 3
+scan_snappy scan fixtures/generated/types_snappy.parquet --limit 18
+scan_filter_snappy_nullable scan fixtures/generated/nullable_snappy.parquet --filter note>0 --select id,note,flag,gone --limit 8
+scan_filter_snappy_dictionary scan fixtures/generated/dictionary_snappy.parquet --filter value>20 --select id,value,small --limit 8
+scan_batches_snappy scan fixtures/generated/types_snappy.parquet --batches 12k --select flag,real --limit 3
+scan_mixed_snappy scan fixtures/generated/unsupported/mixed.parquet --select note,big --filter note>0
 scan_batches scan fixtures/generated/multi_page_groups.parquet --batches 4k --limit 260
 scan_over_budget scan fixtures/generated/multi_page_groups.parquet --batches 100
 unsupported_byte_array scan fixtures/generated/unsupported/byte_array.parquet

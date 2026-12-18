@@ -1,0 +1,204 @@
+// Snappy decompression, for the pages of a SNAPPY column chunk (alpha step A5).
+//
+// Parquet stores each compressed page as one raw Snappy block, not in Snappy's framing format.
+// A block is a ULEB128 varint of the uncompressed length, at most 32 bits, then a run of
+// tokens. The low two bits of each token's tag byte give its kind:
+//
+//   0, a literal: `tag >> 2` below 60 is the length minus 1; 60 to 63 mean that the length
+//      minus 1 follows in 1 to 4 little-endian bytes. The literal's bytes follow.
+//   1, a copy of 4 to 11 bytes: length `((tag >> 2) & 7) + 4`, offset `(tag >> 5) << 8` plus
+//      the next byte (11 bits).
+//   2, a copy of 1 to 64 bytes: length `(tag >> 2) + 1`, offset in the next 2 bytes.
+//   3, the same with the offset in the next 4 bytes.
+//
+// A copy repeats `length` bytes from `offset` bytes back in the output. It may overlap the bytes
+// it writes (offset below length), so offset 1 repeats one byte.
+//
+// Everything that could make a read leave the block or a write leave the output is refused,
+// with the file offset of the token's tag byte: a token that runs past the block, a copy with
+// offset 0 or one that reaches before the output's first byte, and a token that writes past
+// the declared length. So is a varint that runs past the block or does not fit in 32 bits, a
+// declared length other than the page header's, and a block that ends before its output is
+// full. Bytes after the output is full are tokens too, and every token writes at least one
+// byte, so they are refused as writing past the length. The output is exactly the declared
+// length. Snappy's reference decoder (`snappy::RawUncompress`) refuses the same streams.
+//
+// A copy writes at most 64 bytes from a 3-byte token, so a block of `n` bytes declares at most
+// about 21.3 times `n`. `snappy_fits` checks a page header against that bound, so a page that
+// claims more is refused before anything is allocated.
+import core::ptr;
+import core::result;
+import std::vec;
+import vinyl::error;
+import vinyl::file::bytes;
+
+/// The most output bytes that each byte of a Snappy block may produce, rounded up: a 3-byte copy
+/// writes at most 64 bytes.
+pub const SNAPPY_MAX_RATIO: u64 = 22u64;
+
+/// True when a Snappy block of `compressed` bytes may hold `uncompressed` bytes.
+pub fn snappy_fits(compressed: u64, uncompressed: u64) -> bool {
+  return uncompressed <= compressed * SNAPPY_MAX_RATIO;
+}
+
+// The byte at index `i` of `block`. The caller has checked that `i` lies inside it.
+fn byte_at(block: &ByteReader, i: u64) -> u8 {
+  // `i < block.remaining()`, and `block` keeps its bytes valid.
+  return unsafe { *add(block.as_ptr(), i as usize) };
+}
+
+// `n` bytes (1 to 4) at index `i` of `block`, little-endian. The caller has checked that they
+// lie inside it.
+fn le_at(block: &ByteReader, i: u64, n: u64) -> u64 {
+  let mut v: u64 = 0u64;
+  let mut k: u64 = 0u64;
+  while k < n {
+    v = v | ((byte_at(block, i + k) as u64) << (8u64 * k));
+    k += 1u64;
+  }
+  return v;
+}
+
+/// The uncompressed length that a Snappy block declares, and the bytes of its varint.
+pub struct SnappyLength {
+  length: u64,
+  header: u64,
+}
+
+/// Read the varint at the start of `block`.
+pub fn snappy_length(block: &ByteReader) -> Result<SnappyLength, ParseError> {
+  let end = block.remaining();
+  let mut v: u64 = 0u64;
+  let mut i: u64 = 0u64;
+  loop {
+    if i == end {
+      return Result<SnappyLength, ParseError>::Err(
+        parse_error(ErrorKind::Truncated, block.file_offset(), "a Snappy block ends inside its length"));
+    }
+    let b = byte_at(block, i);
+    // A 32-bit value takes at most 5 bytes, and the fifth holds 4 bits.
+    if i == 4u64 && b > 15u8 {
+      return Result<SnappyLength, ParseError>::Err(
+        parse_error(ErrorKind::Malformed, block.file_offset(), "a Snappy block's length does not fit in 32 bits"));
+    }
+    v = v | (((b & 127u8) as u64) << (7u64 * i));
+    i += 1u64;
+    if b < 128u8 {
+      break;
+    }
+  }
+  return Result<SnappyLength, ParseError>::Ok(SnappyLength {
+    length: v, header: i
+  });
+}
+
+fn token_error(kind: ErrorKind, block: &ByteReader, at: u64, reason: *const i8) -> Result<u64, ParseError> {
+  return Result<u64, ParseError>::Err(parse_error(kind, block.file_offset() + at, reason));
+}
+
+/// Decompress the Snappy block `block`, which must declare `expected` bytes, and append them to
+/// `out`. Returns the bytes appended, always `expected`. On an error `out` is unchanged. The
+/// caller has checked `snappy_fits` and that `out` stays below 2^31 bytes.
+pub fn snappy_decompress(block: ByteReader, expected: u64, out: &mut Vec<u8>) -> Result<u64, ParseError> {
+  let declared = snappy_length(&block)?;
+  if declared.length != expected {
+    return Result<u64, ParseError>::Err(parse_error(ErrorKind::BadLength, block.file_offset(),
+      "a Snappy block's length is not its page's uncompressed size"));
+  }
+  let end = block.remaining();
+  let first = out.len();
+  out.reserve(expected as i32);
+  // Every write below lands in `dst[0 .. expected)`, which `reserve` made room for; `out`'s
+  // length is set only when the whole block has decoded.
+  let dst = add_mut(out.as_mut_ptr(), first as usize);
+  let mut ip = declared.header;
+  let mut op: u64 = 0u64;
+  while ip < end {
+    let at = ip;
+    let tag = byte_at(&block, ip);
+    ip += 1u64;
+    let kind = tag & 3u8;
+    if kind == 0u8 {
+      let mut n = (tag >> 2u8) as u64;
+      if n >= 60u64 {
+        let extra = n - 59u64;
+        if extra > end - ip {
+          return token_error(ErrorKind::Truncated, &block, at, "a Snappy literal's length runs past the block");
+        }
+        n = le_at(&block, ip, extra);
+        ip += extra;
+      }
+      n += 1u64;
+      if n > end - ip {
+        return token_error(ErrorKind::Truncated, &block, at, "a Snappy literal runs past the block");
+      }
+      if n > expected - op {
+        return token_error(ErrorKind::BadLength, &block, at, "a Snappy literal writes past the uncompressed size");
+      }
+      // `ip + n <= end` and `op + n <= expected`, checked above.
+      unsafe {
+        copy_nonoverlapping(add(block.as_ptr(), ip as usize), add_mut(dst, op as usize), n as usize);
+      }
+      ip += n;
+      op += n;
+      continue;
+    }
+    let mut len: u64 = 0u64;
+    let mut off: u64 = 0u64;
+    if kind == 1u8 {
+      if end - ip < 1u64 {
+        return token_error(ErrorKind::Truncated, &block, at, "a Snappy copy's offset runs past the block");
+      }
+      len = (((tag >> 2u8) & 7u8) as u64) + 4u64;
+      off = (((tag >> 5u8) as u64) << 8u64) | (byte_at(&block, ip) as u64);
+      ip += 1u64;
+    } else {
+      let width = if kind == 2u8 {
+        2u64
+      } else {
+        4u64
+      };
+      if end - ip < width {
+        return token_error(ErrorKind::Truncated, &block, at, "a Snappy copy's offset runs past the block");
+      }
+      len = ((tag >> 2u8) as u64) + 1u64;
+      off = le_at(&block, ip, width);
+      ip += width;
+    }
+    if off == 0u64 {
+      return token_error(ErrorKind::Malformed, &block, at, "a Snappy copy has offset 0");
+    }
+    if off > op {
+      return token_error(ErrorKind::Malformed, &block, at, "a Snappy copy reaches before the start of its output");
+    }
+    if len > expected - op {
+      return token_error(ErrorKind::BadLength, &block, at, "a Snappy copy writes past the uncompressed size");
+    }
+    // `off <= op` and `op + len <= expected`, checked above, so the copy reads and writes
+    // inside `dst[0 .. expected)`.
+    if off >= len {
+      unsafe {
+        copy_nonoverlapping(add_mut(dst, (op - off) as usize) as *const u8, add_mut(dst, op as usize), len as usize);
+      }
+    } else {
+      // The copy reads bytes it writes: one at a time, in order.
+      let mut k: u64 = 0u64;
+      while k < len {
+        unsafe {
+          write(add_mut(dst, (op + k) as usize), read(add_mut(dst, (op + k - off) as usize) as *const u8));
+        }
+        k += 1u64;
+      }
+    }
+    op += len;
+  }
+  if op != expected {
+    return Result<u64, ParseError>::Err(parse_error(ErrorKind::Truncated, block.file_offset() + end,
+      "a Snappy block ends before its uncompressed size"));
+  }
+  // `dst[0 .. expected)` is written, and lies inside the room that `reserve` made.
+  unsafe {
+    out.set_len(first + expected as i32);
+  }
+  return Result<u64, ParseError>::Ok(expected);
+}

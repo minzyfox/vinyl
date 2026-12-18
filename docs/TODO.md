@@ -543,12 +543,38 @@ never run on the CPU. Each step is one PR, in this order, and the CLI shows each
       `unsupported/dictionary.parquet` is gone. `explain` marks a dictionary column; a forced
       Apple GPU scan of one is refused ("the Apple GPU does not read dictionary-encoded columns
       yet"), at plan time and again in the driver if a chunk's metadata hides its dictionary.
-- [#73][73] **A5. Snappy, in Vx.** Decompression only, on the CPU, with declared and actual lengths
+- Done: **A5. Snappy, in Vx.** Decompression only, on the CPU, with declared and actual lengths
       checked and allocations bounded by the page header. Compared with a reference codec on
       the fixtures and the corpus, and on synthetic streams that sweep the fraction of output
       produced by copies from 0 to 100% (mostly-copy input is limited by tokens per step,
       mostly-literal input by bytes moved). A GPU scan of a compressed column is refused until the
-      staging is designed (milestone 3).
+      staging is designed (milestone 3). ([#73][73].) `snappy_decompress` (src/codec/snappy.vx)
+      decodes one raw block into a buffer and refuses every token that would read past the block
+      or write past the declared length, with the file offset of its tag. The page walk
+      (`walk_pages`, src/file/pages.vx) decompresses each page of a SNAPPY chunk, dictionary page
+      included, into one buffer for the chunk, and checks the levels and indexes there; the
+      chunk's spans index the buffer, which the work list keeps, so the decoders did not change
+      (docs/DECODE.md, "Snappy compression"). Before anything is allocated, a page may not claim
+      more than 22 bytes for each compressed byte (a 3-byte copy writes at most 64), and a chunk's
+      pages may not decompress past its `total_uncompressed_size`, which `CpuExecutor::cost` now
+      counts for each compressed chunk of a run. `tests/vx/snappy_vectors.vx`
+      (`scripts/generate-snappy-vectors.py`): 38 blocks from a token-level encoder of its own and
+      from pyarrow's compressor, the copy-share sweep among them, each decompressed by pinned
+      pyarrow to the same bytes, and 16 malformed blocks, each refused with its kind and offset
+      and by pyarrow too. `tests/vx/decode.vx` checks hand-built Snappy chunks and each refusal of
+      the walk. `types_snappy`, `nullable_snappy` and `dictionary_snappy` (pinned pyarrow; each
+      page decompressed with pyarrow's codec and checked by the generator's own page reader) match
+      every reference query through `collect`, and `batches` sweeps them. Breaking any of the 29
+      checks of the decoder, the walk, the plan or the cost fails a test. The corpus manifest now
+      counts 9 supported files: `datapage_v1-snappy-compressed-checksum`, `dict-page-offset-zero`,
+      `nan_in_stats` and `single_nan` join, and they and the numeric columns of
+      `alltypes_plain.snappy` read as pyarrow does, checked through the CLI. `explain` marks a
+      Snappy column; a forced Apple GPU scan of one is refused ("the Apple GPU does not read
+      compressed columns yet"). `unsupported/snappy.parquet` is gone, `unsupported/zstd.parquet`
+      takes its place until A5b, and `mixed`'s `note` is Snappy. Speed, recorded and not a gate:
+      3.1 GB/s with no copies down to 1.5 GB/s with all copies (`benchmarks/snappy_speed.vx`,
+      Apple M2 Pro, Vx `a41e74d89a85`), against 6.0 to 4.3 GB/s for pinned pyarrow on the same
+      blocks. Found F25 (a reference to a field of a `Vec` element) and met F26 (Vx#4827, a `match` binding named like the `let mut` it is assigned to, on the AST code generator).
 - [#137][137] **A5b. ZSTD, in Vx.** Pinned Polars compresses with ZSTD by default (A6), so the
       alpha reads it as well as Snappy, under A5's rules: decompression only, on the CPU, sizes
       checked against the page header, allocations bounded by it, every malformed frame refused
@@ -597,7 +623,7 @@ and the CPU/GPU support matrix and benchmark report are updated.
 
 Tracking issue: [#43][43].
 
-- Covered by A5 ([#73][73]): Implement Snappy in Vx and compare it with a reference codec.
+- Done in A5 ([#73][73]): Implement Snappy in Vx and compare it with a reference codec.
 - [#82][82] Add temporary Zstd FFI behind a codec interface and document the Vx gap.
       The alpha reads ZSTD in Vx (A5b, [#137][137]); if that lands, no FFI is needed.
 - [#83][83] Decide whether to support GZIP and LZ4_RAW or reject them explicitly.

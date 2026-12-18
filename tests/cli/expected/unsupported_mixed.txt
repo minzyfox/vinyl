@@ -1,4 +1,4 @@
 $ vinyl scan fixtures/generated/unsupported/mixed.parquet
 -- stderr
-error: unsupported: SNAPPY compression needs milestone 3 (byte 724)
+error: unsupported: ZSTD compression is not supported yet (alpha step A5b) (byte 733)
 -- exit 1

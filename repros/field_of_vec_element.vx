@@ -1,0 +1,34 @@
+// A reference to a field of a `Vec` element cannot be returned (docs/FRICTION.md, F25):
+//
+//   scripts/vxc --run repros/field_of_vec_element.vx
+//
+// Expected: "7 7". `v.get_ref(i)` is a `&Item` into the vector's buffer, which the caller's `&v`
+// keeps alive, so `&v.get_ref(i).a` points there too. Returning `v.get_ref(i)` itself compiles.
+// Actual at a41e74d89a85: E4005, "this returns a value that points into this function's stack
+// frame", on `first_a`, also with the element bound to a local first, and in a method of a struct
+// that holds the vector. Vx#5405.
+import std::vec;
+
+struct Item {
+  a: Vec<i32>,
+  b: i32,
+}
+
+// Compiles: a reference to the element.
+fn item(v: &Vec<Item>, i: i32) -> &Item {
+  return v.get_ref(i);
+}
+
+// E4005: a reference to a field of the element.
+fn first_a(v: &Vec<Item>, i: i32) -> &Vec<i32> {
+  return &v.get_ref(i).a;
+}
+
+fn main() -> i32 {
+  let mut v = Vec<Item>::new();
+  let mut a = Vec<i32>::new();
+  let _x = a.push(7);
+  let _pushed = v.push(Item { a: a, b: 1 });
+  println!("{} {}", item(&v, 0).a.get(0), first_a(&v, 0).get(0));
+  return 0;
+}

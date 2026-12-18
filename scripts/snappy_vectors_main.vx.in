@@ -1,0 +1,101 @@
+// (From scripts/snappy_vectors_main.vx.in.)
+import core::panic;
+import core::ptr;
+import core::result;
+import std::vec;
+import vinyl::error;
+import vinyl::file::bytes;
+import vinyl::codec::snappy;
+
+// The file offset of each block's first byte, so errors show file offsets.
+const BASE: u64 = 7000u64;
+
+fn hex_digit(c: u8) -> u8 {
+  if c >= 48u8 && c <= 57u8 {
+    return c - 48u8;
+  }
+  if c >= 97u8 && c <= 102u8 {
+    return c - 87u8;
+  }
+  panic("hex: not a lowercase hex digit");
+}
+
+// The bytes written as hex pairs in `s`, separated by spaces.
+fn hex(s: *const i8) -> Vec<u8> {
+  let mut v = Vec<u8>::new();
+  let mut i: u64 = 0;
+  loop {
+    let c = unsafe { *add(s, i as usize) } as u8;
+    if c == 0u8 {
+      break;
+    }
+    if c == 32u8 {
+      i += 1;
+      continue;
+    }
+    let lo = unsafe { *add(s, (i + 1) as usize) } as u8;
+    v.push(hex_digit(c) * 16u8 + hex_digit(lo));
+    i += 2;
+  }
+  return v;
+}
+
+// FNV-1a over bytes, as `fnv` in the generator.
+fn fnv(v: &Vec<u8>, from: i32) -> u64 {
+  let mut h: u64 = 14695981039346656037u64;
+  let mut i = from;
+  while i < v.len() {
+    h = (h ^ (v.get(i) as u64)) * 1099511628211u64;
+    i += 1;
+  }
+  return h;
+}
+
+// Decompress `block` after 3 bytes already in the output, so a copy that reached before the
+// block's own output would read them, and check the length and digest of what it appends.
+fn good(block: *const i8, len: u64, want: u64, at: Caller) -> void {
+  let v = hex(block);
+  let r = unsafe { vec_reader(&v, BASE) };
+  let mut out = Vec<u8>::new();
+  out.push(1u8);
+  out.push(2u8);
+  out.push(3u8);
+  match snappy_decompress(r, len, &mut out) {
+    Result<u64, ParseError>::Ok(n) => {
+      if n != len || out.len() as u64 != len + 3u64 || fnv(&out, 3) != want {
+        println!("appended {} of {} bytes, digest {} want {}", n, len, fnv(&out, 3), want);
+        panic("a Snappy block decompressed to other bytes", at);
+      }
+      if out.get(0) != 1u8 || out.get(2) != 3u8 {
+        panic("a Snappy block changed the bytes before its output", at);
+      }
+    }
+    Result<u64, ParseError>::Err(e) => {
+      println!("error kind {} at {}: {}", error_kind_code(e.kind), e.offset, e.reason);
+      panic("a good Snappy block was refused", at);
+    }
+  }
+}
+
+// `block`, declared as `len` bytes, is refused with `kind` at `BASE + offset`, and the output is
+// left as it was.
+fn bad(block: *const i8, len: u64, kind: i32, offset: u64, at: Caller) -> void {
+  let v = hex(block);
+  let r = unsafe { vec_reader(&v, BASE) };
+  let mut out = Vec<u8>::new();
+  out.push(9u8);
+  match snappy_decompress(r, len, &mut out) {
+    Result<u64, ParseError>::Ok(_n) => {
+      panic("a malformed Snappy block was accepted", at);
+    }
+    Result<u64, ParseError>::Err(e) => {
+      if error_kind_code(e.kind) != kind || e.offset != BASE + offset {
+        println!("error kind {} at {}, want {} at {}: {}", error_kind_code(e.kind), e.offset, kind, BASE + offset, e.reason);
+        panic("a malformed Snappy block gave another error", at);
+      }
+      if out.len() != 1 {
+        panic("a refused Snappy block changed the output", at);
+      }
+    }
+  }
+}

@@ -22,10 +22,14 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(len(actual['auxiliary_files']), 234)
         supported = [e['file'] for e in actual['parquet_files'] if e['classification'] == 'supported']
         self.assertEqual(supported, ['data/column_chunk_key_value_metadata.parquet',
+                                     'data/datapage_v1-snappy-compressed-checksum.parquet',
                                      'data/datapage_v1-uncompressed-checksum.parquet',
+                                     'data/dict-page-offset-zero.parquet',
                                      'data/empty_data_pages_v1.parquet',
                                      'data/int32_with_null_pages.parquet',
-                                     'data/overflow_i16_page_cnt.parquet'])
+                                     'data/nan_in_stats.parquet',
+                                     'data/overflow_i16_page_cnt.parquet',
+                                     'data/single_nan.parquet'])
         self.assertEqual(actual['reader_results'], 'not_run_reader_not_implemented')
 
     def test_error_case_is_not_automatically_malformed(self):
@@ -41,9 +45,11 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(module.upstream_issue('bad_data/variants/variant_version_2_header.parquet', None)[0], 'unsupported')
 
     def test_unsupported_features_have_specific_reasons(self):
-        result = module.classify(ROOT / 'fixtures/generated/unsupported/snappy.parquet')
+        result = module.classify(ROOT / 'fixtures/generated/unsupported/zstd.parquet')
         self.assertEqual(result['classification'], 'unsupported')
-        self.assertIn('codec_snappy', result['reason_codes'])
+        self.assertIn('codec_zstd', result['reason_codes'])
+        result = module.classify(ROOT / 'fixtures/generated/types_snappy.parquet')
+        self.assertEqual(result['classification'], 'supported')
         result = module.classify(ROOT / 'fixtures/generated/nullable.parquet')
         self.assertEqual(result['classification'], 'supported')
         result = module.classify(ROOT / 'fixtures/generated/unsupported/byte_array.parquet')

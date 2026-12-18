@@ -1,7 +1,8 @@
 // Checks the chunk decoder (src/file/pages.vx, docs/DECODE.md step 1). Hand-built chunks, with page
 // headers written in Thrift's compact protocol, cover one page, many pages, an empty chunk, the
 // 8-byte INT64 and DOUBLE values and the bit-packed BOOLEAN values of alpha step A2, and each
-// refusal with its kind, file offset, column and page. Then every planned chunk of the four
+// refusal with its kind, file offset, column and page, and Snappy chunks of alpha step A5 with
+// their refusals. Then every planned chunk of the four
 // fixtures in scope decodes to the values that scripts/generate-parquet-fixtures.py wrote, with
 // exact FLOAT bits. Run with scripts/test-vx.sh. It prints "decode: ok".
 import core::panic;
@@ -979,12 +980,196 @@ fn decodes_dictionary_chunks() -> void {
     "a dictionary page has no dictionary_page_header"), "a dictionary page without its header");
 }
 
+// A Snappy block of `body`: its length, then literals of at most 60 bytes each.
+fn snappy_literals(body: &Vec<u8>) -> Vec<u8> {
+  let mut b = Vec<u8>::new();
+  push_varint(&mut b, body.len() as u64);
+  let mut i: i32 = 0;
+  while i < body.len() {
+    let n = if body.len() - i < 60 {
+      body.len() - i
+    } else {
+      60
+    };
+    let _tag = b.push(((n - 1) as u8) << 2u8);
+    let mut k: i32 = 0;
+    while k < n {
+      let _pushed = b.push(body.get(i + k));
+      k += 1;
+    }
+    i += n;
+  }
+  return b;
+}
+
+// A Snappy block of `count` copies of the 4-byte word `w`: a literal of the word, then copies of
+// it, 64 bytes at a time (a 2-byte offset of 4).
+fn snappy_repeated(w: u32, count: i32) -> Vec<u8> {
+  let mut b = Vec<u8>::new();
+  push_varint(&mut b, (count * 4) as u64);
+  let _tag = b.push(3u8 << 2u8);
+  push_word(&mut b, w);
+  let mut left = (count - 1) * 4;
+  while left > 0 {
+    let n = if left < 64 {
+      left
+    } else {
+      64
+    };
+    let _copy = b.push((((n - 1) as u8) << 2u8) | 2u8);
+    let _lo = b.push(4u8);
+    let _hi = b.push(0u8);
+    left -= n;
+  }
+  return b;
+}
+
+// A data page of `num_values` rows in `encoding` whose body decompresses to `size` bytes and is
+// stored as the Snappy block `block`. Returns the file offset of the block.
+fn push_snappy(v: &mut Vec<u8>, num_values: i32, encoding: i32, size: i32, block: &Vec<u8>) -> u64 {
+  push_header(v, 0, size, block.len(), num_values, encoding);
+  let at = CHUNK_BASE + v.len() as u64;
+  push_bytes(v, block);
+  return at;
+}
+
+// `push_snappy` of an optional page, levels RLE.
+fn push_snappy_optional(v: &mut Vec<u8>, num_values: i32, size: i32, block: &Vec<u8>) -> u64 {
+  push_header_levels(v, 0, size, block.len(), num_values, 0, 3);
+  let at = CHUNK_BASE + v.len() as u64;
+  push_bytes(v, block);
+  return at;
+}
+
+// A chunk of a Snappy dictionary page of the INT32 words 40 50 60, then a Snappy data page of
+// three RLE_DICTIONARY indexes: bit width 2, one bit-packed group whose byte is `packed`.
+fn snappy_dictionary_chunk(packed: u8) -> Vec<u8> {
+  let mut dict = Vec<u8>::new();
+  let mut dict_body = Vec<u8>::new();
+  push_word(&mut dict_body, 40u32);
+  push_word(&mut dict_body, 50u32);
+  push_word(&mut dict_body, 60u32);
+  let dict_block = snappy_literals(&dict_body);
+  push_i32_field(&mut dict, 1u8, 2);
+  push_i32_field(&mut dict, 1u8, 12);
+  push_i32_field(&mut dict, 1u8, dict_block.len());
+  // Field 7 (four on from field 3), a struct.
+  let _struct = dict.push(0x4Cu8);
+  push_i32_field(&mut dict, 1u8, 3);
+  push_i32_field(&mut dict, 1u8, 0);
+  let _end_dictionary = dict.push(0u8);
+  let _end_page = dict.push(0u8);
+  push_bytes(&mut dict, &dict_block);
+  let _at = push_snappy(&mut dict, 3, 8, 3, &snappy_literals(&bytes_of(2u8, 3u8, packed, 0u8, 3)));
+  return dict;
+}
+
+fn snappy_decode(v: &Vec<u8>, num_values: i64, t: i32, nullable: bool, limit: u64) -> Result<Decoded, ParseError> {
+  return decode_compressed_chunk(unsafe { vec_reader(v, CHUNK_BASE) }, num_values, t, nullable, CODEC_SNAPPY,
+    limit, CHUNK_COLUMN);
+}
+
+// Snappy chunks (alpha step A5): pages decompressed into the chunk's buffer, whose spans index
+// it, and each refusal with the file offset of the page header or of the compressed bytes.
+fn decodes_snappy_chunks() -> void {
+  // Two required INT32 pages: 100 copies of one word, which take fewer bytes than their values,
+  // then three literal words.
+  let mut two = Vec<u8>::new();
+  let _a = push_snappy(&mut two, 100, 0, 400, &snappy_repeated(0xDEAD_BEEFu32, 100));
+  let mut plain = Vec<u8>::new();
+  push_word(&mut plain, 7u32);
+  push_word(&mut plain, 0x8000_0000u32);
+  push_word(&mut plain, 0xFFFF_FFFFu32);
+  let second = CHUNK_BASE + two.len() as u64;
+  let _b = push_snappy(&mut two, 3, 0, 12, &snappy_literals(&plain));
+  check(two.len() < 400, "the Snappy chunk is not shorter than its values");
+  let v = ints(values_or_error(snappy_decode(&two, 103, TYPE_INT32, false, 1000u64)));
+  check(v.len() == 103 && v.get(0) == -559038737 && v.get(99) == -559038737, "Snappy: the repeated words");
+  check(v.get(100) == 7 && v.get(101) == -2147483647 - 1 && v.get(102) == -1, "Snappy: the literal words");
+
+  // An optional INT32 page: levels 1 0 1 (a bit-packed run), then two values.
+  let mut body = Vec<u8>::new();
+  push_word(&mut body, 2u32);
+  let _h = body.push(3u8);
+  let _l = body.push(5u8);
+  push_word(&mut body, 11u32);
+  push_word(&mut body, 12u32);
+  let mut opt = Vec<u8>::new();
+  let _o = push_snappy_optional(&mut opt, 3, body.len(), &snappy_literals(&body));
+  let d = decoded(snappy_decode(&opt, 3, TYPE_INT32, true, 100u64));
+  let ov = ints(Result<ColumnValues, ParseError>::Ok(d.values));
+  check(d.nulls == 1 && ov.get(0) == 11 && ov.get(1) == 0 && ov.get(2) == 12, "Snappy: the optional page");
+
+  // A Snappy dictionary page of three words, then a Snappy page of indexes 2 0 1 (bit width 2,
+  // one bit-packed group).
+  let dict = snappy_dictionary_chunk(0x12u8);
+  let dv = ints(values_or_error(snappy_decode(&dict, 3, TYPE_INT32, false, 100u64)));
+  check(dv.len() == 3 && dv.get(0) == 60 && dv.get(1) == 40 && dv.get(2) == 50, "Snappy: the dictionary lookups");
+  // Indexes 3 0 1: an index past the dictionary, found in decompressed bytes, is reported at the
+  // file offset of the page's compressed bytes.
+  let past = snappy_dictionary_chunk(0x13u8);
+  let index_at = CHUNK_BASE + (past.len() - snappy_literals(&bytes_of(2u8, 3u8, 0x13u8, 0u8, 3)).len()) as u64;
+  check(fails(values_or_error(snappy_decode(&past, 3, TYPE_INT32, false, 100u64)), MALFORMED, index_at, 1,
+    "a dictionary index is past the end of its dictionary"), "an index past the dictionary in a Snappy page");
+
+  // The refusals.
+  // A header that claims more than 22 bytes for each compressed byte, before any allocation.
+  let mut greedy = Vec<u8>::new();
+  let block = snappy_literals(&plain);
+  push_header(&mut greedy, 0, block.len() * 22 + 1, block.len(), 3, 0);
+  push_bytes(&mut greedy, &block);
+  check(fails(values_or_error(snappy_decode(&greedy, 3, TYPE_INT32, false, 100000u64)), BAD_LENGTH, CHUNK_BASE, 0,
+    "a page's uncompressed size is more than its compressed bytes can hold"), "a greedy uncompressed size");
+  // Pages that decompress past the chunk's total_uncompressed_size: the second page passes it.
+  check(fails(values_or_error(snappy_decode(&two, 103, TYPE_INT32, false, 411u64)), BAD_LENGTH,
+    second, 1,
+    "a column chunk's pages decompress to more than its total_uncompressed_size"), "past total_uncompressed_size");
+  // A negative uncompressed_page_size.
+  let mut negative = Vec<u8>::new();
+  push_header(&mut negative, 0, -1, block.len(), 3, 0);
+  push_bytes(&mut negative, &block);
+  check(fails(values_or_error(snappy_decode(&negative, 3, TYPE_INT32, false, 100u64)), BAD_LENGTH, CHUNK_BASE, 0,
+    "a page has a negative uncompressed_page_size"), "a negative uncompressed size");
+  // A block whose length is not the header's uncompressed size.
+  let mut longer = Vec<u8>::new();
+  let at = push_snappy(&mut longer, 3, 0, 16, &block);
+  check(fails(values_or_error(snappy_decode(&longer, 3, TYPE_INT32, false, 100u64)), BAD_LENGTH, at, 0,
+    "a Snappy block's length is not its page's uncompressed size"), "a block of another length");
+  // A copy with offset 0, at its tag's file offset.
+  let mut zero = Vec<u8>::new();
+  let mut bad = Vec<u8>::new();
+  push_varint(&mut bad, 12u64);
+  let _t = bad.push(3u8 << 2u8);
+  push_word(&mut bad, 1u32);
+  let _c = bad.push((7u8 << 2u8) | 2u8);
+  let _lo = bad.push(0u8);
+  let _hi = bad.push(0u8);
+  let zat = push_snappy(&mut zero, 3, 0, 12, &bad);
+  check(fails(values_or_error(snappy_decode(&zero, 3, TYPE_INT32, false, 100u64)), MALFORMED, zat + 6u64, 0,
+    "a Snappy copy has offset 0"), "a copy with offset 0");
+  // Definition levels that run past the decompressed page: at the page's compressed bytes.
+  let mut long_levels = Vec<u8>::new();
+  push_word(&mut long_levels, 100u32);
+  let _x = long_levels.push(3u8);
+  let mut levels = Vec<u8>::new();
+  let lvl = push_snappy_optional(&mut levels, 1, long_levels.len(), &snappy_literals(&long_levels));
+  check(fails(values_or_error(snappy_decode(&levels, 1, TYPE_INT32, true, 100u64)), BAD_LENGTH, lvl, 0,
+    "a page's definition levels run past the page"), "levels past a decompressed page");
+  // An uncompressed chunk still needs both sizes equal.
+  let mut sizes = Vec<u8>::new();
+  push_header(&mut sizes, 0, 8, 12, 3, 0);
+  push_bytes(&mut sizes, &plain);
+  check(fails(decode(&sizes, 3, TYPE_INT32), MALFORMED, CHUNK_BASE, 0, "an uncompressed page has two different sizes"),
+    "an uncompressed page of two sizes");
+}
+
 fn main(root: Root) -> i32 {
   decodes_hand_built_chunks();
   decodes_optional_chunks();
   decodes_dictionary_chunks();
   decodes_wide_and_bit_chunks();
   refuses_bad_chunks();
+  decodes_snappy_chunks();
   let files = &root.files;
   check(decodes_fixture(files, "fixtures/generated/empty.parquet", 0) == 0, "empty");
   check(decodes_fixture(files, "fixtures/generated/single.parquet", 1) == 1, "single");

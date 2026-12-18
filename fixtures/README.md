@@ -20,6 +20,12 @@ manifest with writer settings, hashes, page offsets and per-page row counts:
 | `edges.parquet` | 36 | INT32 extremes; signed zeros, positive/negative subnormals, normal boundaries, infinities and NaN payloads. |
 | `multi_page_groups.parquet` | 1,025 | Four row groups (257, 257, 257, 254), multiple pages per column chunk, repeated edge values. |
 
+The alpha adds `types.parquet`, `nullable.parquet`, `dictionary.parquet` and
+`dictionary_v1.parquet` (their steps in docs/TODO.md), and step A5 adds `types_snappy.parquet`,
+`nullable_snappy.parquet` and `dictionary_snappy.parquet`: the same three tables written with
+Snappy. The page inspector decompresses each Snappy page with pyarrow's codec and checks it as
+it checks an uncompressed one, and each Snappy fixture's references equal its twin's.
+
 Columns are required `id: INT32` and `value: FLOAT`. The writer uses PLAIN values,
 uncompressed V1 data pages, no dictionaries, no page index/checksum, and no Arrow
 schema metadata. Page size targets are 128 bytes with 16-value write batches.
@@ -60,7 +66,7 @@ The same generator also writes these deterministic cases:
 
 | Directory | Cases | Expected Vinyl behavior |
 |---|---|---|
-| `unsupported/` | Nullable columns, dictionaries, Snappy, V2 pages, INT64, DOUBLE, BOOLEAN, BYTE_ARRAY, nested lists, and `mixed` | Return an unsupported-feature error with a named reason for milestone 1. `mixed` has required `id` (INT32) and `value` (FLOAT) between `big` (INT64), `note` (optional INT32) and `packed` (Snappy INT32): a scan of only `id` and `value` reads it. |
+| `unsupported/` | ZSTD, V2 pages, BYTE_ARRAY, nested lists, and `mixed` | Return an unsupported-feature error with a named reason. `mixed` has required `id` (INT32), `big` (INT64) and `value` (FLOAT), `note` (optional Snappy INT32) and `packed` (ZSTD INT32): a scan that skips `packed` reads it. |
 | `malformed/` | Zero-byte file, short magic, corrupted opening/closing magic, truncated trailer, oversized/zero footer length, truncated metadata, truncated page header, truncated payload | Return a malformed-input error at the recorded framing, metadata or page stage. |
 
 `cases.manifest.json` records each case's category, reason code, explanation,
@@ -70,9 +76,9 @@ and explain the mutation. Reason codes are fixture expectations, not a settled
 reader error API. No production Vinyl pass/fail results are claimed.
 
 All ten unsupported files fully read back with pyarrow and match their source
-values. The generator additionally verifies that dictionary, Snappy and V2
-settings produced those features, and that only `packed` in `mixed` is compressed and only
-`note` is optional. These files are valid Parquet and must not be
+values. The generator additionally verifies that ZSTD and V2 settings produced those
+features, and that in `mixed` only `note` is Snappy, only `packed` is ZSTD, and only `note` is
+optional. These files are valid Parquet and must not be
 classified as malformed merely because the initial reader cannot decode them.
 
 All ten malformed files violate the recorded condition. Pyarrow rejects nine on
@@ -113,14 +119,15 @@ files**, with sizes and SHA-256 hashes. Expected classifications for milestone 1
 
 | Classification | Files | Basis |
 |---|---:|---|
-| Supported | 1 | Required flat INT32/FLOAT, plain uncompressed V1 pages; page headers inspected and pyarrow read with checksum verification. |
-| Unsupported | 221 | Named types, nullability, nesting, encodings, codecs, encryption, or variant features outside the initial scope. |
+| Supported | 9 | Flat INT32/INT64/FLOAT/DOUBLE/BOOLEAN, required or optional, PLAIN or dictionary, uncompressed or Snappy V1 pages; page headers inspected and pyarrow read with checksum verification. |
+| Unsupported | 213 | Named types, nesting, encodings, codecs, encryption, or variant features outside the scope. |
 | Malformed | 35 | Upstream-documented invalid schema, checksum, level, dictionary or variant data. |
 
-The sole supported candidate is
-`data/datapage_v1-uncompressed-checksum.parquet`. This exposes limited coverage
-of the initial scope in the external corpus; our generated fixtures supply
-empty files, edge values, multiple pages and row groups.
+The supported files are `column_chunk_key_value_metadata`, `datapage_v1-snappy-compressed-checksum`,
+`datapage_v1-uncompressed-checksum`, `dict-page-offset-zero`, `empty_data_pages_v1`,
+`int32_with_null_pages`, `nan_in_stats`, `overflow_i16_page_cnt` and `single_nan` (all under
+`data/`). This is limited coverage of the scope in the external corpus; our generated fixtures
+supply empty files, edge values, multiple pages and row groups.
 
 These classifications describe expected support. The manifest's reader result is
 `not_run_reader_not_implemented`, since Vinyl reads no values yet, but its metadata layer now

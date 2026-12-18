@@ -1,0 +1,9 @@
+$ vinyl explain fixtures/generated/types_snappy.parquet --select id,real --filter real>20
+engine: cpu
+rows: 1025 in 4 row groups
+decode real DOUBLE snappy: output and filter
+decode id INT32 snappy: output
+filter: real > double bits 4034000000000000
+output: id real
+read: 21962 bytes in 8 column chunks
+-- exit 0

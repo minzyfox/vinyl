@@ -41,6 +41,8 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 | F21: Contracts: struct invariants and a search loop | A struct's value `invariant` is accepted but not enforced at the pinned revision; [Vx#3818](https://github.com/vx-lang/Vx/issues/3818) was closed by Vx PR [#5337](https://github.com/vx-lang/Vx/pull/5337), merged after it. The prover does not prove the bounds invariant of a binary-search-shaped loop, even with a step of 1. The same with the Vx solver, now the default, and with z3. Vinyl puts no contract on either (ENGINES.md, R10). Tracked in [#124](https://github.com/minzyfox/vinyl/issues/124). |
 | F23: A `pub` function of an executable keeps external linkage | Every function but `main` is `hidden`, so LLVM does not inline a large one with several callers, and keeps a copy of each one it inlined everywhere. At `06d0dc17338b`, `f32_bits_matches` in the CPU filter's loop cost 1.6 times what it costs with internal linkage, which matched Rust. At `ea0d9e8ca321` and `311a9f4d3459` internal linkage no longer inlines it, and is the slower of the two (399 ms against 303 at `311a9f4d3459`); not traced. At `a41e74d89a85` internal linkage is faster again: 213 ms against 302, and 47 against 131 for the `flat` way. The CPU driver no longer calls it there. [Vx#4571](https://github.com/vx-lang/Vx/issues/4571). Tracked in [#126](https://github.com/minzyfox/vinyl/issues/126). |
 | F24: An `if` as the extent of a generic tensor | In a function generic over a tensor's element type, an `if` expression as the extent fails MLIR verification on the AST code generator; the flat code generator builds it. Worked around with the extent in a `let` first (`room` in src/exec/cpu.vx). [Vx#4963](https://github.com/vx-lang/Vx/issues/4963). Tracked in [#129](https://github.com/minzyfox/vinyl/issues/129). |
+| F25: A reference to a field of a `Vec` element | `&v.get_ref(i).a` cannot be returned (E4005, "points into this function's stack frame"), though `v.get_ref(i)` can. Worked around in `WorkList` (src/file/work.vx), which keeps each chunk's decompressed bytes in a vector of its own. [Vx#5405](https://github.com/vx-lang/Vx/issues/5405). Tracked in [#140](https://github.com/minzyfox/vinyl/issues/140). |
+| F26: A `match` binding named like the `let mut` it is assigned to | On the AST code generator, `d = match o { Some(d) => d, .. }` fails MLIR verification; the flat code generator builds it. Worked around in `walk_pages` (src/file/pages.vx), which keeps a data page's row count and encoding as numbers. [Vx#4827](https://github.com/vx-lang/Vx/issues/4827). Tracked in [#141](https://github.com/minzyfox/vinyl/issues/141). |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices
 
@@ -477,6 +479,56 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   verification failed", and generic tensors on the AST code generator, found only other shapes
   ([Vx#4266](https://github.com/vx-lang/Vx/issues/4266), closed, a tensor literal that holds the
   variable of an `i64` loop).
+
+### F25. A reference to a field of a `Vec` element cannot be returned
+
+- **Revision:** `a41e74d89a85`, found while writing alpha step A5 (`WorkList::spans`, src/file/work.vx).
+- **Reproducer:** `repros/field_of_vec_element.vx`:
+
+  ```sh
+  scripts/vxc --run repros/field_of_vec_element.vx
+  ```
+
+- **Expected:** prints `7 7`. `v.get_ref(i)` is a `&Item` into the vector's buffer, which the
+  caller's `&v` keeps alive, so a reference to one of its fields points there too.
+- **Actual:** E4005 on `first_a`, "this returns a value that points into this function's stack
+  frame". Returning `v.get_ref(i)` itself compiles, and so does reading a field through it at the
+  call (`item(&v, 0).a.get(0)`). The same with the element bound to a local first, and in a method
+  of a struct that holds the vector, as `WorkList` is.
+- **Workaround:** keep the field in a vector of its own, so the method returns an element, not a
+  field of one: `WorkList` holds `pages`, `compressed` and `decompressed` side by side rather than
+  one `Vec` of `ChunkPages`.
+- **Issue:** [Vx#5405](https://github.com/vx-lang/Vx/issues/5405), open, "check: E4005 refuses a
+  reference to a field reached through a local reference or a call". It is not specific to `Vec`:
+  `&r.a` fails whenever `r` is a local reference or a call that returns one, and compiles only when
+  `r` is a reference parameter. Earlier searches found only other shapes:
+  [Vx#4428](https://github.com/vx-lang/Vx/issues/4428) (closed),
+  [Vx#4168](https://github.com/vx-lang/Vx/issues/4168) (closed) and
+  [Vx#5166](https://github.com/vx-lang/Vx/issues/5166) (open, a test of each borrow rule in each
+  construct).
+- **Suggested change:** give `&e.field` the provenance of `e` when `e` is a reference.
+
+### F26. A `match` binding named like the `let mut` it is assigned to fails on the AST code generator
+
+- **Revision:** `a41e74d89a85`, found while writing alpha step A5 (`walk_pages`, src/file/pages.vx):
+  `scripts/test-vx.sh` runs every test on both code generators, and the 8 tests that walk pages
+  failed on the AST one.
+- **Reproducer:** `repros/match_binding_named_like_let_mut.vx`:
+
+  ```sh
+  scripts/vxc --legacy-codegen --run repros/match_binding_named_like_let_mut.vx
+  scripts/vxc --run repros/match_binding_named_like_let_mut.vx
+  ```
+
+- **Expected:** both print `7`.
+- **Actual:** the flat code generator prints it. The AST code generator stops with "'llvm.load'
+  op operand #0 must be LLVM pointer type, but got '!llvm.struct<"H", (i32, i32)>'" and "MLIR
+  verification failed". It needs a `let mut d` of a struct type, assigned a `match` whose arm
+  binds `d` too; with the binding named `h` it builds.
+- **Workaround:** give the binding another name, or keep the fields that are needed as numbers:
+  `walk_pages` keeps a data page's `rows` and `encoding` rather than a `DataPageHeader`.
+- **Issue:** [Vx#4827](https://github.com/vx-lang/Vx/issues/4827), open, "legacy codegen: a match
+  binding named like an earlier `let mut` fails MLIR verification".
 
 ## Investigations
 

@@ -143,6 +143,9 @@ struct PlannedColumn {
   // True when the metadata of a chunk of the column lists a dictionary page or a dictionary
   // encoding (alpha step A4). Its pages may still switch to PLAIN, chunk by chunk and page by page.
   dictionary: bool,
+  // The codec of the column's compressed chunks (alpha step A5), or `CODEC_UNCOMPRESSED` when
+  // no chunk is compressed. Each chunk has its own codec, in `ChunkRange::codec`.
+  codec: i32,
   role: ColumnRole,
 }
 
@@ -161,6 +164,11 @@ struct ChunkRange {
   offset: u64,
   len: u64,
   num_values: i64,
+  // How the chunk's pages are compressed, a `CODEC_` value that `check_column` admitted, and its
+  // total_uncompressed_size: the page walk refuses a compressed chunk whose pages decompress to
+  // more, so it bounds the chunk's decompressed bytes.
+  codec: i32,
+  uncompressed: u64,
 }
 
 impl Copy for ChunkRange {}
@@ -299,16 +307,34 @@ fn column_has_dictionary(m: &FileMetaData, c: i32) -> bool {
   return false;
 }
 
+// The codec of the first compressed chunk of file column `c`, or `CODEC_UNCOMPRESSED`.
+fn column_codec(m: &FileMetaData, c: i32) -> i32 {
+  let mut g: i32 = 0;
+  while g < m.row_groups.len() {
+    match m.row_groups.get_ref(g).columns.get_ref(c).meta_data {
+      Option<ColumnMetaData>::Some(cm) => {
+        if cm.codec != CODEC_UNCOMPRESSED {
+          return cm.codec;
+        }
+      }
+      Option<ColumnMetaData>::None() => {}
+    }
+    g += 1;
+  }
+  return CODEC_UNCOMPRESSED;
+}
+
 // The physical types that Vinyl reads, in flat columns of PLAIN values.
 fn reads_type(t: i32) -> bool {
   return t == TYPE_INT32 || t == TYPE_INT64 || t == TYPE_FLOAT || t == TYPE_DOUBLE || t == TYPE_BOOLEAN;
 }
 
 // True when `engine` decodes and filters columns of physical type `t`. Both engines read the
-// same types: INT32, INT64, FLOAT, DOUBLE and BOOLEAN, PLAIN, in uncompressed V1 pages.
+// same types: INT32, INT64, FLOAT, DOUBLE and BOOLEAN, PLAIN, in V1 pages.
 // The Apple GPU compares DOUBLE values by their bits, as Metal has no `double`.
 // `check_column` and `check_page` refuse the rest for every engine. This table,
-// `engine_reads_nulls` and `engine_reads_dictionaries` are where the engines differ.
+// `engine_reads_nulls`, `engine_reads_dictionaries` and `engine_reads_compressed` are where
+// the engines differ.
 fn engine_reads(engine: Engine, t: i32) -> bool {
   match engine {
     Engine::Cpu() => {
@@ -323,6 +349,20 @@ fn engine_reads(engine: Engine, t: i32) -> bool {
 // True when `engine` reads dictionary-encoded columns. The Apple GPU does not decode dictionary
 // indexes yet, so a forced GPU scan of such a column is refused, never run on the CPU.
 fn engine_reads_dictionaries(engine: Engine) -> bool {
+  match engine {
+    Engine::Cpu() => {
+      return true;
+    }
+    Engine::AppleGpu() => {
+      return false;
+    }
+  }
+}
+
+// True when `engine` reads compressed columns. The Apple GPU's staging of decompressed pages is
+// not designed yet (milestone 3), so a forced GPU scan of such a column is refused, never run on
+// the CPU.
+fn engine_reads_compressed(engine: Engine) -> bool {
   match engine {
     Engine::Cpu() => {
       return true;
@@ -734,6 +774,11 @@ impl Scan {
         return Result<ScanPlan, ParseError>::Err(parse_error(ErrorKind::Unsupported, e.offset,
           "the Apple GPU does not read dictionary-encoded columns yet"));
       }
+      let codec = column_codec(m, c);
+      if codec != CODEC_UNCOMPRESSED && !engine_reads_compressed(engine) {
+        return Result<ScanPlan, ParseError>::Err(parse_error(ErrorKind::Unsupported, e.offset,
+          "the Apple GPU does not read compressed columns yet"));
+      }
       let mut is_output = false;
       let mut j: i32 = 0;
       while j < outputs.len() {
@@ -751,7 +796,7 @@ impl Scan {
       };
       let _pushed = columns.push(PlannedColumn {
         name: name_string(e.name, e.offset)?, column: c, physical_type: t, nullable: nullable,
-        dictionary: dictionary, role: role
+        dictionary: dictionary, codec: codec, role: role
       });
       i += 1;
     }
@@ -806,13 +851,23 @@ impl Scan {
             parse_error(ErrorKind::BadLength, chunk.offset, "a column chunk lies outside the file's data")
           );
         }
+        if cm.codec != CODEC_UNCOMPRESSED && cm.total_uncompressed_size < 0 {
+          return Result<ScanPlan, ParseError>::Err(
+            parse_error(ErrorKind::BadLength, chunk.offset, "a column chunk has a negative total_uncompressed_size")
+          );
+        }
         if cm.num_values != rg.num_rows {
           return Result<ScanPlan, ParseError>::Err(
             parse_error(ErrorKind::Malformed, chunk.offset, "a flat column chunk's num_values is not its row group's num_rows")
           );
         }
         let _pushed = chunks.push(ChunkRange {
-          offset: first_page as u64, len: cm.total_compressed_size as u64, num_values: cm.num_values
+          offset: first_page as u64, len: cm.total_compressed_size as u64, num_values: cm.num_values,
+          codec: cm.codec, uncompressed: if cm.codec == CODEC_UNCOMPRESSED {
+            0u64
+          } else {
+            cm.total_uncompressed_size as u64
+          }
         });
         read_bytes += cm.total_compressed_size as u64;
         i2 += 1;
@@ -884,7 +939,7 @@ impl ScanPlan {
       name.push_str(&c.name);
       let _pushed = columns.push(PlannedColumn {
         name: name, column: c.column, physical_type: c.physical_type, nullable: c.nullable,
-        dictionary: c.dictionary, role: c.role
+        dictionary: c.dictionary, codec: c.codec, role: c.role
       });
       i += 1;
     }
@@ -980,6 +1035,9 @@ impl ScanPlan {
       }
       if c.dictionary {
         s.push_str(&text(" dictionary"));
+      }
+      if c.codec == CODEC_SNAPPY {
+        s.push_str(&text(" snappy"));
       }
       s.push_str(&text(": "));
       s.push_str(&text(role_name(c.role)));

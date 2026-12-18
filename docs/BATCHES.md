@@ -96,6 +96,10 @@ decode scratch; the GPU refuses optional columns. A column with a dictionary add
 4 bytes a row (the indexes) and twice its chunk's bytes (the dictionary and its match table;
 16 times for a `BOOLEAN` dictionary, whose entries are bits in the file) to the decode scratch
 of each of its chunks, and the largest chunk's scratch counts; the GPU refuses such columns.
+A compressed chunk (alpha step A5) adds, on the CPU, its decompressed pages, which the work list
+holds for the whole run: its `total_uncompressed_size`, which the page walk enforces as a bound
+(DECODE.md, "Snappy compression"). Every compressed chunk of the run counts, not only the
+largest. The GPU refuses compressed columns.
 
 | Part | CPU driver | GPU driver |
 |---|---|---|
@@ -168,7 +172,7 @@ for milestone 1's fixtures.
 | Idea | From | Here |
 |---|---|---|
 | Admit row groups by size, in order | Polars' byte semaphore; cuDF's pass | Packing by decoded size |
-| One limit, divided between input, decompression and output | cuDF's three limits | One `budget`. Input is mapped; decompression joins the count in milestone 3 |
+| One limit, divided between input, decompression and output | cuDF's three limits | One `budget`. Input is mapped; decompressed pages count since alpha step A5 |
 | Output below `2^31` rows | cuDF | The per-batch row cut |
 | Budget refusal as its own error | Polars' `WouldOverAllocate` | `OverBudget` |
 | One failure point, at the first row the failed work served; work ahead fails quietly | Hardwood's read pipeline | [Failures](#failures) |
