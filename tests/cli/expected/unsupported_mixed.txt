@@ -1,4 +1,4 @@
 $ vinyl scan fixtures/generated/unsupported/mixed.parquet
 -- stderr
-error: unsupported: ZSTD compression is not supported yet (alpha step A5b) (byte 733)
+error: unsupported: GZIP and LZ4_RAW compression are undecided (milestone 3) (byte 739)
 -- exit 1

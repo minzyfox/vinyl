@@ -58,8 +58,9 @@ TYPES_QUERIES = {
 
 
 def check_codec(name, groups, settings):
-    """Every chunk is SNAPPY when `settings` ask for it (alpha step A5), and none otherwise."""
-    want = 'SNAPPY' if settings['compression'] == 'SNAPPY' else None
+    """Every chunk is SNAPPY or ZSTD when `settings` ask for it (alpha steps A5 and A5b), and
+    none otherwise."""
+    want = settings['compression'] if settings['compression'] in ('SNAPPY', 'ZSTD') else None
     for columns in groups:
         for col in columns:
             if col.get('codec') != want:
@@ -228,6 +229,8 @@ DICTIONARY_SETTINGS = dict(TYPES_SETTINGS, version='2.6', use_dictionary=True, c
 DICTIONARY_V1_SETTINGS = dict(DICTIONARY_SETTINGS, version='1.0')
 SNAPPY_TYPES_SETTINGS = dict(TYPES_SETTINGS, compression='SNAPPY')
 SNAPPY_DICTIONARY_SETTINGS = dict(DICTIONARY_SETTINGS, compression='SNAPPY')
+ZSTD_TYPES_SETTINGS = dict(TYPES_SETTINGS, compression='ZSTD')
+ZSTD_DICTIONARY_SETTINGS = dict(DICTIONARY_SETTINGS, compression='ZSTD')
 DICTIONARY_SCHEMA = pa.schema([pa.field('id', pa.int32(), nullable=False),
                                pa.field('small', pa.int32(), nullable=False),
                                pa.field('big', pa.int64()),
@@ -370,6 +373,11 @@ def generate(output):
     manifest['fixtures'].append(generate_types(output, 'types_snappy', SNAPPY_TYPES_SETTINGS))
     manifest['fixtures'].append(generate_nullable(output, 'nullable_snappy', SNAPPY_TYPES_SETTINGS))
     manifest['fixtures'].append(generate_dictionary(output, 'dictionary_snappy', SNAPPY_DICTIONARY_SETTINGS,
+                                                    'RLE_DICTIONARY'))
+    # And with ZSTD, pinned Polars' default codec (alpha step A5b), at pyarrow's default level.
+    manifest['fixtures'].append(generate_types(output, 'types_zstd', ZSTD_TYPES_SETTINGS))
+    manifest['fixtures'].append(generate_nullable(output, 'nullable_zstd', ZSTD_TYPES_SETTINGS))
+    manifest['fixtures'].append(generate_dictionary(output, 'dictionary_zstd', ZSTD_DICTIONARY_SETTINGS,
                                                     'RLE_DICTIONARY'))
     count = generate_variants(output, SETTINGS)
     manifest['case_manifest'] = 'cases.manifest.json'

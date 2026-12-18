@@ -45,9 +45,11 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(module.upstream_issue('bad_data/variants/variant_version_2_header.parquet', None)[0], 'unsupported')
 
     def test_unsupported_features_have_specific_reasons(self):
-        result = module.classify(ROOT / 'fixtures/generated/unsupported/zstd.parquet')
+        result = module.classify(ROOT / 'fixtures/generated/unsupported/gzip.parquet')
         self.assertEqual(result['classification'], 'unsupported')
-        self.assertIn('codec_zstd', result['reason_codes'])
+        self.assertIn('codec_gzip', result['reason_codes'])
+        result = module.classify(ROOT / 'fixtures/generated/types_zstd.parquet')
+        self.assertEqual(result['classification'], 'supported')
         result = module.classify(ROOT / 'fixtures/generated/types_snappy.parquet')
         self.assertEqual(result['classification'], 'supported')
         result = module.classify(ROOT / 'fixtures/generated/nullable.parquet')

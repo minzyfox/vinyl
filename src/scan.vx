@@ -1039,6 +1039,9 @@ impl ScanPlan {
       if c.codec == CODEC_SNAPPY {
         s.push_str(&text(" snappy"));
       }
+      if c.codec == CODEC_ZSTD {
+        s.push_str(&text(" zstd"));
+      }
       s.push_str(&text(": "));
       s.push_str(&text(role_name(c.role)));
       s.push_ascii(10u8);

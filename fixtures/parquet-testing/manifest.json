@@ -2068,7 +2068,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/alp_extended.zstd.parquet",
       "reason_codes": [
-        "codec_zstd",
         "encoding_unknown"
       ],
       "row_groups": 5,
@@ -2219,7 +2218,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/byte_stream_split.zstd.parquet",
       "reason_codes": [
-        "codec_zstd",
         "encoding_byte_stream_split"
       ],
       "row_groups": 1,
@@ -3419,7 +3417,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/delta_length_byte_array.parquet",
       "reason_codes": [
-        "codec_zstd",
         "encoding_delta_length_byte_array",
         "logical_type",
         "physical_type_byte_array"
@@ -3956,7 +3953,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/geospatial/geography-lines.parquet",
       "reason_codes": [
-        "codec_zstd",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -3986,7 +3982,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/geospatial/geography-points.parquet",
       "reason_codes": [
-        "codec_zstd",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -4016,7 +4011,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/geospatial/geography-polygons.parquet",
       "reason_codes": [
-        "codec_zstd",
         "logical_type",
         "physical_type_byte_array"
       ],
@@ -6141,7 +6135,6 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/nested_structs.rust.parquet",
       "reason_codes": [
-        "codec_zstd",
         "logical_type",
         "nested_schema"
       ],
@@ -6499,7 +6492,7 @@
       "evidence": "schema and column-chunk metadata",
       "file": "data/page_v2_empty_compressed.parquet",
       "reason_codes": [
-        "codec_zstd"
+        "data_page_v2"
       ],
       "row_groups": 1,
       "rows": 10,
@@ -8415,5 +8408,5 @@
   "reader_results": "not_run_reader_not_implemented",
   "repository": "https://github.com/apache/parquet-testing",
   "revision": "0e00127a431f83388d38eebb22cf644d06e86a15",
-  "scope": "flat_required_or_optional_INT32_INT64_FLOAT_DOUBLE_BOOLEAN_plain_or_dictionary_uncompressed_or_snappy_V1"
+  "scope": "flat_required_or_optional_INT32_INT64_FLOAT_DOUBLE_BOOLEAN_plain_or_dictionary_uncompressed_snappy_or_zstd_V1"
 }

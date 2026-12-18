@@ -1,4 +1,4 @@
-$ vinyl explain fixtures/generated/unsupported/zstd.parquet
+$ vinyl explain fixtures/generated/unsupported/gzip.parquet
 engine: cpu
-unsupported: ZSTD compression is not supported yet (alpha step A5b) (byte 192)
+unsupported: GZIP and LZ4_RAW compression are undecided (milestone 3) (byte 206)
 -- exit 0

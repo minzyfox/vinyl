@@ -1,0 +1,13 @@
+$ vinyl scan fixtures/generated/types_zstd.parquet --batches 12k --select flag,real --limit 3
+batch 1: 257 rows
+ flag                     real
+-----  -----------------------
+ true                        0
+false  -2.225073858507201e-308
+false                       20
+batch 2: 257 rows
+batch 3: 257 rows
+batch 4: 254 rows
+... 1022 more rows (--limit all prints them)
+1025 rows in X ms on cpu
+-- exit 0

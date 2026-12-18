@@ -11,6 +11,11 @@
 # end of its metadata (or to its 28-byte footer signature, when FileMetaData has
 # encryption_algorithm), and decode to the digest in fixtures/parquet-testing/metadata.json,
 # which scripts/generate-metadata-reference.py computes with Apache Thrift.
+#
+# Then it decompresses every ZSTD page of the corpus with src/codec/zstd.vx
+# (tests/corpus/zstd_pages.vx). Each must give the bytes that pinned pyarrow gives: the digests
+# in fixtures/parquet-testing/zstd_pages.json, which scripts/generate-zstd-corpus-pages.py
+# computes.
 set -uo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -71,6 +76,40 @@ for mode in "$@"; do
     echo "pass thrift_skip ($mode): $summary"
   else
     echo "FAIL thrift_skip ($mode), exit $status: $summary"
+    failed=1
+  fi
+done
+
+# Quintuples of words for tests/corpus/zstd_pages.vx: the path, the offset and length of the
+# page's ZSTD bytes, its uncompressed length and pyarrow's digest.
+pages=()
+while IFS= read -r line; do
+  pages+=($line)
+done < <(python3 -I - "$root/fixtures/parquet-testing/zstd_pages.json" \
+  "$root/fixtures/parquet-testing/manifest.json" "$corpus" <<'EOF'
+import json, sys
+pages, manifest, corpus = json.load(open(sys.argv[1])), json.load(open(sys.argv[2])), sys.argv[3]
+if pages['revision'] != manifest['revision']:
+    sys.exit('error: fixtures/parquet-testing/zstd_pages.json is for another corpus revision')
+for p in pages['pages']:
+    print(f"{corpus}/{p['file']}", p['offset'], p['compressed'], p['uncompressed'], p['fnv'])
+EOF
+)
+
+for mode in "$@"; do
+  case $mode in
+    flat) out=$(VX_FLAT_DBG=1 "$vxc" --package "vinyl=$root/src" --run tests/corpus/zstd_pages.vx -- "${pages[@]}" 2>&1) ;;
+    ast)  out=$("$vxc" --legacy-codegen --package "vinyl=$root/src" --run tests/corpus/zstd_pages.vx -- "${pages[@]}" 2>&1) ;;
+    O3)   out=$("$vxc" -O3 --package "vinyl=$root/src" --run tests/corpus/zstd_pages.vx -- "${pages[@]}" 2>&1) ;;
+  esac
+  status=$?
+  out=$(printf '%s\n' "$out" | grep -vE '^\[JIT\]|W1007')
+  printf '%s\n' "$out" | grep -E '^FAIL|^  |fallback|declined' | sed 's/^/  /'
+  summary=$(printf '%s\n' "$out" | grep -E '^decompressed' | tail -1)
+  if [ $status -eq 0 ]; then
+    echo "pass zstd_pages ($mode): $summary"
+  else
+    echo "FAIL zstd_pages ($mode), exit $status: $summary"
     failed=1
   fi
 done

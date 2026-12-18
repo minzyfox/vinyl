@@ -9,7 +9,7 @@ schema_nullable schema fixtures/generated/nullable.parquet
 schema_dictionary schema fixtures/generated/dictionary.parquet
 explain_cpu explain fixtures/generated/multi_page_groups.parquet --select value --filter id<3
 explain_gpu explain fixtures/generated/edges.parquet --engine apple_gpu --filter value>=20
-explain_unsupported explain fixtures/generated/unsupported/zstd.parquet
+explain_unsupported explain fixtures/generated/unsupported/gzip.parquet
 explain_types explain fixtures/generated/types.parquet --select id,real --filter real>20
 explain_nullable explain fixtures/generated/nullable.parquet --select id,note --filter big!=0
 explain_nullable_gpu explain fixtures/generated/nullable.parquet --engine apple_gpu --select id,note
@@ -17,6 +17,8 @@ explain_dictionary explain fixtures/generated/dictionary.parquet --select id,fla
 explain_dictionary_gpu explain fixtures/generated/dictionary.parquet --engine apple_gpu --select real
 explain_snappy explain fixtures/generated/types_snappy.parquet --select id,real --filter real>20
 explain_snappy_gpu explain fixtures/generated/types_snappy.parquet --engine apple_gpu --select id
+explain_zstd explain fixtures/generated/types_zstd.parquet --select id,real --filter real>20
+explain_zstd_gpu explain fixtures/generated/types_zstd.parquet --engine apple_gpu --select id
 scan_edges scan fixtures/generated/edges.parquet --limit all
 scan_limit scan fixtures/generated/multi_page_groups.parquet --limit 3
 scan_limit_zero scan fixtures/generated/edges.parquet --limit 0
@@ -43,6 +45,10 @@ scan_filter_snappy_nullable scan fixtures/generated/nullable_snappy.parquet --fi
 scan_filter_snappy_dictionary scan fixtures/generated/dictionary_snappy.parquet --filter value>20 --select id,value,small --limit 8
 scan_batches_snappy scan fixtures/generated/types_snappy.parquet --batches 12k --select flag,real --limit 3
 scan_mixed_snappy scan fixtures/generated/unsupported/mixed.parquet --select note,big --filter note>0
+scan_zstd scan fixtures/generated/types_zstd.parquet --limit 18
+scan_filter_zstd_nullable scan fixtures/generated/nullable_zstd.parquet --filter note>0 --select id,note,flag,gone --limit 8
+scan_filter_zstd_dictionary scan fixtures/generated/dictionary_zstd.parquet --filter value>20 --select id,value,small --limit 8
+scan_batches_zstd scan fixtures/generated/types_zstd.parquet --batches 12k --select flag,real --limit 3
 scan_batches scan fixtures/generated/multi_page_groups.parquet --batches 4k --limit 260
 scan_over_budget scan fixtures/generated/multi_page_groups.parquet --batches 100
 unsupported_byte_array scan fixtures/generated/unsupported/byte_array.parquet

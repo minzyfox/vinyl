@@ -1,0 +1,2082 @@
+// ZSTD decompression, for the pages of a ZSTD column chunk (alpha step A5b).
+//
+// Parquet stores each compressed page as whole ZSTD frames (RFC 8878): pyarrow and Polars write
+// one frame, with its content size and no checksum. A frame is a magic number, a header (window,
+// dictionary id, content size, checksum flag), then blocks, each raw, RLE or compressed, of at
+// most 128 KiB of output, and an optional XXH64 checksum. Frames may follow each other, with
+// skippable frames between them, as libzstd's `ZSTD_decompress` accepts.
+//
+// The decoder of a compressed block comes from securl (github.com/vx-lang/securl,
+// src/securl/zstd.vx at 54cac698, itself after the educational decoder of the zstd project): FSE
+// tables, Huffman-coded literals in one or four streams, the sequences, repeat offsets and the
+// XXH64 checksum. securl decodes a body that arrives in pieces; here a page is one whole input
+// of known output size. So a block decodes straight into the output, which is also the history
+// that matches copy from, and a match may not reach before the start of its own frame.
+//
+// The parts copied from securl (the block decoder, and `run_seqs` and its copies from securl's
+// src/sys/copy.vx) are Copyright (c) 2026, Aditya Kumar, and the contributors of securl, under
+// the permission notice in third_party/securl/LICENSE.
+//
+// Every read stays inside the page and every write inside its declared size. Refused, with the
+// file offset of the frame, block or checksum at fault: input that ends inside a frame, an
+// unknown magic number, a reserved bit, a frame that needs a dictionary or a window above
+// 128 MiB (libzstd's default limit), a reserved block type, a block larger than its frame
+// allows, a compressed block that does not decode, a frame whose output is not its content size
+// or whose checksum does not match, output past the page's uncompressed size, and frames that
+// end before it. On an error the output is as it was.
+//
+// A block of 4 bytes (a header and one byte) can repeat that byte 128 Ki times, so a page of `n`
+// bytes declares at most 2^15 times `n`. `zstd_fits` checks a page header against that bound,
+// and the page walk's limits (the chunk's total_uncompressed_size and 2^31 bytes) bound the
+// rest.
+import core::mem;
+import core::num;
+import core::option;
+import core::ptr;
+import core::result;
+import std::vec;
+import vinyl::error;
+import vinyl::file::bytes;
+
+/// The most output bytes that each byte of a ZSTD page may produce: an RLE block of 4 bytes
+/// writes at most 128 KiB.
+pub const ZSTD_MAX_RATIO: u64 = 32768u64;
+
+/// True when ZSTD frames of `compressed` bytes may hold `uncompressed` bytes.
+pub fn zstd_fits(compressed: u64, uncompressed: u64) -> bool {
+  return uncompressed <= compressed * ZSTD_MAX_RATIO;
+}
+
+// The magic numbers of a frame, and of a skippable frame without its low 4 bits.
+const ZSTD_MAGIC: i64 = 4247762216i64;
+const SKIPPABLE_MAGIC: i64 = 25481893i64;
+
+// The kinds of blocks.
+const BLOCK_RAW: i32 = 0;
+const BLOCK_RLE: i32 = 1;
+const BLOCK_COMPRESSED: i32 = 2;
+
+// The most bytes that a block holds, and the biggest window that libzstd accepts by default:
+// 2^27 bytes and one.
+const BLOCK_MAX: i32 = 131072;
+const WINDOW_LIMIT: i64 = 134217729i64;
+// The entries of each table of `seq_entries`: 2 to the largest log, ML_MAX_LOG.
+const TABLE_SIZE: i32 = 512;
+// The entries of `HufTable.dec`: those of a code of 11 bits, the longest.
+const HUF_TABLE: i32 = 2048;
+
+// The largest symbol of each code of the sequences, and the largest accuracy of its table.
+const LL_MAX_CODE: i32 = 35;
+const ML_MAX_CODE: i32 = 52;
+const OF_MAX_CODE: i32 = 31;
+const LL_MAX_LOG: i32 = 9;
+const ML_MAX_LOG: i32 = 9;
+const OF_MAX_LOG: i32 = 8;
+
+// The modes of the tables of the sequences.
+const MODE_PREDEFINED: i32 = 0;
+const MODE_RLE: i32 = 1;
+const MODE_FSE: i32 = 2;
+
+// The codes of the sequences: literal lengths, match lengths and offsets.
+const KIND_LL: i32 = 0;
+const KIND_ML: i32 = 1;
+const KIND_OF: i32 = 2;
+
+// A sequence reads at most 89 bits: 31 + 16 + 16 for its values and 9 + 9 + 8 for the states.
+// While more than this many bits are left, its reads need no check of the stream's start.
+const SEQ_FAST_BITS: i64 = 128i64;
+
+// What a compressed block gives: decoded, malformed, or more output than the page has room for.
+const BLOCK_OK: i32 = 0;
+const BLOCK_BAD: i32 = 1;
+const BLOCK_PAST: i32 = 2;
+
+// The primes of XXH64.
+const P1: u64 = 11400714785074694791u64;
+const P2: u64 = 14029467366897019727u64;
+const P3: u64 = 1609587929392839161u64;
+const P4: u64 = 9650029242287828579u64;
+const P5: u64 = 2870177450012600261u64;
+
+// The bytes of a chunk of the copies, and the longest copy that goes in chunks.
+const CHUNK: i32 = 16;
+
+/// An FSE decoding table: for each state, its symbol, how many bits to read, and the base of
+/// the next state. For a code of the sequences, `seq` has all of a state in one number
+/// (`seq_entries`).
+struct FseTable {
+  log: i32,
+  symbols: Vec<i32>,
+  bits: Vec<i32>,
+  base: Vec<i32>,
+  seq: Vec<u64>,
+  ready: bool,
+}
+
+/// A Huffman decoding table for the literals: for each value of `max_bits` bits, its symbol
+/// and the length of its code in one number, `length * 256 + symbol`, then 0 up to HUF_TABLE
+/// entries.
+struct HufTable {
+  max_bits: i32,
+  dec: Vec<i32>,
+  ready: bool,
+}
+
+/// A bit stream read backwards from the end of `src[start..end)`, as zstd writes its
+/// Huffman, FSE and sequence streams. `offset` counts the bits that are left; below 0, the
+/// reads give zero bits.
+struct BackBits {
+  start: i32,
+  offset: i64,
+  // Up to 64 bits of the stream from bit `win_lo`, which is at the start of a byte, so that most
+  // reads take their bits from it. `win_lo` is -1 before the first read.
+  win: u64,
+  win_lo: i64,
+}
+
+/// The offsets of the last three matches, the last one first.
+struct Reps {
+  r0: i64,
+  r1: i64,
+  r2: i64,
+}
+
+/// A ZSTD decoder, which keeps its tables and buffers from one page to the next. Make one with
+/// `zstd_decoder` and decompress each page with `decompress`.
+pub struct ZstdDecoder {
+  // A copy of the page's compressed bytes, which the block decoders index.
+  input: Vec<u8>,
+  // The frame: its window, the size that its header gives (-1 when it gives none), and the
+  // largest block it allows.
+  window: i64,
+  content_size: i64,
+  block_max: i32,
+  rep0: i64,
+  rep1: i64,
+  rep2: i64,
+  // The tables that a block may use again in the next one of its frame.
+  huf: HufTable,
+  ll: FseTable,
+  of: FseTable,
+  ml: FseTable,
+  // The predefined tables of RFC 8878, built at the first page.
+  ll_default: FseTable,
+  of_default: FseTable,
+  ml_default: FseTable,
+  defaults_ready: bool,
+  // The sequences of a block, one number each (`decode_seqs`). Its length is the most that a
+  // block had; `decode_seqs` sets the first ones.
+  seqs: Vec<u64>,
+  // The entries of the three tables of the sequences in one vector, for `decode_seqs`.
+  seq_tab: Vec<u64>,
+}
+
+fn empty_fse() -> FseTable {
+  return FseTable {
+    log: 0, symbols: Vec<i32>::new(), bits: Vec<i32>::new(), base: Vec<i32>::new(), seq: Vec<u64>::new(),
+    ready: false
+  };
+}
+
+fn copy_fse(t: &FseTable) -> FseTable {
+  let mut out = empty_fse();
+  out.log = t.log;
+  for s in t.symbols.iter() {
+    out.symbols.push(*s);
+  }
+  for b in t.bits.iter() {
+    out.bits.push(*b);
+  }
+  for b in t.base.iter() {
+    out.base.push(*b);
+  }
+  for e in t.seq.iter() {
+    out.seq.push(*e);
+  }
+  out.ready = t.ready;
+  return out;
+}
+
+fn empty_huf() -> HufTable {
+  return HufTable {
+    max_bits: 0, dec: Vec<i32>::new(), ready: false
+  };
+}
+
+/// A decoder with no tables yet. It allocates nothing until its first page.
+pub fn zstd_decoder() -> ZstdDecoder {
+  return ZstdDecoder {
+    input: Vec<u8>::new(),
+    window: 0i64,
+    content_size: -1i64,
+    block_max: 0,
+    rep0: 1i64,
+    rep1: 4i64,
+    rep2: 8i64,
+    huf: empty_huf(),
+    ll: empty_fse(),
+    of: empty_fse(),
+    ml: empty_fse(),
+    ll_default: empty_fse(),
+    of_default: empty_fse(),
+    ml_default: empty_fse(),
+    defaults_ready: false,
+    seqs: Vec<u64>::new(),
+    seq_tab: Vec<u64>::new()
+  };
+}
+
+/// Decompress the ZSTD frames `block`, which must hold `expected` bytes, and append them to
+/// `out`, with a decoder of its own. `ZstdDecoder::decompress` says the rest.
+pub fn zstd_decompress(
+  block: ByteReader,
+  expected: u64,
+  out: &mut Vec<u8>
+) -> Result<u64, ParseError> {
+  let mut z = zstd_decoder();
+  return z.decompress(block, expected, out);
+}
+
+/// The place of the highest bit that is set in `x`, which is more than 0.
+fn high_bit(x: i64) -> i32 {
+  return 63 - ((x as u64).leading_zeros() as i32);
+}
+
+/// `n` bits (at most 32) of `src` from bit `bitpos` after byte `start`, the first one in the
+/// lowest place. Bits after byte `end` read as 0.
+fn le_bits(src: &Vec<u8>, start: i32, end: i32, bitpos: i64, n: i32) -> i64 {
+  if n == 0 {
+    return 0i64;
+  }
+  let first = start + ((bitpos >> 3i64) as i32);
+  let shift = bitpos & 7i64;
+  let mut v: u64 = 0u64;
+  let mut k = 0;
+  while k < 5 && first + k < end {
+    v = v | ((src.get(first + k) as u64) << ((8 * k) as u64));
+    k = k + 1;
+  }
+  let mask = (1u64 << (n as u64)) - 1u64;
+  return ((v >> (shift as u64)) & mask) as i64;
+}
+
+/// The 4 bytes at `at` as a little-endian number.
+fn le32(src: &Vec<u8>, at: i32) -> i64 {
+  return (src.get(at) as i64) + ((src.get(at + 1) as i64) << 8i64) + ((src.get(at + 2) as i64) << 16i64) +
+  ((src.get(at + 3) as i64) << 24i64);
+}
+
+/// The 8 bytes of `v` from `at` on, as a number with the first byte lowest. One check of the
+/// range for all 8, which the compiler then reads in one load. Stops the program when they are
+/// not all in `v`: every caller reads inside a stream that it checked.
+fn le64_at(v: &Vec<u8>, at: i32) -> u64 {
+  if at < 0 || at > v.len() - 8 {
+    le64_out_of_range();
+  }
+  // `v[at .. at + 8)` lies inside `v`, checked above.
+  let p = add(v.as_mut_ptr() as *const u8, at as usize);
+  return unsafe {
+    (read(p) as u64) | ((read(add(p, 1usize)) as u64) << 8u64) | ((read(add(p, 2usize)) as u64) << 16u64) |
+    ((read(add(p, 3usize)) as u64) << 24u64) | ((read(add(p, 4usize)) as u64) << 32u64) |
+    ((read(add(p, 5usize)) as u64) << 40u64) | ((read(add(p, 6usize)) as u64) << 48u64) |
+    ((read(add(p, 7usize)) as u64) << 56u64)
+  };
+}
+
+/// The stop of `le64_at`, apart from it, so that the compiler puts the read where it is used.
+fn le64_out_of_range() -> void {
+  panic("le64_at: the 8 bytes are not all there");
+}
+
+/// `n` zero bytes, for a buffer that the literal decoders fill.
+fn zeroed_bytes(n: i32) -> Vec<u8> {
+  if n < 0 {
+    panic("zeroed_bytes: a length below 0");
+  }
+  return unsafe { Vec<u8>::zeroed(n) };
+}
+
+/// Add the bytes of `src` from `start` up to `end` to the end of `dst`. Stops the program when
+/// the range is not inside `src`.
+fn append_range(dst: &mut Vec<u8>, src: &Vec<u8>, start: i32, end: i32) -> void {
+  if start < 0 || end < start || end > src.len() {
+    panic("append_range: the range is not inside the bytes");
+  }
+  if end == start {
+    return;
+  }
+  // `src[start .. end)` lies inside `src`, checked above, and `dst` is another `Vec`.
+  let _copied = unsafe {
+    dst.extend_from_raw(add(src.as_mut_ptr() as *const u8, start as usize), end - start)
+  };
+}
+
+/// A backward stream over `src[start..end)`, or None when its last byte has no end mark.
+fn back_bits(src: &Vec<u8>, start: i32, end: i32) -> Option<BackBits> {
+  if end <= start {
+    return Option<BackBits>::None();
+  }
+  let last = src.get(end - 1) as i64;
+  if last == 0i64 {
+    return Option<BackBits>::None();
+  }
+  let padding = 8 - high_bit(last);
+  return Option<BackBits>::Some(BackBits {
+    start: start, offset: ((end - start) as i64) * 8i64 - (padding as i64), win: 0u64, win_lo: -1i64
+  });
+}
+
+/// Read `n` bits of a backward stream. Most reads take them from the window: this part is
+/// small, so that the compiler puts it in the loop of the sequences.
+fn back_read(src: &Vec<u8>, r: &mut BackBits, n: i32) -> i64 {
+  let lo = r.offset - (n as i64);
+  if r.win_lo >= 0i64 && lo >= r.win_lo && r.offset < r.win_lo + 64i64 {
+    r.offset = lo;
+    let mask = (1u64 << (n as u64)) - 1u64;
+    return ((r.win >> ((lo - r.win_lo) as u64)) & mask) as i64;
+  }
+  return back_read_refill(src, r, n);
+}
+
+/// `back_read` when the window does not have the bits: it loads the 8 bytes that end with
+/// them, or, past the start of the stream, gives 0 for the missing bits.
+fn back_read_refill(src: &Vec<u8>, r: &mut BackBits, n: i32) -> i64 {
+  if n == 0 {
+    return 0i64;
+  }
+  r.offset = r.offset - (n as i64);
+  if r.offset >= 0i64 {
+    let hi = r.offset + (n as i64);
+    if r.win_lo < 0i64 || r.offset < r.win_lo || hi > r.win_lo + 64i64 {
+      // The 8 bytes that end at the byte of the last bit, or fewer at the start of the stream.
+      let end_byte = ((hi + 7i64) >> 3i64) as i32;
+      let mut first_byte = end_byte - 8;
+      if first_byte >= 0 {
+        r.win = le64_at(src, r.start + first_byte);
+      } else {
+        first_byte = 0;
+        let mut v: u64 = 0u64;
+        let mut k = end_byte - 1;
+        while k >= first_byte {
+          v = (v << 8u64) | (src.get(r.start + k) as u64);
+          k = k - 1;
+        }
+        r.win = v;
+      }
+      r.win_lo = (first_byte as i64) * 8i64;
+    }
+    let mask = (1u64 << (n as u64)) - 1u64;
+    return ((r.win >> ((r.offset - r.win_lo) as u64)) & mask) as i64;
+  }
+  // Fewer bits are left than asked for: the missing low bits are 0.
+  let have = (n as i64) + r.offset;
+  if have <= 0i64 {
+    return 0i64;
+  }
+  let v = le_bits(src, r.start, src.len(), 0i64, have as i32);
+  return v << (0i64 - r.offset);
+}
+
+/// The symbols of the probabilities `freqs` spread over the 2^`log` states, with in `next` the
+/// first number of the states of each symbol (RFC 8878, 4.1.1); empty for probabilities that do
+/// not fill the table.
+fn spread_fse(freqs: &Vec<i32>, log: i32, next: &mut Vec<i32>) -> Vec<i32> {
+  let size = 1 << log;
+  let mut symbols = Vec<i32>::with_capacity(size);
+  let mut i = 0;
+  while i < size {
+    symbols.push(0);
+    i = i + 1;
+  }
+  let mut high = size;
+  let mut s = 0;
+  while s < freqs.len() {
+    let f = freqs.get(s);
+    if f == -1 {
+      high = high - 1;
+      if high < 0 {
+        return Vec<i32>::new();
+      }
+      symbols.set(high, s);
+      next.push(1);
+    } else {
+      next.push(f);
+    }
+    s = s + 1;
+  }
+  let step = (size >> 1) + (size >> 3) + 3;
+  let mask = size - 1;
+  let mut pos = 0;
+  s = 0;
+  while s < freqs.len() {
+    let f = freqs.get(s);
+    let mut k = 0;
+    while k < f {
+      symbols.set(pos, s);
+      pos = (pos + step) & mask;
+      while pos >= high {
+        pos = (pos + step) & mask;
+      }
+      k = k + 1;
+    }
+    s = s + 1;
+  }
+  if pos != 0 {
+    return Vec<i32>::new();
+  }
+  return symbols;
+}
+
+/// Build the FSE table of the probabilities `freqs` with accuracy `log`. False for
+/// probabilities that do not fill the table.
+fn build_fse(freqs: &Vec<i32>, log: i32, t: &mut FseTable) -> bool {
+  let size = 1 << log;
+  let mut next = Vec<i32>::with_capacity(freqs.len());
+  let symbols = spread_fse(freqs, log, &mut next);
+  if symbols.len() != size {
+    return false;
+  }
+  let mut bits = Vec<i32>::with_capacity(size);
+  let mut base = Vec<i32>::with_capacity(size);
+  let mut i = 0;
+  while i < size {
+    let sym = symbols.get(i);
+    let desc = next.get(sym);
+    next.set(sym, desc + 1);
+    let nb = log - high_bit(desc as i64);
+    bits.push(nb);
+    base.push((desc << nb) - size);
+    i = i + 1;
+  }
+  t.log = log;
+  t.symbols = symbols;
+  t.bits = bits;
+  t.base = base;
+  t.ready = true;
+  return true;
+}
+
+/// The FSE table of one symbol, for the RLE mode.
+fn rle_fse(symbol: i32, t: &mut FseTable) -> void {
+  t.log = 0;
+  t.symbols = Vec<i32>::new();
+  t.symbols.push(symbol);
+  t.bits = Vec<i32>::new();
+  t.bits.push(0);
+  t.base = Vec<i32>::new();
+  t.base.push(0);
+  t.ready = true;
+}
+
+/// Read the FSE table description at `src[start..end)` into `t`, with an accuracy of at most
+/// `max_log` and at most `max_symbols` symbols. Gives its size in bytes, or -1 when it is bad.
+fn read_fse(
+  src: &Vec<u8>,
+  start: i32,
+  end: i32,
+  max_log: i32,
+  max_symbols: i32,
+  t: &mut FseTable
+) -> i32 {
+  let mut freqs = Vec<i32>::new();
+  let mut log = 0;
+  let used = read_fse_freqs(src, start, end, max_log, max_symbols, &mut freqs, &mut log);
+  if used < 0 || !build_fse(&freqs, log, t) {
+    return -1;
+  }
+  return used;
+}
+
+/// Read the probabilities of an FSE table description at `src[start..end)` into `freqs`, and its
+/// accuracy into `log`, at most `max_log`, for at most `max_symbols` symbols. Gives its size in
+/// bytes, or -1 when it is bad.
+fn read_fse_freqs(
+  src: &Vec<u8>,
+  start: i32,
+  end: i32,
+  max_log: i32,
+  max_symbols: i32,
+  freqs: &mut Vec<i32>,
+  log_out: &mut i32
+) -> i32 {
+  if end - start < 1 {
+    return -1;
+  }
+  let log = 5 + (le_bits(src, start, end, 0i64, 4) as i32);
+  if log > max_log {
+    return -1;
+  }
+  let mut bp: i64 = 4i64;
+  let mut remaining = 1 << log;
+  while remaining > 0 && freqs.len() < 256 {
+    let bits = high_bit((remaining + 1) as i64) + 1;
+    let val = le_bits(src, start, end, bp, bits) as i32;
+    let lower_mask = (1 << (bits - 1)) - 1;
+    let threshold = (1 << bits) - 1 - (remaining + 1);
+    let mut v = val;
+    if (val & lower_mask) < threshold {
+      v = val & lower_mask;
+      bp = bp + ((bits - 1) as i64);
+    } else {
+      bp = bp + (bits as i64);
+      if val > lower_mask {
+        v = val - threshold;
+      }
+    }
+    let proba = v - 1;
+    if proba < 0 {
+      remaining = remaining + proba;
+    } else {
+      remaining = remaining - proba;
+    }
+    freqs.push(proba);
+    if proba == 0 {
+      loop {
+        let repeat = le_bits(src, start, end, bp, 2) as i32;
+        bp = bp + 2i64;
+        let mut k = 0;
+        while k < repeat && freqs.len() < 256 {
+          freqs.push(0);
+          k = k + 1;
+        }
+        if repeat != 3 {
+          break;
+        }
+      }
+    }
+  }
+  let used = ((bp + 7i64) / 8i64) as i32;
+  if remaining != 0 || freqs.len() > max_symbols || used > end - start {
+    return -1;
+  }
+  *log_out = log;
+  return used;
+}
+
+/// Build the Huffman table of the literals from their `weights`; the weight of the last symbol
+/// is not written. False for weights that make no code.
+fn build_huf(weights: &Vec<i32>, h: &mut HufTable) -> bool {
+  if weights.len() == 0 || weights.len() > 255 {
+    return false;
+  }
+  let mut sum: i64 = 0i64;
+  for w in weights.iter() {
+    if *w > 11 {
+      return false;
+    }
+    if *w > 0 {
+      sum = sum + (1i64 << ((*w - 1) as i64));
+    }
+  }
+  if sum == 0i64 {
+    return false;
+  }
+  let max_bits = high_bit(sum) + 1;
+  if max_bits > 11 {
+    return false;
+  }
+  let left = (1i64 << (max_bits as i64)) - sum;
+  if (left & (left - 1i64)) != 0i64 {
+    return false;
+  }
+  let last_weight = high_bit(left) + 1;
+  let mut lengths = Vec<i32>::new();
+  for w in weights.iter() {
+    if *w > 0 {
+      lengths.push(max_bits + 1 - *w);
+    } else {
+      lengths.push(0);
+    }
+  }
+  lengths.push(max_bits + 1 - last_weight);
+  let mut rank_count = Vec<i32>::new();
+  let mut i = 0;
+  while i <= max_bits + 1 {
+    rank_count.push(0);
+    i = i + 1;
+  }
+  for l in lengths.iter() {
+    rank_count.set(*l, rank_count.get(*l) + 1);
+  }
+  // The longest codes first, each over a range of the table.
+  let mut dec = Vec<i32>::with_capacity(HUF_TABLE);
+  i = 0;
+  while i < HUF_TABLE {
+    dec.push(0);
+    i = i + 1;
+  }
+  let mut rank_idx = Vec<i32>::new();
+  i = 0;
+  while i <= max_bits {
+    rank_idx.push(0);
+    i = i + 1;
+  }
+  let mut b = max_bits;
+  while b >= 1 {
+    rank_idx.set(b - 1, rank_idx.get(b) + rank_count.get(b) * (1 << (max_bits - b)));
+    b = b - 1;
+  }
+  let mut s = 0;
+  while s < lengths.len() {
+    let l = lengths.get(s);
+    if l != 0 {
+      let code = rank_idx.get(l);
+      let n = 1 << (max_bits - l);
+      let mut k = 0;
+      while k < n {
+        dec.set(code + k, l * 256 + s);
+        k = k + 1;
+      }
+      rank_idx.set(l, code + n);
+    }
+    s = s + 1;
+  }
+  h.max_bits = max_bits;
+  h.dec = dec;
+  h.ready = true;
+  return true;
+}
+
+/// Read the Huffman tree description at `src[start..end)` into `h`. Gives its size in bytes,
+/// or -1 when it is bad.
+fn read_huf(src: &Vec<u8>, start: i32, end: i32, h: &mut HufTable) -> i32 {
+  if start >= end {
+    return -1;
+  }
+  let header = src.get(start) as i32;
+  let mut weights = Vec<i32>::new();
+  if header >= 128 {
+    // The weights as they are, 4 bits each.
+    let n = header - 127;
+    let size = (n + 1) / 2;
+    if start + 1 + size > end {
+      return -1;
+    }
+    let mut i = 0;
+    while i < n {
+      let byte = src.get(start + 1 + i / 2) as i32;
+      if i % 2 == 0 {
+        weights.push(byte >> 4);
+      } else {
+        weights.push(byte & 15);
+      }
+      i = i + 1;
+    }
+    if !build_huf(&weights, h) {
+      return -1;
+    }
+    return 1 + size;
+  }
+  // The weights compressed with FSE, in two interleaved states.
+  let size = header;
+  if size == 0 || start + 1 + size > end {
+    return -1;
+  }
+  let stop = start + 1 + size;
+  let mut t = empty_fse();
+  let table_size = read_fse(src, start + 1, stop, 6, 12, &mut t);
+  if table_size < 0 {
+    return -1;
+  }
+  match back_bits(src, start + 1 + table_size, stop) {
+    Option<BackBits>::Some(r0) => {
+      let mut r = r0;
+      let mut s1 = back_read(src, &mut r, t.log) as i32;
+      let mut s2 = back_read(src, &mut r, t.log) as i32;
+      // As libzstd, which has room for 255 weights.
+      loop {
+        if weights.len() > 253 {
+          return -1;
+        }
+        weights.push(t.symbols.get(s1));
+        s1 = t.base.get(s1) + (back_read(src, &mut r, t.bits.get(s1)) as i32);
+        if r.offset < 0i64 {
+          weights.push(t.symbols.get(s2));
+          break;
+        }
+        if weights.len() > 253 {
+          return -1;
+        }
+        weights.push(t.symbols.get(s2));
+        s2 = t.base.get(s2) + (back_read(src, &mut r, t.bits.get(s2)) as i32);
+        if r.offset < 0i64 {
+          weights.push(t.symbols.get(s1));
+          break;
+        }
+      }
+    }
+    Option<BackBits>::None() => {
+      return -1;
+    }
+  }
+  if !build_huf(&weights, h) {
+    return -1;
+  }
+  return 1 + size;
+}
+
+/// Decode `count` literals of the Huffman stream `src[start..end)` into `out`, which is empty.
+/// False when the stream is bad or does not end with its last literal.
+fn huf_stream(
+  src: &Vec<u8>,
+  start: i32,
+  end: i32,
+  h: &mut HufTable,
+  count: i32,
+  out: &mut Vec<u8>
+) -> bool {
+  match back_bits(src, start, end) {
+    Option<BackBits>::Some(r) => {
+      *out = zeroed_bytes(count);
+      return huf_rest(src, start, r.offset, h, out, 0, count);
+    }
+    Option<BackBits>::None() => {
+      return false;
+    }
+  }
+}
+
+/// Decode the four Huffman streams `src[a..b)`, `src[b..c)`, `src[c..d)` and `src[d..stop)` into
+/// `out`, which is empty: `part` literals each for the first three, and `last` for the fourth.
+/// False when a stream is bad or does not end with its last literal.
+///
+/// The four streams decode together while each has 8 bytes left, so that the processor works on
+/// four literals at once: each literal needs the length of the one before it in its stream.
+fn huf_4streams(
+  src: &Vec<u8>,
+  a: i32,
+  b: i32,
+  c: i32,
+  d: i32,
+  stop: i32,
+  h: &mut HufTable,
+  part: i32,
+  last: i32,
+  out: &mut Vec<u8>
+) -> bool {
+  // The bits left in each stream.
+  let mut l1 = 0i64;
+  let mut l2 = 0i64;
+  let mut l3 = 0i64;
+  let mut l4 = 0i64;
+  match back_bits(src, a, b) {
+    Option<BackBits>::Some(r) => {
+      l1 = r.offset;
+    }
+    Option<BackBits>::None() => {
+      return false;
+    }
+  }
+  match back_bits(src, b, c) {
+    Option<BackBits>::Some(r) => {
+      l2 = r.offset;
+    }
+    Option<BackBits>::None() => {
+      return false;
+    }
+  }
+  match back_bits(src, c, d) {
+    Option<BackBits>::Some(r) => {
+      l3 = r.offset;
+    }
+    Option<BackBits>::None() => {
+      return false;
+    }
+  }
+  match back_bits(src, d, stop) {
+    Option<BackBits>::Some(r) => {
+      l4 = r.offset;
+    }
+    Option<BackBits>::None() => {
+      return false;
+    }
+  }
+  *out = zeroed_bytes(3 * part + last);
+  let mut dec = Vec<i32>::new();
+  swap(&mut dec, &mut h.dec);
+  let mut o = Vec<u8>::new();
+  swap(&mut o, out);
+  // The literals at `p` of each part. A round reads 4 literals of each stream, at most 4 * 11
+  // bits, from the 8 bytes that end with its next bit, whose top `u` bits (below 8) were read
+  // before; so each stream needs 64 bits left.
+  let shift = (64 - h.max_bits) as u64;
+  let mut p = 0;
+  while p + 4 <= last && l1 >= 64i64 && l2 >= 64i64 && l3 >= 64i64 && l4 >= 64i64 && dec.len() >= HUF_TABLE {
+    let t1 = ((l1 + 7i64) >> 3i64) as i32;
+    let t2 = ((l2 + 7i64) >> 3i64) as i32;
+    let t3 = ((l3 + 7i64) >> 3i64) as i32;
+    let t4 = ((l4 + 7i64) >> 3i64) as i32;
+    let w1 = le64_at(src, a + t1 - 8);
+    let w2 = le64_at(src, b + t2 - 8);
+    let w3 = le64_at(src, c + t3 - 8);
+    let w4 = le64_at(src, d + t4 - 8);
+    let mut u1 = ((t1 as i64) * 8i64 - l1) as u64;
+    let mut u2 = ((t2 as i64) * 8i64 - l2) as u64;
+    let mut u3 = ((t3 as i64) * 8i64 - l3) as u64;
+    let mut u4 = ((t4 as i64) * 8i64 - l4) as u64;
+    let mut k = 0;
+    while k < 4 {
+      let e1 = dec.get((((w1 << u1) >> shift) as i32) & (HUF_TABLE - 1));
+      let e2 = dec.get((((w2 << u2) >> shift) as i32) & (HUF_TABLE - 1));
+      let e3 = dec.get((((w3 << u3) >> shift) as i32) & (HUF_TABLE - 1));
+      let e4 = dec.get((((w4 << u4) >> shift) as i32) & (HUF_TABLE - 1));
+      o.set(p + k, (e1 & 255) as u8);
+      o.set(part + p + k, (e2 & 255) as u8);
+      o.set(2 * part + p + k, (e3 & 255) as u8);
+      o.set(3 * part + p + k, (e4 & 255) as u8);
+      u1 = u1 + ((e1 >> 8) as u64);
+      u2 = u2 + ((e2 >> 8) as u64);
+      u3 = u3 + ((e3 >> 8) as u64);
+      u4 = u4 + ((e4 >> 8) as u64);
+      k = k + 1;
+    }
+    l1 = (t1 as i64) * 8i64 - (u1 as i64);
+    l2 = (t2 as i64) * 8i64 - (u2 as i64);
+    l3 = (t3 as i64) * 8i64 - (u3 as i64);
+    l4 = (t4 as i64) * 8i64 - (u4 as i64);
+    p = p + 4;
+  }
+  swap(&mut o, out);
+  swap(&mut dec, &mut h.dec);
+  // Each stream goes on alone.
+  return huf_rest(src, a, l1, h, out, p, part) && huf_rest(src, b, l2, h, out, part + p, 2 * part) &&
+  huf_rest(src, c, l3, h, out, 2 * part + p, 3 * part) && huf_rest(src, d, l4, h, out, 3 * part + p, 3 * part + last);
+}
+
+/// Decode the literals `out[pos..stop)` from the Huffman stream that starts at `start` and has
+/// `left` bits left. False when the stream is bad or does not end with its last literal.
+fn huf_rest(
+  src: &Vec<u8>,
+  start: i32,
+  left: i64,
+  h: &mut HufTable,
+  out: &mut Vec<u8>,
+  pos: i32,
+  stop: i32
+) -> bool {
+  let mask = (1 << h.max_bits) - 1;
+  let mut i = pos;
+  // Most literals: the next `max_bits` bits of the stream, at `left`, from `win`, the 8 bytes
+  // that end with them, and both the symbol and the length from one entry of `dec`. `dec` and
+  // the output are in local variables, whose places and lengths the compiler then keeps in
+  // registers, and the test of the size of `dec` lets it drop the check of each index.
+  let mut bits = left;
+  let mut dec = Vec<i32>::new();
+  swap(&mut dec, &mut h.dec);
+  let mut o = Vec<u8>::new();
+  swap(&mut o, out);
+  if dec.len() >= HUF_TABLE {
+    let mb = h.max_bits as i64;
+    let mut win = 0u64;
+    let mut win_lo = bits;
+    while i < stop && bits >= 64i64 + mb {
+      if bits - mb < win_lo {
+        let end_byte = ((bits + 7i64) >> 3i64) as i32;
+        win = le64_at(src, start + end_byte - 8);
+        win_lo = ((end_byte - 8) as i64) * 8i64;
+      }
+      let state = ((win >> ((bits - mb - win_lo) as u64)) as i32) & mask;
+      let e = dec.get(state & (HUF_TABLE - 1));
+      o.set(i, (e & 255) as u8);
+      bits = bits - ((e >> 8) as i64);
+      i = i + 1;
+    }
+  }
+  swap(&mut o, out);
+  swap(&mut dec, &mut h.dec);
+  // The last literals, near the start of the stream, as the format says: `state` has the last
+  // `max_bits` bits read.
+  let mut r = BackBits {
+    start: start, offset: bits, win: 0u64, win_lo: -1i64
+  };
+  let mut state = back_read(src, &mut r, h.max_bits) as i32;
+  while i < stop {
+    let e = h.dec.get(state);
+    out.set(i, (e & 255) as u8);
+    let nb = e >> 8;
+    let rest = back_read(src, &mut r, nb) as i32;
+    state = ((state << nb) + rest) & mask;
+    i = i + 1;
+  }
+  return r.offset == 0i64 - (h.max_bits as i64);
+}
+
+/// The base and the extra bits of the literal length code `c` and the match length code `c`.
+fn ll_base(c: i32) -> i64 {
+  let bases = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 40, 48, 64, 128,
+    256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
+  return bases[c] as i64;
+}
+
+fn ll_bits(c: i32) -> i32 {
+  let bits = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13,
+    14, 15, 16];
+  return bits[c];
+}
+
+fn ml_base(c: i32) -> i64 {
+  if c < 32 {
+    return (c + 3) as i64;
+  }
+  let bases = [35, 37, 39, 41, 43, 47, 51, 59, 67, 83, 99, 131, 259, 515, 1027, 2051, 4099, 8195, 16387, 32771,
+    65539];
+  return bases[c - 32] as i64;
+}
+
+fn ml_bits(c: i32) -> i32 {
+  if c < 32 {
+    return 0;
+  }
+  let bits = [1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+  return bits[c - 32];
+}
+
+/// Read the table of one code of the sequences at `src[at..end)`, in `mode`. Gives its size in
+/// bytes, or -1 when it is bad.
+fn read_seq_table(
+  src: &Vec<u8>,
+  at: i32,
+  end: i32,
+  mode: i32,
+  kind: i32,
+  max_code: i32,
+  max_log: i32,
+  t: &mut FseTable,
+  default: &FseTable
+) -> i32 {
+  if mode == MODE_PREDEFINED {
+    *t = copy_fse(default);
+    t.ready = true;
+    if !seq_entries(t, kind) {
+      return -1;
+    }
+    return 0;
+  }
+  if mode == MODE_RLE {
+    if at >= end {
+      return -1;
+    }
+    let symbol = src.get(at) as i32;
+    if symbol > max_code {
+      return -1;
+    }
+    rle_fse(symbol, t);
+    if !seq_entries(t, kind) {
+      return -1;
+    }
+    return 1;
+  }
+  if mode == MODE_FSE {
+    let mut freqs = Vec<i32>::new();
+    let mut log = 0;
+    let size = read_fse_freqs(src, at, end, max_log, max_code + 1, &mut freqs, &mut log);
+    if size < 0 || !build_seq_fse(&freqs, log, kind, t) {
+      return -1;
+    }
+    return size;
+  }
+  // The repeat mode: the table of the previous block of the frame.
+  if !t.ready {
+    return -1;
+  }
+  return 0;
+}
+
+/// Fill `t.seq` for the codes of `kind`: for each state, the base of the value of its code (bits
+/// 0 to 31), the extra bits of that code (32 to 39), the bits of the next state (40 to 47), and
+/// the base of the next state (48 to 63); then 0 up to TABLE_SIZE entries. False when a symbol is
+/// not a code of `kind`, or a table has more bits than a code may have.
+fn seq_entries(t: &mut FseTable, kind: i32) -> bool {
+  let codes = seq_codes(kind);
+  let max_code = codes.len() - 1;
+  let mut seq = Vec<u64>::with_capacity(TABLE_SIZE);
+  let mut i = 0;
+  while i < t.symbols.len() {
+    let code = t.symbols.get(i);
+    if code < 0 || code > max_code {
+      return false;
+    }
+    let nb = t.bits.get(i);
+    let next = t.base.get(i);
+    if nb < 0 || nb > LL_MAX_LOG || next < 0 || next > 65535 {
+      return false;
+    }
+    seq.push(codes.get(code) | ((nb as u64) << 40u64) | ((next as u64) << 48u64));
+    i = i + 1;
+  }
+  // Up to TABLE_SIZE, for `decode_seqs`. A state is below the size of its table, so it never
+  // reaches these.
+  while seq.len() < TABLE_SIZE {
+    seq.push(0u64);
+  }
+  t.seq = seq;
+  return true;
+}
+
+/// `seq_entries` of the FSE table of the probabilities `freqs` with accuracy `log`, made
+/// straight from them, as libzstd's `ZSTD_buildFSETable` does. False for probabilities that do
+/// not fill the table, or for a symbol that is not a code of `kind`.
+fn build_seq_fse(freqs: &Vec<i32>, log: i32, kind: i32, t: &mut FseTable) -> bool {
+  let codes = seq_codes(kind);
+  if freqs.len() > codes.len() || log > LL_MAX_LOG {
+    return false;
+  }
+  let size = 1 << log;
+  let mut next = Vec<i32>::with_capacity(freqs.len());
+  let symbols = spread_fse(freqs, log, &mut next);
+  if symbols.len() != size {
+    return false;
+  }
+  let mut seq = Vec<u64>::with_capacity(TABLE_SIZE);
+  let mut i = 0;
+  while i < symbols.len() {
+    let sym = symbols.get(i);
+    let desc = next.get(sym);
+    next.set(sym, desc + 1);
+    // From 0 to `log` bits for the next state, from `next_base`, which is below `size`.
+    let nb = log - high_bit(desc as i64);
+    if nb < 0 {
+      return false;
+    }
+    let next_base = (desc << nb) - size;
+    seq.push(codes.get(sym) | ((nb as u64) << 40u64) | (((next_base & 65535) as u64) << 48u64));
+    i = i + 1;
+  }
+  while seq.len() < TABLE_SIZE {
+    seq.push(0u64);
+  }
+  t.log = log;
+  t.seq = seq;
+  t.ready = true;
+  return true;
+}
+
+/// The base and the extra bits of each code of `kind`, in their places of an entry of
+/// `seq_entries`.
+fn seq_codes(kind: i32) -> Vec<u64> {
+  let mut max_code = OF_MAX_CODE;
+  if kind == KIND_LL {
+    max_code = LL_MAX_CODE;
+  } else if kind == KIND_ML {
+    max_code = ML_MAX_CODE;
+  }
+  let mut codes = Vec<u64>::with_capacity(max_code + 1);
+  let mut c = 0;
+  while c <= max_code {
+    let mut base = 1i64 << (c as i64);
+    let mut extra = c;
+    if kind == KIND_LL {
+      base = ll_base(c);
+      extra = ll_bits(c);
+    } else if kind == KIND_ML {
+      base = ml_base(c);
+      extra = ml_bits(c);
+    }
+    codes.push((base as u64) | ((extra as u64) << 32u64));
+    c = c + 1;
+  }
+  return codes;
+}
+
+/// Push the entries `from` to `t`, with `at` added to the bases of their next states.
+fn add_entries(t: &mut Vec<u64>, from: &Vec<u64>, at: i32) -> void {
+  let add = (at as u64) << 48u64;
+  for e in from.iter() {
+    t.push(*e + add);
+  }
+}
+
+/// The parts of an entry of `seq_entries`.
+fn code_base(e: u64) -> i64 {
+  return (e & 4294967295u64) as i64;
+}
+
+fn extra_bits(e: u64) -> u64 {
+  return (e >> 32u64) & 255u64;
+}
+
+fn state_bits(e: u64) -> u64 {
+  return (e >> 40u64) & 255u64;
+}
+
+fn next_base(e: u64) -> i32 {
+  return (e >> 48u64) as i32;
+}
+
+/// The offset of a sequence from its offset value, with `reps` then updated: a value above 3 is
+/// a new offset, and 1 to 3 pick one of the last three, one further when the sequence has no
+/// literals, where the 4th is the last one less 1. Each step is a choice of a value, with no
+/// branch, as the picks follow no pattern that the processor could guess.
+fn seq_offset(reps: &mut Reps, offset_value: i64, lit_len: i64) -> i64 {
+  // 0 to 3 for a pick, 3 or more for a new offset.
+  let mut idx = offset_value - 1i64;
+  if lit_len == 0i64 {
+    idx = idx + 1i64;
+  }
+  let mut offset = reps.r0 - 1i64;
+  if idx == 0i64 {
+    offset = reps.r0;
+  }
+  if idx == 1i64 {
+    offset = reps.r1;
+  }
+  if idx == 2i64 {
+    offset = reps.r2;
+  }
+  if offset_value > 3i64 {
+    offset = offset_value - 3i64;
+  }
+  // The pick of the last one keeps the three as they are; the others move them down.
+  if idx > 1i64 {
+    reps.r2 = reps.r1;
+  }
+  if idx != 0i64 {
+    reps.r1 = reps.r0;
+  }
+  reps.r0 = offset;
+  return offset;
+}
+
+/// The `n` bits of `w` from bit `at` up, for `n` up to 32: one `bzhi` of the processor.
+fn low_bits(w: u64, at: u64, n: u64) -> i64 {
+  return ((w >> at) & ((1u64 << n) - 1u64)) as i64;
+}
+
+fn xxh_round(acc: u64, input: u64) -> u64 {
+  return (acc + input * P2).rotate_left(31u64) * P1;
+}
+
+fn xxh_merge(acc: u64, v: u64) -> u64 {
+  return (acc ^ xxh_round(0u64, v)) * P1 + P4;
+}
+
+/// XXH64, seed 0, of `src[from..to)`.
+fn xxh64(src: &Vec<u8>, from: i32, to: i32) -> u64 {
+  let total = (to - from) as u64;
+  let mut i = from;
+  let mut h: u64 = 0u64;
+  if to - from >= 32 {
+    let mut v1 = P1 + P2;
+    let mut v2 = P2;
+    let mut v3 = 0u64;
+    let mut v4 = 0u64 - P1;
+    while to - i >= 32 {
+      v1 = xxh_round(v1, le64_at(src, i));
+      v2 = xxh_round(v2, le64_at(src, i + 8));
+      v3 = xxh_round(v3, le64_at(src, i + 16));
+      v4 = xxh_round(v4, le64_at(src, i + 24));
+      i = i + 32;
+    }
+    h = v1.rotate_left(1u64) + v2.rotate_left(7u64) + v3.rotate_left(12u64) + v4.rotate_left(18u64);
+    h = xxh_merge(h, v1);
+    h = xxh_merge(h, v2);
+    h = xxh_merge(h, v3);
+    h = xxh_merge(h, v4);
+  } else {
+    h = P5;
+  }
+  h = h + total;
+  while to - i >= 8 {
+    h = h ^ xxh_round(0u64, le64_at(src, i));
+    h = h.rotate_left(27u64) * P1 + P4;
+    i = i + 8;
+  }
+  if to - i >= 4 {
+    h = h ^ ((le32(src, i) as u64) * P1);
+    h = h.rotate_left(23u64) * P2 + P3;
+    i = i + 4;
+  }
+  while i < to {
+    h = h ^ ((src.get(i) as u64) * P5);
+    h = h.rotate_left(11u64) * P1;
+    i = i + 1;
+  }
+  h = h ^ (h >> 33u64);
+  h = h * P2;
+  h = h ^ (h >> 29u64);
+  h = h * P3;
+  h = h ^ (h >> 32u64);
+  return h;
+}
+
+/// Run the first `n` sequences of LZ77 in `seqs`, as zstd decodes them: each is one number, with
+/// the length of its literals in bits 0 to 17, the length of its match in bits 18 to 35, and the
+/// offset of the match in bits 36 to 63. For each, add the next bytes of `lits`, then the bytes
+/// of the match. `total` is the most bytes they may add, and a match may reach back to `floor`,
+/// the start of its frame in `v`. Gives how many bytes of `lits` they used; -1, with `v` as it
+/// was, when a sequence's literals are not in `lits` or its offset reaches before `floor`; and
+/// -2 when the sequences add more than `total`.
+///
+/// Room for `total` comes first, and the length of `v` is set at the end. In between, the copies
+/// need no check of the room, and call no function, so that the compiler keeps the values of the
+/// loop in registers. (securl's `run_seqs`, in src/sys/copy.vx, with `floor`.)
+fn run_seqs(
+  v: &mut Vec<u8>,
+  lits: &Vec<u8>,
+  seqs: &Vec<u64>,
+  n: i32,
+  total: i32,
+  floor: i32
+) -> i32 {
+  let len0 = v.len();
+  if n < 0 || n > seqs.len() || total < 0 || floor < 0 || floor > len0 ||
+  (len0 as i64) + (total as i64) > 2147483647i64 - 4i64 * (CHUNK as i64) {
+    return -1;
+  }
+  make_room(v, total + 4 * CHUNK);
+  let base = v.as_mut_ptr();
+  // `out` and `lit` count the bytes written and the literals used; `d` and `s` point at them.
+  let mut d = add_mut(base, len0 as usize);
+  let mut s = lits.as_mut_ptr() as *const u8;
+  let mut out = len0 as u64;
+  let mut lit = 0u64;
+  let nl = lits.len() as u64;
+  let limit = out + (total as u64);
+  let low = floor as u64;
+  let mut q = seqs.as_mut_ptr() as *const u64;
+  let mut left = n;
+  while left > 0 {
+    // `q` points at one of the first `n` entries of `seqs`.
+    let e = unsafe { read(q) };
+    let ll = e & 262143u64;
+    let ml = (e >> 18u64) & 262143u64;
+    let off = e >> 36u64;
+    // The offset from 1 to the bytes of the frame before the match, in one comparison.
+    if ll > nl - lit || off - 1u64 >= out + ll - low {
+      return -1;
+    }
+    if ll + ml > limit - out {
+      return -2;
+    }
+    if ll + 16u64 <= nl - lit {
+      // The chunks read at most 15 bytes past the literals, which are still in `lits`.
+      chunks(s, d, ll as usize);
+    } else {
+      last_chunks(s, d, ll as usize);
+    }
+    s = add(s, ll as usize);
+    d = add_mut(d, ll as usize);
+    lit = lit + ll;
+    out = out + ll;
+    let m = add(base as *const u8, (out - off) as usize);
+    if off >= (CHUNK as u64) {
+      // Most matches: four chunks, whatever the length, as most are not longer, and then the
+      // rest in chunks. The room of `v` takes the 63 bytes past the end, and the chunks past the
+      // match read bytes of `v` before them.
+      chunks(m, d, 64usize);
+      if ml > 64u64 {
+        chunks(add(m, 64usize), add_mut(d, 64usize), (ml - 64u64) as usize);
+      }
+    } else {
+      lz_copy(d, m, off as i32, ml as i32);
+    }
+    d = add_mut(d, ml as usize);
+    out = out + ml;
+    q = add(q, 1usize);
+    left = left - 1;
+  }
+  // `v[len0 .. out)` is written, inside the room that `make_room` made.
+  unsafe { v.set_len(out as i32); }
+  return lit as i32;
+}
+
+/// Copy chunks of 16 bytes from `s` to `d` until `n` bytes are there: at least one chunk, which
+/// writes up to 15 bytes past `n`. The caller makes sure that the chunks can be read and written,
+/// and that a chunk reads no byte that a later chunk writes.
+fn chunks(s: *const u8, d: *mut u8, n: usize) -> void {
+  let mut k = 0usize;
+  loop {
+    unsafe { copy_nonoverlapping(add(s, k), add_mut(d, k), 16usize); }
+    k = k + 16usize;
+    if k >= n {
+      break;
+    }
+  }
+}
+
+/// `chunks` for the bytes at the end of a buffer, which no chunk may read past: whole chunks,
+/// then one byte at a time.
+fn last_chunks(s: *const u8, d: *mut u8, n: usize) -> void {
+  let mut k = 0usize;
+  while k + 16usize <= n {
+    unsafe { copy_nonoverlapping(add(s, k), add_mut(d, k), 16usize); }
+    k = k + 16usize;
+  }
+  while k < n {
+    unsafe { write(add_mut(d, k), read(add(s, k))); }
+    k = k + 1usize;
+  }
+}
+
+/// Write `n` bytes at `d` from `from`, `back` bytes before it, as LZ77 does: when the copy reaches
+/// the bytes that it writes, it goes on with them. The caller makes sure that there is room for
+/// `n + CHUNK` bytes at `d`, and that the `back` bytes before it are there.
+///
+/// From 16 or more back, a chunk reads only bytes that are there, or that a chunk before wrote;
+/// from 8 or more, the same with chunks of 8. Closer, the first bytes go one at a time, up to
+/// `dist`, the first multiple of `back` from 8 on. Then the bytes at `d` repeat each `back`, so
+/// the rest goes in chunks of 8 from `d + r`, where `r` is the place of the chunk in the
+/// pattern.
+fn lz_copy(d: *mut u8, from: *const u8, back: i32, n: i32) -> void {
+  if back >= CHUNK {
+    chunks(from, d, n as usize);
+    return;
+  }
+  let mut k = 0usize;
+  if back >= 8 {
+    while k < (n as usize) {
+      unsafe { copy_nonoverlapping(add(from, k), add_mut(d, k), 8usize); }
+      k = k + 8usize;
+    }
+    return;
+  }
+  let b = back as usize;
+  let dist = b * ((b + 7usize) / b);
+  while k < dist && k < (n as usize) {
+    unsafe { write(add_mut(d, k), read(add(from, k))); }
+    k = k + 1usize;
+  }
+  // `k` is `dist` here when bytes are left, so `r` starts at 0, and `r + 8` is at most `k`.
+  let step = 8usize % b;
+  let mut r = 0usize;
+  while k < (n as usize) {
+    unsafe {
+      copy_nonoverlapping(add(d as *const u8, r), add_mut(d, k), 8usize);
+    }
+    k = k + 8usize;
+    r = r + step;
+    if r >= b {
+      r = r - b;
+    }
+  }
+}
+
+/// Make room for `extra` more bytes in `v` when it has less.
+fn make_room(v: &mut Vec<u8>, extra: i32) -> void {
+  if v.capacity() - v.len() < extra {
+    v.reserve(extra);
+  }
+}
+
+fn fail(kind: ErrorKind, at: u64, reason: *const i8) -> Result<i32, ParseError> {
+  return Result<i32, ParseError>::Err(parse_error(kind, at, reason));
+}
+
+fn header_fail(kind: ErrorKind, at: u64, reason: *const i8) -> Result<FrameHeader, ParseError> {
+  return Result<FrameHeader, ParseError>::Err(parse_error(kind, at, reason));
+}
+
+/// What a frame header gives besides the frame's window and content size: its bytes after the
+/// magic number, and whether a checksum ends the frame.
+struct FrameHeader {
+  size: i32,
+  checksum: bool,
+}
+
+impl ZstdDecoder {
+  /// Build the predefined tables of RFC 8878, section 3.1.1.3.2.2, once.
+  fn build_defaults(self: &mut ZstdDecoder) -> void {
+    if self.defaults_ready {
+      return;
+    }
+    let ll = [4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1, -1, -1,
+      -1, -1];
+    let ml = [1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+      1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1];
+    let of = [1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1];
+    let mut freqs = Vec<i32>::new();
+    let mut i = 0;
+    while i < 36 {
+      freqs.push(ll[i]);
+      i = i + 1;
+    }
+    let built_ll = build_fse(&freqs, 6, &mut self.ll_default);
+    freqs = Vec<i32>::new();
+    i = 0;
+    while i < 53 {
+      freqs.push(ml[i]);
+      i = i + 1;
+    }
+    let built_ml = build_fse(&freqs, 6, &mut self.ml_default);
+    freqs = Vec<i32>::new();
+    i = 0;
+    while i < 29 {
+      freqs.push(of[i]);
+      i = i + 1;
+    }
+    let built_of = build_fse(&freqs, 5, &mut self.of_default);
+    assert(built_ll && built_ml && built_of, "build_defaults: a predefined distribution does not fill its table");
+    self.defaults_ready = true;
+  }
+
+  /// Start a frame: the repeat offsets of RFC 8878, and no table to repeat.
+  fn start_frame(self: &mut ZstdDecoder) -> void {
+    self.rep0 = 1i64;
+    self.rep1 = 4i64;
+    self.rep2 = 8i64;
+    self.huf.ready = false;
+    self.ll.ready = false;
+    self.of.ready = false;
+    self.ml.ready = false;
+  }
+
+  /// Decompress the ZSTD frames `block`, which must hold `expected` bytes, and append them to
+  /// `out`. Returns the bytes appended, always `expected`. On an error, with the file offset of
+  /// the frame, block or checksum at fault, `out` is as it was. The caller has checked
+  /// `zstd_fits` and that `out` stays below 2^31 bytes.
+  pub fn decompress(
+    self: &mut ZstdDecoder,
+    block: ByteReader,
+    expected: u64,
+    out: &mut Vec<u8>
+  ) -> Result<u64, ParseError> {
+    self.build_defaults();
+    // The page's bytes in a local `Vec`, as the frames change `self` while they read them.
+    let mut input = Vec<u8>::new();
+    swap(&mut input, &mut self.input);
+    input.clear();
+    if block.remaining() > 0u64 {
+      // `block` keeps its `remaining()` bytes valid, and the caller has checked that they are
+      // fewer than 2^31.
+      let _copied = unsafe {
+        input.extend_from_raw(block.as_ptr(), block.remaining() as i32)
+      };
+    }
+    let first = out.len();
+    let result = self.frames(&mut input, block.file_offset(), first + (expected as i32), out);
+    swap(&mut input, &mut self.input);
+    match result {
+      Result<i32, ParseError>::Ok(_n) => {
+        return Result<u64, ParseError>::Ok(expected);
+      }
+      Result<i32, ParseError>::Err(e) => {
+        out.truncate(first);
+        return Result<u64, ParseError>::Err(e);
+      }
+    }
+  }
+
+  /// Decode the frames of `input`, whose first byte is at file offset `base`, into `out` until it
+  /// holds `limit` bytes.
+  fn frames(
+    self: &mut ZstdDecoder,
+    input: &mut Vec<u8>,
+    base: u64,
+    limit: i32,
+    out: &mut Vec<u8>
+  ) -> Result<i32, ParseError> {
+    out.reserve(limit - out.len());
+    let end = input.len();
+    let mut pos = 0;
+    while pos < end {
+      let at = base + (pos as u64);
+      if end - pos < 4 {
+        return fail(ErrorKind::Truncated, at, "a ZSTD frame ends inside its magic number");
+      }
+      let magic = le32(input, pos);
+      if magic == ZSTD_MAGIC {
+        pos = self.frame(input, base, pos, limit, out)?;
+        continue;
+      }
+      if (magic >> 4i64) == SKIPPABLE_MAGIC {
+        if end - pos < 8 {
+          return fail(ErrorKind::Truncated, at, "a skippable ZSTD frame ends inside its size");
+        }
+        let skip = le32(input, pos + 4);
+        if skip > ((end - pos - 8) as i64) {
+          return fail(ErrorKind::Truncated, at, "a skippable ZSTD frame runs past its page");
+        }
+        pos = pos + 8 + (skip as i32);
+        continue;
+      }
+      return fail(ErrorKind::Malformed, at, "a ZSTD frame does not start with its magic number");
+    }
+    if out.len() != limit {
+      return fail(ErrorKind::Truncated, base + (end as u64), "ZSTD frames end before their page's uncompressed size");
+    }
+    return Result<i32, ParseError>::Ok(pos);
+  }
+
+  /// Read the frame header at `input[pos + 4 ..)`, after the magic number at `pos`, and set the
+  /// frame's window, content size and largest block. A content size may be at most `room`.
+  fn frame_header(
+    self: &mut ZstdDecoder,
+    input: &Vec<u8>,
+    base: u64,
+    pos: i32,
+    room: i32
+  ) -> Result<FrameHeader, ParseError> {
+    let at = base + (pos as u64);
+    let end = input.len();
+    let h = pos + 4;
+    if end - h < 1 {
+      return header_fail(ErrorKind::Truncated, at, "a ZSTD frame header runs past its page");
+    }
+    let desc = input.get(h) as i32;
+    let fcs_flag = desc >> 6;
+    let single = (desc >> 5) & 1 == 1;
+    if (desc >> 3) & 1 == 1 {
+      return header_fail(ErrorKind::Malformed, at, "a ZSTD frame header sets its reserved bit");
+    }
+    let checksum = (desc >> 2) & 1 == 1;
+    let dict_sizes = [0, 1, 2, 4];
+    let dict_size = dict_sizes[desc & 3];
+    let mut fcs_size = 0;
+    if fcs_flag == 0 && single {
+      fcs_size = 1;
+    }
+    if fcs_flag == 1 {
+      fcs_size = 2;
+    }
+    if fcs_flag == 2 {
+      fcs_size = 4;
+    }
+    if fcs_flag == 3 {
+      fcs_size = 8;
+    }
+    let mut size = 1 + dict_size + fcs_size;
+    if !single {
+      size = size + 1;
+    }
+    if end - h < size {
+      return header_fail(ErrorKind::Truncated, at, "a ZSTD frame header runs past its page");
+    }
+    let mut p = h + 1;
+    let mut window: i64 = 0i64;
+    if !single {
+      let wd = input.get(p) as i64;
+      p = p + 1;
+      let wbase = 1i64 << (10i64 + (wd >> 3i64));
+      window = wbase + (wbase / 8i64) * (wd & 7i64);
+    }
+    let mut dict: i64 = 0i64;
+    let mut k = 0;
+    while k < dict_size {
+      dict = dict + ((input.get(p + k) as i64) << ((8 * k) as i64));
+      k = k + 1;
+    }
+    p = p + dict_size;
+    if dict != 0i64 {
+      return header_fail(ErrorKind::Unsupported, at, "a ZSTD frame that needs a dictionary is not supported");
+    }
+    let mut fcs: i64 = -1i64;
+    if fcs_size > 0 {
+      // A content size of 8 bytes above 2^62 reads as below 0, and is refused below as more than
+      // the page holds.
+      fcs = 0i64;
+      k = 0;
+      while k < fcs_size {
+        fcs = fcs | ((input.get(p + k) as i64) << ((8 * k) as i64));
+        k = k + 1;
+      }
+      if fcs_size == 2 {
+        fcs = fcs + 256i64;
+      }
+      if fcs < 0i64 || fcs > (room as i64) {
+        return header_fail(ErrorKind::BadLength, at, "a ZSTD frame's content size is more than its page's uncompressed size");
+      }
+    }
+    if single {
+      window = fcs;
+    }
+    if window > WINDOW_LIMIT || window < 0i64 {
+      return header_fail(ErrorKind::Unsupported, at, "a ZSTD frame that needs a window above 128 MiB is not supported");
+    }
+    self.window = window;
+    self.content_size = fcs;
+    self.block_max = BLOCK_MAX;
+    if window < (BLOCK_MAX as i64) {
+      self.block_max = window as i32;
+    }
+    return Result<FrameHeader, ParseError>::Ok(FrameHeader {
+      size: size, checksum: checksum
+    });
+  }
+
+  /// Decode the frame whose magic number is at `input[pos]` into `out`, which may grow to `limit`
+  /// bytes. Gives the place after the frame.
+  fn frame(
+    self: &mut ZstdDecoder,
+    input: &mut Vec<u8>,
+    base: u64,
+    pos: i32,
+    limit: i32,
+    out: &mut Vec<u8>
+  ) -> Result<i32, ParseError> {
+    let frame_at = base + (pos as u64);
+    let end = input.len();
+    let header = self.frame_header(input, base, pos, limit - out.len())?;
+    let mut p = pos + 4 + header.size;
+    self.start_frame();
+    let frame_start = out.len();
+    loop {
+      let at = base + (p as u64);
+      if end - p < 3 {
+        return fail(ErrorKind::Truncated, at, "a ZSTD block header runs past its page");
+      }
+      let h = (input.get(p) as i32) + ((input.get(p + 1) as i32) << 8) + ((input.get(p + 2) as i32) << 16);
+      let last = h & 1 == 1;
+      let kind = (h >> 1) & 3;
+      let size = h >> 3;
+      p = p + 3;
+      if kind == 3 {
+        return fail(ErrorKind::Malformed, at, "a ZSTD block has the reserved block type");
+      }
+      if size > self.block_max {
+        return fail(ErrorKind::Malformed, at, "a ZSTD block is larger than its frame allows");
+      }
+      let room = limit - out.len();
+      if kind == BLOCK_RLE {
+        if end - p < 1 {
+          return fail(ErrorKind::Truncated, at, "a ZSTD block runs past its page");
+        }
+        if size > room {
+          return fail(ErrorKind::BadLength, at, "a ZSTD block writes past its page's uncompressed size");
+        }
+        let b = input.get(p);
+        let mut i = 0;
+        while i < size {
+          out.push(b);
+          i = i + 1;
+        }
+        p = p + 1;
+      } else {
+        if end - p < size {
+          return fail(ErrorKind::Truncated, at, "a ZSTD block runs past its page");
+        }
+        if kind == BLOCK_RAW {
+          if size > room {
+            return fail(ErrorKind::BadLength, at, "a ZSTD block writes past its page's uncompressed size");
+          }
+          append_range(out, input, p, p + size);
+        } else {
+          let r = self.compressed_block(input, p, p + size, out, frame_start, room);
+          if r == BLOCK_PAST {
+            return fail(ErrorKind::BadLength, at, "a ZSTD block writes past its page's uncompressed size");
+          }
+          if r != BLOCK_OK {
+            return fail(ErrorKind::Malformed, at, "a ZSTD compressed block is malformed");
+          }
+        }
+        p = p + size;
+      }
+      if self.content_size >= 0i64 && ((out.len() - frame_start) as i64) > self.content_size {
+        return fail(ErrorKind::Malformed, at, "a ZSTD frame writes more than its content size");
+      }
+      if last {
+        break;
+      }
+    }
+    if self.content_size >= 0i64 && ((out.len() - frame_start) as i64) != self.content_size {
+      return fail(ErrorKind::Malformed, frame_at, "a ZSTD frame's output is not its content size");
+    }
+    if header.checksum {
+      let at = base + (p as u64);
+      if end - p < 4 {
+        return fail(ErrorKind::Truncated, at, "a ZSTD frame's checksum runs past its page");
+      }
+      // The low 32 bits of the XXH64 of the frame's output.
+      let want = le32(input, p) as u64;
+      if (xxh64(out, frame_start, out.len()) & 4294967295u64) != want {
+        return fail(ErrorKind::Malformed, at, "a ZSTD frame's checksum does not match its output");
+      }
+      p = p + 4;
+    }
+    return Result<i32, ParseError>::Ok(p);
+  }
+
+  /// Decode the compressed block `block[from..end)` and append its output to `out`, whose bytes
+  /// from `floor` on are its frame's, with room for `room` more. Gives BLOCK_OK, BLOCK_BAD, or
+  /// BLOCK_PAST when the block would write more than `room`.
+  fn compressed_block(
+    self: &mut ZstdDecoder,
+    block: &mut Vec<u8>,
+    from: i32,
+    end: i32,
+    out: &mut Vec<u8>,
+    floor: i32,
+    room: i32
+  ) -> i32 {
+    let start = out.len();
+    let size = end - from;
+    // The literals section.
+    if size < 1 {
+      return BLOCK_BAD;
+    }
+    let b0 = block.get(from) as i32;
+    let lit_type = b0 & 3;
+    let size_format = (b0 >> 2) & 3;
+    let mut lits = Vec<u8>::new();
+    let mut p = 0;
+    if lit_type == 0 || lit_type == 1 {
+      let mut regen = 0;
+      let mut header = 1;
+      if size_format == 0 || size_format == 2 {
+        regen = b0 >> 3;
+      }
+      if size_format == 1 {
+        header = 2;
+        if size < 2 {
+          return BLOCK_BAD;
+        }
+        regen = (b0 >> 4) + ((block.get(from + 1) as i32) << 4);
+      }
+      if size_format == 3 {
+        header = 3;
+        if size < 3 {
+          return BLOCK_BAD;
+        }
+        regen = (b0 >> 4) + ((block.get(from + 1) as i32) << 4) + ((block.get(from + 2) as i32) << 12);
+      }
+      if regen > self.block_max {
+        return BLOCK_BAD;
+      }
+      if regen > room {
+        return BLOCK_PAST;
+      }
+      lits.reserve(regen);
+      p = from + header;
+      if lit_type == 0 {
+        if p + regen > end {
+          return BLOCK_BAD;
+        }
+        append_range(&mut lits, block, p, p + regen);
+        p = p + regen;
+      } else {
+        if p + 1 > end {
+          return BLOCK_BAD;
+        }
+        let b = block.get(p);
+        let mut i = 0;
+        while i < regen {
+          lits.push(b);
+          i = i + 1;
+        }
+        p = p + 1;
+      }
+    } else {
+      // Huffman-coded literals, with a new tree (2) or the tree of the last block (3).
+      let mut header = 3;
+      let mut streams = 4;
+      let mut regen = 0;
+      let mut csize = 0;
+      if size_format == 0 || size_format == 1 {
+        if size_format == 0 {
+          streams = 1;
+        }
+        if size < 3 {
+          return BLOCK_BAD;
+        }
+        let v = (b0 >> 4) + ((block.get(from + 1) as i32) << 4) + ((block.get(from + 2) as i32) << 12);
+        regen = v & 1023;
+        csize = v >> 10;
+      }
+      if size_format == 2 {
+        header = 4;
+        if size < 4 {
+          return BLOCK_BAD;
+        }
+        let v = (b0 >> 4) + ((block.get(from + 1) as i32) << 4) + ((block.get(from + 2) as i32) << 12) +
+        ((block.get(from + 3) as i32) << 20);
+        regen = v & 16383;
+        csize = v >> 14;
+      }
+      if size_format == 3 {
+        header = 5;
+        if size < 5 {
+          return BLOCK_BAD;
+        }
+        let v = (b0 >> 4) + ((block.get(from + 1) as i32) << 4) + ((block.get(from + 2) as i32) << 12) +
+        ((block.get(from + 3) as i32) << 20);
+        regen = v & 262143;
+        csize = (v >> 18) + ((block.get(from + 4) as i32) << 10);
+      }
+      if regen > self.block_max || header + csize > size {
+        return BLOCK_BAD;
+      }
+      if regen > room {
+        return BLOCK_PAST;
+      }
+      let mut q = from + header;
+      let stop = q + csize;
+      if lit_type == 2 {
+        let tree = read_huf(block, q, stop, &mut self.huf);
+        if tree < 0 {
+          return BLOCK_BAD;
+        }
+        q = q + tree;
+      } else {
+        if !self.huf.ready {
+          return BLOCK_BAD;
+        }
+      }
+      if streams == 1 {
+        if !huf_stream(block, q, stop, &mut self.huf, regen, &mut lits) {
+          return BLOCK_BAD;
+        }
+      } else {
+        if stop - q < 10 || regen < 6 {
+          return BLOCK_BAD;
+        }
+        let s1 = (block.get(q) as i32) + ((block.get(q + 1) as i32) << 8);
+        let s2 = (block.get(q + 2) as i32) + ((block.get(q + 3) as i32) << 8);
+        let s3 = (block.get(q + 4) as i32) + ((block.get(q + 5) as i32) << 8);
+        let a = q + 6;
+        let b = a + s1;
+        let c = b + s2;
+        let d = c + s3;
+        if d > stop {
+          return BLOCK_BAD;
+        }
+        let part = (regen + 3) / 4;
+        let last_part = regen - 3 * part;
+        if last_part < 0 {
+          return BLOCK_BAD;
+        }
+        if !huf_4streams(block, a, b, c, d, stop, &mut self.huf, part, last_part, &mut lits) {
+          return BLOCK_BAD;
+        }
+      }
+      p = stop;
+    }
+
+    // The sequences section.
+    if p >= end {
+      return BLOCK_BAD;
+    }
+    let n0 = block.get(p) as i32;
+    let mut nb_seq = 0;
+    if n0 < 128 {
+      nb_seq = n0;
+      p = p + 1;
+    } else {
+      if n0 < 255 {
+        if p + 2 > end {
+          return BLOCK_BAD;
+        }
+        nb_seq = ((n0 - 128) << 8) + (block.get(p + 1) as i32);
+        p = p + 2;
+      } else {
+        if p + 3 > end {
+          return BLOCK_BAD;
+        }
+        nb_seq = (block.get(p + 1) as i32) + ((block.get(p + 2) as i32) << 8) + 32512;
+        p = p + 3;
+      }
+    }
+    // A block writes at most `block_max` bytes, and none past the page's room.
+    let mut total = self.block_max;
+    if room < total {
+      total = room;
+    }
+    let mut lit_pos = 0;
+    let mut block_out = 0;
+    if nb_seq > 0 {
+      if p >= end {
+        return BLOCK_BAD;
+      }
+      let modes = block.get(p) as i32;
+      p = p + 1;
+      if modes & 3 != 0 {
+        return BLOCK_BAD;
+      }
+      let ll_size = read_seq_table(block, p, end, modes >> 6, KIND_LL, LL_MAX_CODE, LL_MAX_LOG, &mut self.ll,
+        &self.ll_default);
+      if ll_size < 0 {
+        return BLOCK_BAD;
+      }
+      p = p + ll_size;
+      let of_size = read_seq_table(block, p, end, (modes >> 4) & 3, KIND_OF, OF_MAX_CODE, OF_MAX_LOG, &mut self.of,
+        &self.of_default);
+      if of_size < 0 {
+        return BLOCK_BAD;
+      }
+      p = p + of_size;
+      let ml_size = read_seq_table(block, p, end, (modes >> 2) & 3, KIND_ML, ML_MAX_CODE, ML_MAX_LOG, &mut self.ml,
+        &self.ml_default);
+      if ml_size < 0 {
+        return BLOCK_BAD;
+      }
+      p = p + ml_size;
+      // The sequences make their output in two steps: `decode_seqs` reads and checks them, and
+      // `run_seqs` copies their literals and matches.
+      if !self.decode_seqs(block, p, end, nb_seq) {
+        return BLOCK_BAD;
+      }
+      lit_pos = run_seqs(out, &lits, &self.seqs, nb_seq, total, floor);
+      if lit_pos == -2 {
+        if total < self.block_max {
+          return BLOCK_PAST;
+        }
+        return BLOCK_BAD;
+      }
+      if lit_pos < 0 {
+        return BLOCK_BAD;
+      }
+      block_out = out.len() - start;
+    } else {
+      if p != end {
+        return BLOCK_BAD;
+      }
+    }
+    // The literals after the last sequence.
+    let rest = lits.len() - lit_pos;
+    block_out = block_out + rest;
+    if block_out > self.block_max {
+      return BLOCK_BAD;
+    }
+    if block_out > room {
+      return BLOCK_PAST;
+    }
+    append_range(out, &lits, lit_pos, lits.len());
+    return BLOCK_OK;
+  }
+
+  /// Read the `nb_seq` sequences of the stream at `block[p..end)` into `seqs`, one number each
+  /// (`run_seqs`): the length of the literals, the length of the match, and its offset, one of the
+  /// three last ones resolved (RFC 8878, 3.1.1.5). False when the stream is bad, or an offset is
+  /// beyond the window. `run_seqs` checks the rest: that the literals are there, that each offset
+  /// is inside the frame, and that they make at most a block.
+  ///
+  /// The tables and the sequences are local variables during the loop, and go back at the end, so
+  /// that the compiler knows that the writes of the loop do not change the tables. Each state
+  /// is masked to below TABLE_SIZE, so the reads of the tables need one comparison each.
+  fn decode_seqs(
+    self: &mut ZstdDecoder,
+    block: &mut Vec<u8>,
+    p: i32,
+    end: i32,
+    nb_seq: i32
+  ) -> bool {
+    // The block too, so that its length and its bytes stay in registers.
+    let mut b = Vec<u8>::new();
+    swap(&mut b, block);
+    // The three tables in one, so that the loop keeps one address for them: the literal
+    // lengths at 0, the match lengths at TABLE_SIZE and the offsets at 2 * TABLE_SIZE. The
+    // states of each start where its table does, as its entries say.
+    let mut t = replace(&mut self.seq_tab, Vec<u64>::new());
+    t.clear();
+    add_entries(&mut t, &self.ll.seq, 0);
+    add_entries(&mut t, &self.ml.seq, TABLE_SIZE);
+    add_entries(&mut t, &self.of.seq, 2 * TABLE_SIZE);
+    while t.len() < 4 * TABLE_SIZE {
+      t.push(0u64);
+    }
+    let mut seqs = replace(&mut self.seqs, Vec<u64>::new());
+    while seqs.len() < nb_seq {
+      seqs.push(0u64);
+    }
+    let mut result = false;
+    // The table has 4 * TABLE_SIZE entries and `seqs` room for the sequences. The loop tests
+    // them too: the compiler moves the tests out of the loop, and then needs no check of the
+    // indexes in it.
+    let mut count = nb_seq;
+    if t.len() < 4 * TABLE_SIZE || seqs.len() < nb_seq {
+      count = 0;
+    }
+    match back_bits(&b, p, end) {
+      Option<BackBits>::Some(r0) => {
+        let mut r = r0;
+        let mut ll_state = back_read(&b, &mut r, self.ll.log) as i32;
+        let mut of_state = 2 * TABLE_SIZE + (back_read(&b, &mut r, self.of.log) as i32);
+        let mut ml_state = TABLE_SIZE + (back_read(&b, &mut r, self.ml.log) as i32);
+        // The bits of the stream that are left, in a local variable that the compiler keeps in
+        // a register: the reads near the start of the stream make a reader of their own.
+        let mut off = r.offset;
+        // The window is at most WINDOW_LIMIT, 28 bits, so the offsets fit their 28 bits.
+        let window = self.window as u64;
+        let mut reps = Reps {
+          r0: self.rep0, r1: self.rep1, r2: self.rep2
+        };
+        let mut bad = count == 0;
+        let mut i = 0;
+        // Most sequences, while more than SEQ_FAST_BITS bits are left. This loop calls no
+        // function, so that the compiler keeps its values in registers.
+        while i < count && off >= SEQ_FAST_BITS && t.len() >= 4 * TABLE_SIZE && i < seqs.len() {
+          let ll_e = t.get(ll_state & (4 * TABLE_SIZE - 1));
+          let ml_e = t.get(ml_state & (4 * TABLE_SIZE - 1));
+          let of_e = t.get(of_state & (4 * TABLE_SIZE - 1));
+          // The reads take their bits from `w`, the 8 bytes of the stream that end with its
+          // next bit, whose low `rem` bits are still to read: more than 56 here. The offset and
+          // the match length take at most 31 + 16 bits; then the literal length takes at most
+          // 16, and the three states at most 9 each (`seq_entries`). When these do not fit in
+          // `rem`, `w` is loaded again, once. `lo` is the place of the low bit of `w` in the
+          // stream.
+          let top = ((off + 7i64) >> 3i64) as i32;
+          let mut w = le64_at(&b, p + top - 8);
+          let mut lo = (top as i64) * 8i64 - 64i64;
+          let mut rem = (off - lo) as u64;
+          rem = rem - extra_bits(of_e);
+          let offset_value = code_base(of_e) + low_bits(w, rem, extra_bits(of_e));
+          rem = rem - extra_bits(ml_e);
+          let match_len = code_base(ml_e) + low_bits(w, rem, extra_bits(ml_e));
+          if rem < extra_bits(ll_e) + 3u64 * (LL_MAX_LOG as u64) {
+            let at = lo + (rem as i64);
+            let top2 = ((at + 7i64) >> 3i64) as i32;
+            w = le64_at(&b, p + top2 - 8);
+            lo = (top2 as i64) * 8i64 - 64i64;
+            rem = (at - lo) as u64;
+          }
+          rem = rem - extra_bits(ll_e);
+          let lit_len = code_base(ll_e) + low_bits(w, rem, extra_bits(ll_e));
+          // Also after the last sequence, which has no new states: its stream is bad here, as
+          // it has at most 63 bits for the sequence, and at least SEQ_FAST_BITS left. The check
+          // of `off` at the end finds it.
+          rem = rem - state_bits(ll_e);
+          ll_state = next_base(ll_e) + (low_bits(w, rem, state_bits(ll_e)) as i32);
+          rem = rem - state_bits(ml_e);
+          ml_state = next_base(ml_e) + (low_bits(w, rem, state_bits(ml_e)) as i32);
+          rem = rem - state_bits(of_e);
+          of_state = next_base(of_e) + (low_bits(w, rem, state_bits(of_e)) as i32);
+          off = lo + (rem as i64);
+          let offset = seq_offset(&mut reps, offset_value, lit_len);
+          // From 1 to the window, in one comparison.
+          if ((offset - 1i64) as u64) >= window {
+            bad = true;
+            break;
+          }
+          // The codes of the tables make lengths of at most 17 bits, which fit their 18.
+          seqs.set(i, (lit_len as u64) | ((match_len as u64) << 18u64) | ((offset as u64) << 36u64));
+          i = i + 1;
+        }
+        // The last bytes of the stream, where each read checks.
+        while !bad && i < count && t.len() >= 4 * TABLE_SIZE && i < seqs.len() {
+          let ll_e = t.get(ll_state & (4 * TABLE_SIZE - 1));
+          let ml_e = t.get(ml_state & (4 * TABLE_SIZE - 1));
+          let of_e = t.get(of_state & (4 * TABLE_SIZE - 1));
+          let mut r = BackBits {
+            start: p, offset: off, win: 0u64, win_lo: -1i64
+          };
+          let offset_value = code_base(of_e) + back_read(&b, &mut r, extra_bits(of_e) as i32);
+          let match_len = code_base(ml_e) + back_read(&b, &mut r, extra_bits(ml_e) as i32);
+          let lit_len = code_base(ll_e) + back_read(&b, &mut r, extra_bits(ll_e) as i32);
+          if i != count - 1 {
+            ll_state = next_base(ll_e) + (back_read(&b, &mut r, state_bits(ll_e) as i32) as i32);
+            ml_state = next_base(ml_e) + (back_read(&b, &mut r, state_bits(ml_e) as i32) as i32);
+            of_state = next_base(of_e) + (back_read(&b, &mut r, state_bits(of_e) as i32) as i32);
+          }
+          off = r.offset;
+          let offset = seq_offset(&mut reps, offset_value, lit_len);
+          if ((offset - 1i64) as u64) >= window {
+            bad = true;
+            break;
+          }
+          seqs.set(i, (lit_len as u64) | ((match_len as u64) << 18u64) | ((offset as u64) << 36u64));
+          i = i + 1;
+        }
+        if !bad && off == 0i64 {
+          self.rep0 = reps.r0;
+          self.rep1 = reps.r1;
+          self.rep2 = reps.r2;
+          result = true;
+        }
+      }
+      Option<BackBits>::None() => {}
+    }
+    self.seq_tab = t;
+    self.seqs = seqs;
+    swap(&mut b, block);
+    return result;
+  }
+}

@@ -441,38 +441,43 @@ fn chunk_of(s: &Scan, c: i32) -> ColumnMetaData {
 }
 
 // The mixed fixture has columns id (INT32), big (INT64), value (FLOAT), note (optional Snappy
-// INT32) and packed (ZSTD INT32). A scan that skips packed plans on the CPU; one that reads note
+// INT32) and packed (GZIP INT32). A scan that skips packed plans on the CPU; one that reads note
 // is refused on the Apple GPU, which does not decode definition levels yet. A scan that reads
-// packed is refused for ZSTD.
-// types_snappy (alpha step A5): every chunk is Snappy. The CPU plans each column and chunk with
-// its codec and its total_uncompressed_size, which bounds its decompressed pages; the Apple GPU
-// refuses the scan at the first column's schema element.
-fn snappy_file(files: &Files) -> void {
-  let mut s = open(files, "fixtures/generated/types_snappy.parquet");
+// packed is refused for GZIP.
+// types_snappy (alpha step A5) and types_zstd (A5b): every chunk is compressed with `codec`. The
+// CPU plans each column and chunk with its codec and its total_uncompressed_size, which bounds
+// its decompressed pages; the Apple GPU refuses the scan at the first column's schema element.
+fn compressed_file(files: &Files, path: *const i8, codec: i32) -> void {
+  let mut s = open(files, path);
   s.select(names2("id", "big"));
   let p = planned(&s, Engine::Cpu);
-  check(p.columns.get_ref(0).codec == CODEC_SNAPPY && p.columns.get_ref(1).codec == CODEC_SNAPPY,
-    "the columns of types_snappy are not planned as Snappy");
+  check(p.columns.get_ref(0).codec == codec && p.columns.get_ref(1).codec == codec,
+    "the columns of a compressed fixture are not planned with its codec");
   let mut g: i32 = 0;
   while g < p.row_groups.len() {
     let chunks = &p.row_groups.get_ref(g).chunks;
     let id = s.meta.row_groups.get_ref(g).columns.get_ref(0).meta_data.unwrap();
-    check(chunks.get(0).codec == CODEC_SNAPPY && chunks.get(1).codec == CODEC_SNAPPY,
-      "a chunk of types_snappy is not planned as Snappy");
+    check(chunks.get(0).codec == codec && chunks.get(1).codec == codec,
+      "a chunk of a compressed fixture is not planned with its codec");
     check(chunks.get(0).uncompressed == id.total_uncompressed_size as u64,
-      "a Snappy chunk is planned without its total_uncompressed_size");
+      "a compressed chunk is planned without its total_uncompressed_size");
     g += 1;
   }
   match s.plan(Engine::AppleGpu) {
     Result<ScanPlan, ParseError>::Ok(_p) => {
-      panic("the Apple GPU planned a Snappy column");
+      panic("the Apple GPU planned a compressed column");
     }
     Result<ScanPlan, ParseError>::Err(e) => {
       check(error_kind_code(e.kind) == UNSUPPORTED &&
         same_text(e.reason, "the Apple GPU does not read compressed columns yet") &&
-        e.offset == s.meta.schema.get_ref(1).offset, "the Apple GPU refuses types_snappy with the wrong error");
+        e.offset == s.meta.schema.get_ref(1).offset, "the Apple GPU refuses a compressed fixture with the wrong error");
     }
   }
+}
+
+fn compressed_files(files: &Files) -> void {
+  compressed_file(files, "fixtures/generated/types_snappy.parquet", CODEC_SNAPPY);
+  compressed_file(files, "fixtures/generated/types_zstd.parquet", CODEC_ZSTD);
   // An uncompressed chunk is planned with no decompressed bytes.
   let e = open(files, "fixtures/generated/edges.parquet");
   let pe = planned(&e, Engine::Cpu);
@@ -502,7 +507,7 @@ fn mixed_file(files: &Files) -> void {
 
   // Every column, as when nothing is selected: packed is the one Vinyl does not read.
   let all = open(files, path);
-  plan_fails(&all, UNSUPPORTED, "ZSTD compression is not supported yet (alpha step A5b)");
+  plan_fails(&all, UNSUPPORTED, "GZIP and LZ4_RAW compression are undecided (milestone 3)");
   // big (INT64) plans on both engines, and an INT64 filter on it too.
   let mut big = open(files, path);
   big.select(names1("big"));
@@ -512,7 +517,7 @@ fn mixed_file(files: &Files) -> void {
   check_column(&pb, 0, "big", 1, TYPE_INT64, 2);
   let mut packed = open(files, path);
   packed.select(names2("id", "packed"));
-  plan_fails(&packed, UNSUPPORTED, "ZSTD compression is not supported yet (alpha step A5b)");
+  plan_fails(&packed, UNSUPPORTED, "GZIP and LZ4_RAW compression are undecided (milestone 3)");
   // An optional filter column plans on the CPU, marked nullable, and is refused on the GPU.
   let mut note = open(files, path);
   note.select(names1("id"));
@@ -537,7 +542,7 @@ fn mixed_file(files: &Files) -> void {
   let mut packed_float = open(files, path);
   packed_float.select(names1("id"));
   packed_float.filter(compare(text("packed"), CompareOp::Gt, float32(1.0f32)));
-  plan_fails(&packed_float, UNSUPPORTED, "ZSTD compression is not supported yet (alpha step A5b)");
+  plan_fails(&packed_float, UNSUPPORTED, "GZIP and LZ4_RAW compression are undecided (milestone 3)");
   // A readable optional column takes only a constant of its type.
   let mut note_float = open(files, path);
   note_float.select(names1("id"));
@@ -609,7 +614,7 @@ fn main(root: Root) -> i32 {
   wrong_requests(files);
   unsupported_files(files);
   mixed_file(files);
-  snappy_file(files);
+  compressed_files(files);
   explain_text(files);
   short_chunks(files);
   dictionary_file(files);

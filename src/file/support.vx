@@ -5,7 +5,8 @@
 // DOUBLE and BOOLEAN columns of the same kind, A3 optional columns of each, whose pages carry
 // RLE definition levels, and A4 dictionary encoding: a dictionary page of PLAIN values, then
 // data pages of RLE_DICTIONARY or PLAIN_DICTIONARY indexes, or PLAIN values once the writer falls
-// back (src/file/pages.vx). A5 adds SNAPPY compression (src/codec/snappy.vx). Everything else in a valid file is refused as `Unsupported`, with a
+// back (src/file/pages.vx). A5 adds SNAPPY compression (src/codec/snappy.vx), and A5b ZSTD
+// (src/codec/zstd.vx). Everything else in a valid file is refused as `Unsupported`, with a
 // fixed reason naming the feature and the milestone that adds it, at the file offset of the
 // schema element or column chunk that uses it. Metadata that contradicts itself (a chunk whose
 // type is not its column's) is `Malformed`.
@@ -48,11 +49,8 @@ fn type_reason(t: i32) -> *const i8 {
   return "the column has a physical type this reader does not know";
 }
 
-// The reason for a codec other than UNCOMPRESSED.
+// The reason for a codec other than UNCOMPRESSED, SNAPPY and ZSTD.
 fn codec_reason(c: i32) -> *const i8 {
-  if c == CODEC_ZSTD {
-    return "ZSTD compression is not supported yet (alpha step A5b)";
-  }
   if c == CODEC_GZIP || c == CODEC_LZ4_RAW {
     return "GZIP and LZ4_RAW compression are undecided (milestone 3)";
   }
@@ -260,13 +258,14 @@ pub fn chunk_has_dictionary(m: &ColumnMetaData) -> bool {
   return offset || (m.encodings & DICTIONARY_ENCODINGS) != 0u32;
 }
 
-// One column chunk: in this file, uncompressed, and with only the encodings Vinyl reads.
+// One column chunk: in this file, uncompressed or in a codec Vinyl reads, and with only the
+// encodings Vinyl reads.
 fn check_chunk_reads(c: &ColumnChunk) -> Result<u32, ParseError> {
   if c.has_file_path {
     return refuse(c.offset, "a column chunk stored in another file is not supported");
   }
   let m = chunk_meta(c);
-  if m.codec != CODEC_UNCOMPRESSED && m.codec != CODEC_SNAPPY {
+  if m.codec != CODEC_UNCOMPRESSED && m.codec != CODEC_SNAPPY && m.codec != CODEC_ZSTD {
     return refuse(c.offset, codec_reason(m.codec));
   }
   if (m.encodings & (0xFFFF_FFFFu32 ^ READ_ENCODINGS)) != 0u32 {
