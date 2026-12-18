@@ -615,13 +615,13 @@ never run on the CPU. Each step is one PR, in this order, and the CLI shows each
       (A3), PLAIN or dictionary pages by Polars' choice (A4), no logical type on these types, and
       an offset index, which Vinyl ignores. The same table written uncompressed reads through the
       CLI, and a filter on its nullable column gives the rows Polars gives.
-- [#75][75] **A7. Alpha acceptance.** Fixtures written by pinned pyarrow and pinned Polars with
+- Done: **A7. Alpha acceptance.** Fixtures written by pinned pyarrow and pinned Polars with
       default settings, numeric columns only, with and without nulls, match their references
       through `collect` and `batches` on the CPU, and through every GPU-supported column on the
       GPU. A table with a string column opens, and a scan that skips it works. The corpus walk
       reports the new accepted count. README's status and support matrix say what the alpha
       reads on each engine, and the release is tagged `v0.1.0-alpha`.
-      Status: all but the tag. `pyarrow_defaults` and `polars_defaults` (one numeric table of
+      ([#75][75].) `pyarrow_defaults` and `polars_defaults` (one numeric table of
       1,025 rows, each type with nulls and without, written with no settings: pyarrow's Snappy,
       dictionaries and required columns; Polars' ZSTD, optional columns and dictionaries for
       few-valued integers) and `pyarrow_strings` and `polars_strings` (with a string column,
@@ -634,8 +634,7 @@ never run on the CPU. Each step is one PR, in this order, and the CLI shows each
       column with one of those reasons. The corpus walk accepts the metadata of 12 files: the 9
       that the manifest counts as supported, and `datapage_v2_empty_datapage.snappy`,
       `empty_data_pages_v2` and `page_v2_empty_compressed`, whose V2 pages `check_page` refuses. README's status and
-      support matrix say what each engine reads. Left: the tag `v0.1.0-alpha`, on `main` after
-      this lands.
+      support matrix say what each engine reads. Tagged `v0.1.0-alpha` at `4a7d753` (PR #145).
 
 ## Milestone 2 — broader flat-column support
 
