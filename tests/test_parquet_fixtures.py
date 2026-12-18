@@ -191,6 +191,33 @@ class FixtureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no values'):
             hybrid_levels(bytes([0x00]), 1, 1)
 
+    def test_default_settings_fixtures_have_each_writers_shape(self):
+        # Alpha step A7: pinned pyarrow's and pinned Polars' default settings, numeric tables and
+        # tables with a string column that their queries skip.
+        manifest = json.loads((self.output / 'manifest.json').read_text())
+        fixtures = {f['file']: f for f in manifest['fixtures']}
+        for writer, codec in (('pyarrow', 'SNAPPY'), ('polars', 'ZSTD')):
+            for table in ('defaults', 'strings'):
+                entry = fixtures[f'{writer}_{table}.parquet']
+                self.assertEqual((entry['writer'], entry['writer_settings']), (writer, 'defaults'))
+                file = pq.ParquetFile(self.output / entry['file'])
+                group = file.metadata.row_group(0)
+                self.assertEqual({group.column(c).compression for c in range(group.num_columns)}, {codec})
+                levels = [file.schema.column(c).max_definition_level for c in range(group.num_columns)]
+                if writer == 'polars':
+                    self.assertEqual(set(levels), {1})
+                else:
+                    self.assertEqual(set(levels), {0, 1})
+                if table == 'strings':
+                    self.assertEqual(entry['classification'], 'skips_columns')
+                    self.assertEqual(entry['skipped_columns'], ['name'])
+                    self.assertEqual(entry['row_groups'][0][1]['skipped'], 'BYTE_ARRAY')
+                    refs = json.loads((self.output / entry['reference']).read_text())
+                    self.assertTrue(all('name' not in r['projection'] for r in refs.values()))
+                else:
+                    self.assertEqual(entry['classification'], 'initial_scope')
+                    self.assertEqual(len(file.schema_arrow), 10)
+
     def test_malformed_cases_are_distinct_from_unsupported(self):
         manifest = json.loads((self.output / 'cases.manifest.json').read_text())
         cases = [c for c in manifest['cases'] if c['classification'] == 'malformed']

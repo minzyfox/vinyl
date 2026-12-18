@@ -363,6 +363,14 @@ fn sweep_fixture(files: &Files, path: *const i8) -> void {
   sweep(files, path, "", "", ON_VALUE, CompareOp::Lt, 0x41A0_0000u32);
 }
 
+// `sweep_fixture` of a fixture with a string column, `name`: every scan selects its columns,
+// so none reads `name`.
+fn sweep_skipping_name(files: &Files, path: *const i8) -> void {
+  sweep(files, path, "value", "id", NO_FILTER, CompareOp::Eq, 0u32);
+  sweep(files, path, "value", "", ON_ID, CompareOp::Gt, 0u32);
+  sweep(files, path, "id", "", ON_VALUE, CompareOp::Lt, 0x41A0_0000u32);
+}
+
 // Under `budget`, each batch of the unfiltered scan of `path` is the longest run, from where the
 // last batch ended, whose cost fits. The row groups of a batch are found from its rows, which
 // every row group has some of. Returns the number of batches.
@@ -556,6 +564,12 @@ fn main(root: Root) -> i32 {
   sweep_fixture(files, "fixtures/generated/types_zstd.parquet");
   sweep_fixture(files, "fixtures/generated/nullable_zstd.parquet");
   sweep_fixture(files, "fixtures/generated/dictionary_zstd.parquet");
+  // So do the tables that pinned pyarrow and Polars write with default settings (alpha step A7),
+  // and scans of their tables with a string column that skip it.
+  sweep_fixture(files, "fixtures/generated/pyarrow_defaults.parquet");
+  sweep_fixture(files, "fixtures/generated/polars_defaults.parquet");
+  sweep_skipping_name(files, "fixtures/generated/pyarrow_strings.parquet");
+  sweep_skipping_name(files, "fixtures/generated/polars_strings.parquet");
   // A Snappy chunk also costs its decompressed pages, held for the whole run: its
   // total_uncompressed_size. The cost of row group 0 of a scan of id alone is the uncompressed
   // one's plus that.

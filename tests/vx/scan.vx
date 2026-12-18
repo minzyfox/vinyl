@@ -607,6 +607,90 @@ fn dictionary_file(files: &Files) -> void {
   }
 }
 
+// The fixtures of alpha step A7, written by pinned pyarrow and pinned Polars with default
+// settings: `columns` columns. Each numeric column plans on the CPU by itself. The Apple GPU plans
+// none of them: each is optional (every column Polars writes), dictionary-encoded (every
+// pyarrow column but a BOOLEAN one) or compressed (all of them), and the GPU refuses it as such.
+fn default_file(files: &Files, path: *const i8, columns: i32) -> void {
+  let whole = open(files, path);
+  let schema = match whole.schema() {
+    Result<Schema, ParseError>::Ok(sc) => {
+      sc
+    }
+    Result<Schema, ParseError>::Err(_e) => {
+      panic("a default fixture has no schema");
+    }
+  };
+  check(schema.columns.len() == columns, "a default fixture has another number of columns");
+  let mut c: i32 = 0;
+  while c < columns {
+    let col = schema.columns.get_ref(c);
+    if col.physical_type != TYPE_BYTE_ARRAY {
+      let mut name = String::new();
+      name.push_str(&col.name);
+      let mut one = Vec<String>::new();
+      let _pushed = one.push(name);
+      let mut s = open(files, path);
+      s.select(one);
+      let p = planned(&s, Engine::Cpu);
+      check(p.columns.len() == 1, "a column of a default fixture does not plan on the CPU");
+      match s.plan(Engine::AppleGpu) {
+        Result<ScanPlan, ParseError>::Ok(_p) => {
+          panic("the Apple GPU planned a column that a writer wrote with default settings");
+        }
+        Result<ScanPlan, ParseError>::Err(e) => {
+          check(error_kind_code(e.kind) == UNSUPPORTED &&
+            (same_text(e.reason, "the Apple GPU does not read optional columns yet") ||
+              same_text(e.reason, "the Apple GPU does not read dictionary-encoded columns yet") ||
+              same_text(e.reason, "the Apple GPU does not read compressed columns yet")),
+            "the Apple GPU refuses a column of a default fixture with another error");
+        }
+      }
+    }
+    c += 1;
+  }
+}
+
+// A7's tables with a string column, `name` (column 1): it opens, its schema lists the column,
+// a scan that reads it is refused at its schema element, and a scan that skips it plans on the
+// CPU (tests/vx/collect_reference.vx collects such scans).
+fn strings_file(files: &Files, path: *const i8) -> void {
+  let s = open(files, path);
+  let schema = match s.schema() {
+    Result<Schema, ParseError>::Ok(sc) => {
+      sc
+    }
+    Result<Schema, ParseError>::Err(_e) => {
+      panic("a strings fixture has no schema");
+    }
+  };
+  check(schema.columns.len() == 4 && schema.columns.get_ref(1).physical_type == TYPE_BYTE_ARRAY,
+    "a strings fixture's schema does not list its string column");
+  match s.plan(Engine::Cpu) {
+    Result<ScanPlan, ParseError>::Ok(_p) => {
+      panic("a scan that reads a string column planned");
+    }
+    Result<ScanPlan, ParseError>::Err(e) => {
+      check(error_kind_code(e.kind) == UNSUPPORTED &&
+        same_text(e.reason, "BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY columns need milestone 4") &&
+        e.offset == s.meta.schema.get_ref(2).offset, "a scan of a string column is refused with another error");
+    }
+  }
+  let mut skips = open(files, path);
+  skips.select(names2("id", "value"));
+  let p = planned(&skips, Engine::Cpu);
+  check(p.columns.len() == 2, "a scan that skips the string column does not plan");
+}
+
+fn default_files(files: &Files) -> void {
+  default_file(files, "fixtures/generated/pyarrow_defaults.parquet", 10);
+  default_file(files, "fixtures/generated/polars_defaults.parquet", 10);
+  default_file(files, "fixtures/generated/pyarrow_strings.parquet", 4);
+  default_file(files, "fixtures/generated/polars_strings.parquet", 4);
+  strings_file(files, "fixtures/generated/pyarrow_strings.parquet");
+  strings_file(files, "fixtures/generated/polars_strings.parquet");
+}
+
 fn main(root: Root) -> i32 {
   let files = &root.files;
   whole_file_plans(files);
@@ -618,6 +702,7 @@ fn main(root: Root) -> i32 {
   explain_text(files);
   short_chunks(files);
   dictionary_file(files);
+  default_files(files);
   println!("scan: ok");
   return 0;
 }

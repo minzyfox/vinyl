@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/pyarrow_defaults.parquet --batches 64k --select id,wide,even --limit 3 --engine apple_gpu
+-- stderr
+error: unsupported: the Apple GPU does not read dictionary-encoded columns yet (byte 16328)
+-- exit 1

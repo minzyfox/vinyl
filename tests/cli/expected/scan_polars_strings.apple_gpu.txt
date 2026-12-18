@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/polars_strings.parquet --select id,value,count --filter count<0 --limit 6 --engine apple_gpu
+-- stderr
+error: unsupported: the Apple GPU does not read optional columns yet (byte 3702)
+-- exit 1

@@ -34788,6 +34788,427 @@
         "write_page_index": false,
         "write_statistics": true
       }
+    },
+    {
+      "classification": "initial_scope",
+      "file": "pyarrow_defaults.parquet",
+      "reference": "pyarrow_defaults.reference.json",
+      "reference_sha256": "f0ded457983670c92d7a7b8c6493116e603e8896dfcfd08eb511051be8ce17f0",
+      "row_groups": [
+        [
+          {
+            "codec": "SNAPPY",
+            "name": "id",
+            "pages": [
+              {
+                "dictionary": 1025,
+                "offset": 4
+              },
+              {
+                "encoding": "RLE_DICTIONARY",
+                "offset": 4125,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "SNAPPY",
+            "name": "note",
+            "pages": [
+              {
+                "dictionary": 6,
+                "offset": 5603
+              },
+              {
+                "encoding": "RLE_DICTIONARY",
+                "offset": 5643,
+                "present": 769,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "SNAPPY",
+            "name": "wide",
+            "pages": [
+              {
+                "dictionary": 1025,
+                "offset": 5745
+              },
+              {
+                "encoding": "RLE_DICTIONARY",
+                "offset": 13571,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "SNAPPY",
+            "name": "big",
+            "pages": [
+              {
+                "dictionary": 6,
+                "offset": 15065
+              },
+              {
+                "encoding": "RLE_DICTIONARY",
+                "offset": 15119,
+                "present": 683,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "SNAPPY",
+            "name": "ratio",
+            "pages": [
+              {
+                "dictionary": 6,
+                "offset": 15237
+              },
+              {
+                "encoding": "RLE_DICTIONARY",
+                "offset": 15275,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "SNAPPY",
+            "name": "value",
+            "pages": [
+              {
+                "dictionary": 18,
+                "offset": 15367
+              },
+              {
+                "encoding": "RLE_DICTIONARY",
+                "offset": 15453,
+                "present": 879,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "SNAPPY",
+            "name": "real",
+            "pages": [
+              {
+                "dictionary": 18,
+                "offset": 15695
+              },
+              {
+                "encoding": "RLE_DICTIONARY",
+                "offset": 15806,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "SNAPPY",
+            "name": "mean",
+            "pages": [
+              {
+                "dictionary": 15,
+                "offset": 15969
+              },
+              {
+                "encoding": "RLE_DICTIONARY",
+                "offset": 16056,
+                "present": 855,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "SNAPPY",
+            "name": "even",
+            "pages": [
+              {
+                "offset": 16184,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "SNAPPY",
+            "name": "flag",
+            "pages": [
+              {
+                "offset": 16233,
+                "present": 820,
+                "rows": 1025
+              }
+            ]
+          }
+        ]
+      ],
+      "rows": 1025,
+      "sha256": "31250ad9fede681393f77be2febffe57842ee749c4c034171add80ffedb5f36f",
+      "writer": "pyarrow",
+      "writer_settings": "defaults"
+    },
+    {
+      "classification": "skips_columns",
+      "file": "pyarrow_strings.parquet",
+      "reference": "pyarrow_strings.reference.json",
+      "reference_sha256": "491acbd34699102208db591e0f2eba4d0f2c2d1f3a9c19be4db4441593da9f4b",
+      "row_groups": [
+        [
+          {
+            "codec": "SNAPPY",
+            "name": "id",
+            "pages": [
+              {
+                "dictionary": 1025,
+                "offset": 4
+              },
+              {
+                "encoding": "RLE_DICTIONARY",
+                "offset": 4125,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "name": "name",
+            "pages": [],
+            "skipped": "BYTE_ARRAY"
+          },
+          {
+            "codec": "SNAPPY",
+            "name": "value",
+            "pages": [
+              {
+                "dictionary": 18,
+                "offset": 7308
+              },
+              {
+                "encoding": "RLE_DICTIONARY",
+                "offset": 7394,
+                "present": 879,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "SNAPPY",
+            "name": "count",
+            "pages": [
+              {
+                "dictionary": 9,
+                "offset": 7636
+              },
+              {
+                "encoding": "RLE_DICTIONARY",
+                "offset": 7701,
+                "rows": 1025
+              }
+            ]
+          }
+        ]
+      ],
+      "rows": 1025,
+      "sha256": "5c7b08ee46a7a7e2f663a6b3d688c6a88943be37a27e3be7ee57f10ab566179d",
+      "skipped_columns": [
+        "name"
+      ],
+      "writer": "pyarrow",
+      "writer_settings": "defaults"
+    },
+    {
+      "classification": "initial_scope",
+      "file": "polars_defaults.parquet",
+      "reference": "polars_defaults.reference.json",
+      "reference_sha256": "0ff91dbd15f6f736221ddfac70b1456afecb107723886e18dc85023d63ff7792",
+      "row_groups": [
+        [
+          {
+            "codec": "ZSTD",
+            "name": "id",
+            "pages": [
+              {
+                "offset": 4,
+                "present": 1025,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "ZSTD",
+            "name": "note",
+            "pages": [
+              {
+                "dictionary": 6,
+                "offset": 2041
+              },
+              {
+                "encoding": "RLE_DICTIONARY",
+                "offset": 2087,
+                "present": 769,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "ZSTD",
+            "name": "wide",
+            "pages": [
+              {
+                "offset": 2215,
+                "present": 1025,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "ZSTD",
+            "name": "big",
+            "pages": [
+              {
+                "dictionary": 6,
+                "offset": 7559
+              },
+              {
+                "encoding": "RLE_DICTIONARY",
+                "offset": 7619,
+                "present": 683,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "ZSTD",
+            "name": "ratio",
+            "pages": [
+              {
+                "offset": 7763,
+                "present": 1025,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "ZSTD",
+            "name": "value",
+            "pages": [
+              {
+                "offset": 7889,
+                "present": 879,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "ZSTD",
+            "name": "real",
+            "pages": [
+              {
+                "offset": 8204,
+                "present": 1025,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "ZSTD",
+            "name": "mean",
+            "pages": [
+              {
+                "offset": 8405,
+                "present": 855,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "ZSTD",
+            "name": "even",
+            "pages": [
+              {
+                "offset": 8597,
+                "present": 1025,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "ZSTD",
+            "name": "flag",
+            "pages": [
+              {
+                "offset": 8688,
+                "present": 820,
+                "rows": 1025
+              }
+            ]
+          }
+        ]
+      ],
+      "rows": 1025,
+      "sha256": "5d5d0be64a3ad235d181caeb3d6ae9baf6a391fbea869bea46191c0b9de1f6c9",
+      "writer": "polars",
+      "writer_settings": "defaults"
+    },
+    {
+      "classification": "skips_columns",
+      "file": "polars_strings.parquet",
+      "reference": "polars_strings.reference.json",
+      "reference_sha256": "5baefa8cc6e2a053000a12f4d554da5bcc97138fd07c3aa1892903b196d02ff6",
+      "row_groups": [
+        [
+          {
+            "codec": "ZSTD",
+            "name": "id",
+            "pages": [
+              {
+                "offset": 4,
+                "present": 1025,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "name": "name",
+            "pages": [],
+            "skipped": "BYTE_ARRAY"
+          },
+          {
+            "codec": "ZSTD",
+            "name": "value",
+            "pages": [
+              {
+                "offset": 2971,
+                "present": 879,
+                "rows": 1025
+              }
+            ]
+          },
+          {
+            "codec": "ZSTD",
+            "name": "count",
+            "pages": [
+              {
+                "dictionary": 9,
+                "offset": 3286
+              },
+              {
+                "encoding": "RLE_DICTIONARY",
+                "offset": 3354,
+                "present": 1025,
+                "rows": 1025
+              }
+            ]
+          }
+        ]
+      ],
+      "rows": 1025,
+      "sha256": "634b23a95305faf708f3f49c0454f4ef829ae4298434fd79fe7c51aa3af0dfc6",
+      "skipped_columns": [
+        "name"
+      ],
+      "writer": "polars",
+      "writer_settings": "defaults"
     }
   ],
   "format": 1,
