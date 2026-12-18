@@ -575,15 +575,37 @@ never run on the CPU. Each step is one PR, in this order, and the CLI shows each
       3.1 GB/s with no copies down to 1.5 GB/s with all copies (`benchmarks/snappy_speed.vx`,
       Apple M2 Pro, Vx `a41e74d89a85`), against 6.0 to 4.3 GB/s for pinned pyarrow on the same
       blocks. Found F25 (a reference to a field of a `Vec` element) and met F26 (Vx#4827, a `match` binding named like the `let mut` it is assigned to, on the AST code generator).
-- [#137][137] **A5b. ZSTD, in Vx.** Pinned Polars compresses with ZSTD by default (A6), so the
+- Done: **A5b. ZSTD, in Vx.** Pinned Polars compresses with ZSTD by default (A6), so the
       alpha reads it as well as Snappy, under A5's rules: decompression only, on the CPU, sizes
       checked against the page header, allocations bounded by it, every malformed frame refused
       with a file offset, and a comparison with pinned pyarrow's codec on the fixtures and the
-      corpus. A GPU scan of a compressed column is refused. Start from the decoder in Vx of
-      [vx-lang/securl](https://github.com/vx-lang/securl) (`src/securl/zstd.vx`, RFC 8878,
-      checked against libzstd, 1.2 times `zstd -t`), adapted to one whole frame of a known size;
-      not yet built with the pinned Vx. Vx's standard library has no ZSTD. This takes the place
-      of milestone 3's ZSTD through FFI ([#82][82]) for the alpha.
+      corpus. A GPU scan of a compressed column is refused. ([#137][137].) `ZstdDecoder`
+      (src/codec/zstd.vx) adapts the decoder of [vx-lang/securl](https://github.com/vx-lang/securl)
+      (`src/securl/zstd.vx` at `54cac698`, RFC 8878) from a streaming decoder to one whole page of
+      known size: it decodes straight into the chunk's buffer, which is the history of its
+      matches, and refuses a match that reaches before its own frame. The page walk keeps one
+      decoder for a chunk and checks a page against ZSTD's bound (2^15 bytes for each compressed
+      byte: an RLE block of 4 bytes writes 128 KiB) besides the chunk's `total_uncompressed_size`
+      (docs/DECODE.md, "ZSTD compression"). `tests/vx/zstd_vectors.vx`
+      (`scripts/generate-zstd-vectors.py`): 22 inputs, 13 from pyarrow's compressor at levels -5
+      to 19 (several blocks, a window descriptor) and 9 built (raw, RLE, no content size, a
+      checksum, skippable and back-to-back frames, RLE sequence tables), each decompressed by
+      pinned pyarrow to the same bytes, and 23 malformed inputs, each refused with its kind and
+      offset and by pyarrow too. `tests/vx/decode.vx` checks hand-built ZSTD chunks and each
+      refusal of the walk, a match into the page before among them. `types_zstd`,
+      `nullable_zstd` and `dictionary_zstd` (pinned pyarrow, 80 chunks) match every reference
+      query through `collect`, `batches` sweeps them, and the CLI gives their Snappy twins'
+      rows. None of the corpus's 8 files with ZSTD chunks is in scope (each has strings, an
+      encoding, nesting or V2 pages), so the supported count stays at 9; instead
+      `scripts/test-thrift-corpus.sh` decompresses their 1047 ZSTD pages with Vinyl and compares
+      each with pyarrow's output (`scripts/generate-zstd-corpus-pages.py`). Breaking any of 10
+      checks of the decoder and the walk fails a test. `explain` marks a ZSTD column, and
+      `unsupported/zstd.parquet` gives way to `unsupported/gzip.parquet`; `mixed`'s `packed` is
+      GZIP now. Speed, recorded and not a gate: 0.78 to 0.87 GB/s on
+      compressed frames of 4 MiB at levels 3 and 1, and 1.6 GB/s on runs
+      (`benchmarks/zstd_speed.vx`, Apple M2 Pro, Vx `a41e74d89a85`), against 1.1 to 2.4 GB/s for
+      pinned pyarrow on the same frames. Met F27 ([#143][143], Vx#4913), which securl's
+      `read_seq_table` meets too: it is edited to stay on the flat code generator.
 - Done: **A6. The page version that pinned Polars writes by default.** Check it first. If it is
       V2, add `DATA_PAGE_V2` (levels uncompressed, values after them), with the quirks in
       [polars.md](references/polars.md#9-quirks-of-real-world-files). ([#74][74].) It is V1:
@@ -624,8 +646,9 @@ and the CPU/GPU support matrix and benchmark report are updated.
 Tracking issue: [#43][43].
 
 - Done in A5 ([#73][73]): Implement Snappy in Vx and compare it with a reference codec.
-- [#82][82] Add temporary Zstd FFI behind a codec interface and document the Vx gap.
-      The alpha reads ZSTD in Vx (A5b, [#137][137]); if that lands, no FFI is needed.
+- Done in A5b ([#137][137]): Implement ZSTD in Vx and compare it with a reference codec.
+- Not doing ([#82][82], closed): Add temporary Zstd FFI behind a codec interface and document
+      the Vx gap. The alpha reads ZSTD in Vx (A5b, [#137][137]), so no FFI is needed.
 - [#83][83] Decide whether to support GZIP and LZ4_RAW or reject them explicitly.
 - [#84][84] Bound decompression allocations and validate decoded lengths. Reuse buffers.
 - [#85][85] State where decompression executes for each engine. Measure CPU staging and
@@ -748,7 +771,8 @@ and acceptance conditions before assigning them to a milestone.
       Vector search is a possible consumer, not a new Vinyl subsystem.
 - [#109][109] Recheck F1–F5 and later friction entries when Vx changes. Remove temporary
       error representations, pointer workarounds, and allocation limits when fixes permit.
-- [#110][110] Evaluate replacing Zstd FFI with Vx after compression support is established.
+- Not doing ([#110][110], closed): Evaluate replacing Zstd FFI with Vx after compression
+      support is established. Moot: A5b ([#137][137]) reads ZSTD in Vx with no FFI.
       Record the correctness and performance requirements before committing to a replacement.
 
 - [#111][111] Add Parquet writing after the read milestones. Define its scope (types, encodings,
@@ -865,3 +889,4 @@ Tracking issue: [#48][48].
 [116]: https://github.com/minzyfox/vinyl/issues/116
 [135]: https://github.com/minzyfox/vinyl/issues/135
 [137]: https://github.com/minzyfox/vinyl/issues/137
+[143]: https://github.com/minzyfox/vinyl/issues/143

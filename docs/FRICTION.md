@@ -43,6 +43,7 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 | F24: An `if` as the extent of a generic tensor | In a function generic over a tensor's element type, an `if` expression as the extent fails MLIR verification on the AST code generator; the flat code generator builds it. Worked around with the extent in a `let` first (`room` in src/exec/cpu.vx). [Vx#4963](https://github.com/vx-lang/Vx/issues/4963). Tracked in [#129](https://github.com/minzyfox/vinyl/issues/129). |
 | F25: A reference to a field of a `Vec` element | `&v.get_ref(i).a` cannot be returned (E4005, "points into this function's stack frame"), though `v.get_ref(i)` can. Worked around in `WorkList` (src/file/work.vx), which keeps each chunk's decompressed bytes in a vector of its own. [Vx#5405](https://github.com/vx-lang/Vx/issues/5405). Tracked in [#140](https://github.com/minzyfox/vinyl/issues/140). |
 | F26: A `match` binding named like the `let mut` it is assigned to | On the AST code generator, `d = match o { Some(d) => d, .. }` fails MLIR verification; the flat code generator builds it. Worked around in `walk_pages` (src/file/pages.vx), which keeps a data page's row count and encoding as numbers. [Vx#4827](https://github.com/vx-lang/Vx/issues/4827). Tracked in [#141](https://github.com/minzyfox/vinyl/issues/141). |
+| F27: A store through a `&mut` after a field moved out of a local struct leaves the flat path | After `t.symbols = copy.symbols` moves a field out of a local, the next store through `t` makes the flat code generator decline the function, and the program goes to the AST code generator. Worked around in `read_seq_table` (src/codec/zstd.vx), which replaces the whole table. [Vx#4913](https://github.com/vx-lang/Vx/issues/4913). Tracked in [#143](https://github.com/minzyfox/vinyl/issues/143). |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices
 
@@ -529,6 +530,35 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   `walk_pages` keeps a data page's `rows` and `encoding` rather than a `DataPageHeader`.
 - **Issue:** [Vx#4827](https://github.com/vx-lang/Vx/issues/4827), open, "legacy codegen: a match
   binding named like an earlier `let mut` fails MLIR verification".
+
+### F27. A store through a `&mut` after a field moved out of a local struct leaves the flat path
+
+- **Revision:** `a41e74d89a85`, met while adapting securl's ZSTD decoder for alpha step A5b
+  (`read_seq_table`, src/codec/zstd.vx): `tests/vx/zstd_vectors.vx` passed, but its flat run said
+  that the whole program had gone to the AST code generator.
+- **Reproducer:** `repros/store_after_partial_move.vx`:
+
+  ```sh
+  VX_FLAT_DBG=1 scripts/vxc --run repros/store_after_partial_move.vx
+  ```
+
+- **Expected:** prints `ok` on the flat code generator.
+- **Actual:** prints `ok` after "fn take_fields declined at stmt #3: a store to a nested nominal
+  field" and "program outside the flat subset; using the AST path". The statement it names is
+  `t.ready = true`, the store after `t.symbols = copy.symbols`, which moves a field out of the
+  local `copy`. Without that move, nothing is declined. One such function moves every test that
+  imports it to the AST code generator, which is slower to compile.
+- **Workaround:** replace the whole struct, `*t = copy_fse(default);`, then set the field
+  (`read_seq_table`, src/codec/zstd.vx).
+- **Issue:** [Vx#4913](https://github.com/vx-lang/Vx/issues/4913), open, "flat codegen: securl's
+  decoders run 2 to 15% slower than on the AST path": the same decline in securl's
+  `read_seq_table`, which that issue gives as its trigger. Its subject is the speed on the flat
+  path once the decline is gone; the decline itself has no issue of its own. Searches for "nested
+  nominal field", "partial move" and "type-not-modelled" found only
+  [Vx#4378](https://github.com/vx-lang/Vx/issues/4378) (open), another shape: a struct field
+  stored from `f()?`.
+- **Suggested change:** model the store, or name the moved field and the decline in the message
+  without `VX_FLAT_DBG`.
 
 ## Investigations
 

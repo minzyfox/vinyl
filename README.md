@@ -4,8 +4,8 @@ A Parquet library written in [Vx](https://github.com/vx-lang/Vx), for reading an
 Parquet files. Reads are meant to run the same scan on the CPU and the Apple GPU.
 
 > **Status: early and incomplete.** Vinyl reads Parquet files of flat `INT32`, `INT64`,
-> `FLOAT`, `DOUBLE` and `BOOLEAN` columns, required or optional, uncompressed or Snappy, `PLAIN`
-> or dictionary-encoded: it selects columns, filters on one comparison, and collects a table or
+> `FLOAT`, `DOUBLE` and `BOOLEAN` columns, required or optional, uncompressed, Snappy or ZSTD,
+> `PLAIN` or dictionary-encoded: it selects columns, filters on one comparison, and collects a table or
 > streams batches, on the CPU, or on the Apple GPU for required, uncompressed `PLAIN` columns. Most real files use more
 > than that, and Vinyl refuses them with a reason. The plan toward an alpha that reads the
 > numeric files pyarrow and Polars write by default is in [docs/TODO.md](docs/TODO.md), and its
@@ -51,7 +51,9 @@ writer's dictionary outgrows its limit; a filter compares each dictionary entry 
 GPU refuses dictionary-encoded columns until it decodes the indexes. Step A5 adds Snappy, the
 codec pyarrow uses by default, on the CPU: a decoder written in Vx decompresses each page while
 the pages are walked, with every size checked against the page header and the chunk's metadata
-before anything is allocated. The Apple GPU refuses compressed columns until milestone 3.
+before anything is allocated. Step A5b adds ZSTD, the codec Polars uses by default, the same
+way: a decoder in Vx, adapted from securl's. The Apple GPU refuses compressed columns until
+milestone 3.
 
 | Area | State |
 |---|---|
@@ -60,7 +62,7 @@ before anything is allocated. The Apple GPU refuses compressed columns until mil
 | `scan`, `select`, `filter`, `schema()`, `plan`, `explain()` | Done |
 | Refusing unsupported columns that a scan reads | Done |
 | Decoding a column chunk's `PLAIN` and dictionary-encoded pages on CPU | Done |
-| Snappy decompression on CPU | Done |
+| Snappy and ZSTD decompression on CPU | Done |
 | Row selection and `collect` on CPU, into Arrow-layout host arrays | Done |
 | Apple GPU execution: decode, filter and `collect` into device arrays | Done ([docs/ENGINES.md](docs/ENGINES.md)) |
 | `batches` under a memory budget, on CPU and Apple GPU | Done ([docs/BATCHES.md](docs/BATCHES.md)) |

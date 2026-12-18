@@ -140,8 +140,8 @@ def inspect_pages(path):
     values: PLAIN, or dictionary indexes looked up in the chunk's dictionary page. Each column
     gets its pages, `payload` (the PLAIN value bytes of a required column without a dictionary)
     and `values` (one per row, None for a null), which callers pop before writing a manifest.
-    A SNAPPY chunk's pages are decompressed with pyarrow's codec first, and the column gets
-    `codec`: 'SNAPPY'; an uncompressed one has no `codec`."""
+    A SNAPPY or ZSTD chunk's pages are decompressed with pyarrow's codec first, and the column
+    gets `codec`: 'SNAPPY' or 'ZSTD'; an uncompressed one has no `codec`."""
     data = path.read_bytes()
     if data[:4] != b'PAR1' or data[-4:] != b'PAR1':
         raise ValueError('invalid fixture magic')
@@ -154,19 +154,19 @@ def inspect_pages(path):
         for c in range(group.num_columns):
             column = group.column(c)
             optional = metadata.schema.column(c).max_definition_level == 1
-            if column.compression not in ('UNCOMPRESSED', 'SNAPPY'):
-                raise ValueError('fixture must be uncompressed or SNAPPY')
-            snappy = column.compression == 'SNAPPY'
+            if column.compression not in ('UNCOMPRESSED', 'SNAPPY', 'ZSTD'):
+                raise ValueError('fixture must be uncompressed, SNAPPY or ZSTD')
+            codec = None if column.compression == 'UNCOMPRESSED' else column.compression
 
             def take_body(header):
                 body = reader.take(header[3])
-                if not snappy:
+                if codec is None:
                     if header.get(2) != header.get(3):
                         raise ValueError('fixture page sizes differ')
                     return body
-                out = pa.decompress(body, decompressed_size=header[2], codec='snappy', asbytes=True)
+                out = pa.decompress(body, decompressed_size=header[2], codec=codec.lower(), asbytes=True)
                 if len(out) != header[2]:
-                    raise ValueError('a Snappy page did not decompress to its uncompressed size')
+                    raise ValueError(f'a {codec} page did not decompress to its uncompressed size')
                 return out
             if group.num_rows == 0 and column.total_compressed_size == 0:
                 columns.append({'name': column.path_in_schema, 'pages': [], 'payload': b'', 'values': []})
@@ -242,8 +242,8 @@ def inspect_pages(path):
                 raise ValueError('page row counts disagree with metadata')
             entry = {'name': column.path_in_schema, 'pages': pages,
                      'payload': bytes(payload), 'values': values}
-            if snappy:
-                entry['codec'] = 'SNAPPY'
+            if codec is not None:
+                entry['codec'] = codec
             columns.append(entry)
         groups.append(columns)
     return groups

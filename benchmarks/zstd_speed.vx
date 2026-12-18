@@ -1,0 +1,88 @@
+// The speed of ZstdDecoder::decompress (src/codec/zstd.vx) for alpha step A5b: five inputs of
+// 4 MiB, each one frame from pinned pyarrow at levels 3 and 1. Write them first; that script also
+// times pinned pyarrow on the same frames:
+//
+//   uv run --script scripts/generate-zstd-bench.py /tmp/zstd-bench
+//   scripts/vxc -O3 --package vinyl=src --run benchmarks/zstd_speed.vx -- /tmp/zstd-bench
+//
+// Each time is the median of 5 runs, in MB/s of output. The last line prints a byte of each
+// output, so the optimizer keeps them.
+import core::convert;
+import core::result;
+import std::fs;
+import std::string;
+import std::time;
+import std::vec;
+import vinyl::error;
+import vinyl::file::bytes;
+import vinyl::file::input;
+import vinyl::codec::zstd;
+
+// Every input holds this many bytes, as in the script.
+const SIZE: u64 = 4194304u64;
+
+fn median5(a: &mut Vec<u64>) -> u64 {
+  let mut i: i32 = 0;
+  while i < 5 {
+    let mut j: i32 = i + 1;
+    while j < 5 {
+      if a.get(j) < a.get(i) {
+        let t = a.get(i);
+        a.set(i, a.get(j));
+        a.set(j, t);
+      }
+      j += 1;
+    }
+    i += 1;
+  }
+  return a.get(2);
+}
+
+// Time the frame in DIR/NAME-LEVEL.zst, print its speed, and give a byte of its output.
+fn time_frame(files: &Files, dir: &String, name: *const i8, level: i32) -> u64 {
+  let mut path = String::new();
+  path.push_str(dir);
+  path.push_ascii(47u8);
+  path.push_str(&unsafe { String::from_c_str(name) });
+  path.push_ascii(45u8);
+  level.append_to(&mut path);
+  path.push_str(&unsafe { String::from_c_str(".zst") });
+  let mut f = open_local(files, &path).expect("cannot open a frame of scripts/generate-zstd-bench.py");
+  let size = f.size();
+  let frame = f.read_range(0u64, size).expect("cannot read a frame");
+  let mut z = zstd_decoder();
+  let mut times = Vec<u64>::new();
+  let mut keep: u64 = 0u64;
+  let mut run: i32 = 0;
+  while run < 5 {
+    let mut out = Vec<u8>::with_capacity(SIZE as i32);
+    let t = Instant::now();
+    let n = z.decompress(unsafe { vec_reader(&frame, 0u64) }, SIZE, &mut out).expect("a frame was refused");
+    let _pushed = times.push(t.elapsed().as_nanos());
+    keep += n + u64::from(out.get((n / 2u64) as i32));
+    run += 1;
+  }
+  let ns = median5(&mut times);
+  println!("{} level {}: {} bytes, {} MB/s", unsafe { String::from_c_str(name) }, level, size, SIZE * 1000u64 / ns);
+  return keep;
+}
+
+fn main(root: Root, args: Vec<String>) -> i32 {
+  if args.len() < 2 {
+    println!("usage: zstd_speed DIR (from scripts/generate-zstd-bench.py)");
+    return 2;
+  }
+  let dir = args.get_ref(1);
+  let mut keep: u64 = 0u64;
+  let mut level: i32 = 3;
+  while level >= 1 {
+    keep += time_frame(&root.files, dir, "int64", level);
+    keep += time_frame(&root.files, dir, "int32", level);
+    keep += time_frame(&root.files, dir, "text", level);
+    keep += time_frame(&root.files, dir, "runs", level);
+    keep += time_frame(&root.files, dir, "random", level);
+    level -= 2;
+  }
+  println!("keep {}", keep);
+  return 0;
+}

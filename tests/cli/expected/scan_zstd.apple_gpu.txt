@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/types_zstd.parquet --limit 18 --engine apple_gpu
+-- stderr
+error: unsupported: the Apple GPU does not read compressed columns yet (byte 50377)
+-- exit 1

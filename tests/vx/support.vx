@@ -246,7 +246,7 @@ fn hand_built(s: *const i8, code: i32, offset: u64, reason: *const i8) -> bool {
 }
 
 // The mixed fixture: columns id (INT32), big (INT64), value (FLOAT), note (optional Snappy INT32)
-// and packed (ZSTD INT32). Its shape is fine, so a scan that skips packed can read it.
+// and packed (GZIP INT32). Its shape is fine, so a scan that skips packed can read it.
 fn mixed_columns(files: &Files) -> void {
   let f = load(files, "fixtures/generated/unsupported/mixed.parquet");
   let m = &f.meta;
@@ -257,8 +257,8 @@ fn mixed_columns(files: &Files) -> void {
   check(gives(check_column(m, 1), 0, 0u64, ""), "big is refused");
   check(gives(check_column(m, 2), 0, 0u64, ""), "value is refused");
   check(gives(check_column(m, 3), 0, 0u64, ""), "note, an optional Snappy column, is refused");
-  check(gives(check_column(m, 4), UNSUPPORTED, chunk, "ZSTD compression is not supported yet (alpha step A5b)"),
-    "packed is not refused as ZSTD");
+  check(gives(check_column(m, 4), UNSUPPORTED, chunk, "GZIP and LZ4_RAW compression are undecided (milestone 3)"),
+    "packed is not refused as GZIP");
 }
 
 // One required INT32 column "id" in one row group, and variations of it. The root element is
@@ -309,12 +309,12 @@ fn main(root: Root) -> i32 {
   accepted(files, "fixtures/generated/types_snappy.parquet");
   accepted(files, "fixtures/generated/nullable_snappy.parquet");
   accepted(files, "fixtures/generated/dictionary_snappy.parquet");
-  refused(files, "fixtures/generated/unsupported/zstd.parquet", "ZSTD compression is not supported yet (alpha step A5b)");
+  refused(files, "fixtures/generated/unsupported/gzip.parquet", "GZIP and LZ4_RAW compression are undecided (milestone 3)");
   refused(files, "fixtures/generated/unsupported/page_v2.parquet", "data page V2 needs milestone 2");
   refused(files, "fixtures/generated/unsupported/byte_array.parquet",
     "BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY columns need milestone 4");
   refused(files, "fixtures/generated/unsupported/nested_list.parquet", "nested columns need a later milestone");
-  refused(files, "fixtures/generated/unsupported/mixed.parquet", "ZSTD compression is not supported yet (alpha step A5b)");
+  refused(files, "fixtures/generated/unsupported/mixed.parquet", "GZIP and LZ4_RAW compression are undecided (milestone 3)");
   mixed_columns(files);
   println!("support: ok");
   return 0;

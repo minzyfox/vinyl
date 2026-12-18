@@ -9,8 +9,9 @@
 #      tests/vx/collect_reference.vx matches the fixture references
 #   2. the walk of the parquet-testing corpus (scripts/test-thrift-corpus.sh). The pinned
 #      corpus is fetched first when it is not there.
-#   3. the Python fixture and corpus tests, with pyarrow 26.0.1, and a check that the generated
-#      tests/vx/snappy_vectors.vx matches what pyarrow's Snappy gives
+#   3. the Python fixture and corpus tests, with pyarrow 26.0.1, and checks that the generated
+#      tests/vx/snappy_vectors.vx and tests/vx/zstd_vectors.vx match what pyarrow's Snappy and
+#      ZSTD give, and that fixtures/parquet-testing/zstd_pages.json matches the corpus
 #   4. the `vinyl` command-line program, built without the GPU driver (scripts/test-cli.sh)
 #
 # The Python tests use $VINYL_PYTHON when it is set: a Python that has pyarrow 26.0.1.
@@ -72,6 +73,12 @@ if [ ${#python[@]} -ne 0 ]; then
   done
   if ! "${python[@]}" scripts/generate-snappy-vectors.py --check; then
     failed+=("Snappy vectors out of date")
+  fi
+  if ! "${python[@]}" scripts/generate-zstd-vectors.py --check; then
+    failed+=("ZSTD vectors out of date")
+  fi
+  if ! "${python[@]}" scripts/generate-zstd-corpus-pages.py --check --corpus "$corpus"; then
+    failed+=("ZSTD corpus pages out of date")
   fi
 fi
 

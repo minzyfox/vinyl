@@ -72,21 +72,21 @@ class FixtureTests(unittest.TestCase):
         manifest = json.loads((self.output / 'cases.manifest.json').read_text())
         cases = {Path(c['file']).stem: c for c in manifest['cases']
                  if c['classification'] == 'unsupported'}
-        self.assertEqual(set(cases), {'zstd', 'page_v2', 'byte_array', 'nested_list', 'mixed'})
+        self.assertEqual(set(cases), {'gzip', 'page_v2', 'byte_array', 'nested_list', 'mixed'})
         for name, case in cases.items():
             file = pq.ParquetFile(self.output / case['file'])
             self.assertGreater(file.read().num_rows, 0, name)
             self.assertEqual(case['expected']['category'], 'unsupported')
             self.assertTrue(case['expected']['reason_code'])
-            if name == 'zstd':
-                self.assertEqual(file.metadata.row_group(0).column(0).compression, 'ZSTD')
+            if name == 'gzip':
+                self.assertEqual(file.metadata.row_group(0).column(0).compression, 'GZIP')
             elif name == 'mixed':
                 rg = file.metadata.row_group(0)
                 self.assertEqual(file.schema_arrow.names, ['id', 'big', 'value', 'note', 'packed'])
                 self.assertEqual(file.schema_arrow.field('big').type, pa.int64())
                 self.assertGreater(file.read().column('note').null_count, 0)
                 self.assertEqual([rg.column(c).compression for c in range(5)],
-                                 ['UNCOMPRESSED'] * 3 + ['SNAPPY', 'ZSTD'])
+                                 ['UNCOMPRESSED'] * 3 + ['SNAPPY', 'GZIP'])
             elif name == 'page_v2':
                 path = self.output / case['file']
                 start = file.metadata.row_group(0).column(0).data_page_offset

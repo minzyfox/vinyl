@@ -1,0 +1,7336 @@
+{
+ "format": 1,
+ "pages": [
+  {
+   "compressed": 20983,
+   "file": "data/alp_extended.zstd.parquet",
+   "fnv": 18328059988913140261,
+   "offset": 26,
+   "uncompressed": 24583
+  },
+  {
+   "compressed": 24858,
+   "file": "data/alp_extended.zstd.parquet",
+   "fnv": 4210409051819573589,
+   "offset": 21031,
+   "uncompressed": 49159
+  },
+  {
+   "compressed": 3843,
+   "file": "data/alp_extended.zstd.parquet",
+   "fnv": 16768214639355768689,
+   "offset": 171389,
+   "uncompressed": 4103
+  },
+  {
+   "compressed": 5861,
+   "file": "data/alp_extended.zstd.parquet",
+   "fnv": 9866782219299256542,
+   "offset": 175253,
+   "uncompressed": 8199
+  },
+  {
+   "compressed": 28,
+   "file": "data/alp_extended.zstd.parquet",
+   "fnv": 11005704231334354725,
+   "offset": 196181,
+   "uncompressed": 4103
+  },
+  {
+   "compressed": 33,
+   "file": "data/alp_extended.zstd.parquet",
+   "fnv": 13086631521197861,
+   "offset": 196229,
+   "uncompressed": 8199
+  },
+  {
+   "compressed": 2652,
+   "file": "data/alp_extended.zstd.parquet",
+   "fnv": 2785649505045137418,
+   "offset": 197498,
+   "uncompressed": 3246
+  },
+  {
+   "compressed": 2356,
+   "file": "data/alp_extended.zstd.parquet",
+   "fnv": 11997178568034014287,
+   "offset": 200170,
+   "uncompressed": 6446
+  },
+  {
+   "compressed": 143,
+   "file": "data/alp_extended.zstd.parquet",
+   "fnv": 3056792196243424781,
+   "offset": 210393,
+   "uncompressed": 134
+  },
+  {
+   "compressed": 272,
+   "file": "data/alp_extended.zstd.parquet",
+   "fnv": 13797852714266790879,
+   "offset": 210555,
+   "uncompressed": 262
+  },
+  {
+   "compressed": 1110,
+   "file": "data/byte_stream_split.zstd.parquet",
+   "fnv": 16387353096436008811,
+   "offset": 52,
+   "uncompressed": 1207
+  },
+  {
+   "compressed": 2219,
+   "file": "data/byte_stream_split.zstd.parquet",
+   "fnv": 12966263159372485718,
+   "offset": 1294,
+   "uncompressed": 2407
+  },
+  {
+   "compressed": 2589,
+   "file": "data/delta_length_byte_array.parquet",
+   "fnv": 4686249260739149865,
+   "offset": 40,
+   "uncompressed": 23711
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 10395765969269579674,
+   "offset": 19,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 78,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 11471677831723659960,
+   "offset": 119,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 373,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 12642533513508189709,
+   "offset": 413,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 472,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 238,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 7608079789659559359,
+   "offset": 513,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 768,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 49,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 17725666217802459629,
+   "offset": 808,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 874,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13011971878041078614,
+   "offset": 915,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 1169,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 3206368730036283135,
+   "offset": 1209,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 1274,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 236,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 1061162718369927784,
+   "offset": 1315,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 1568,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 51,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 10726085465614217038,
+   "offset": 1608,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 1676,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 236,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 12039696701595556819,
+   "offset": 1717,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 1970,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 10610622350143539637,
+   "offset": 2010,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 2075,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 12771036262348617274,
+   "offset": 2116,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 2370,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 49,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 4268143499768637595,
+   "offset": 2410,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 2476,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 240,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 10568793513850863098,
+   "offset": 2517,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 2774,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 14070787452266822416,
+   "offset": 2814,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 2873,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 5864416620117604577,
+   "offset": 2914,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 3168,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 16895601624726241602,
+   "offset": 3208,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 3267,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 238,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 14635727720599376794,
+   "offset": 3308,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 3563,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 11176516633436529048,
+   "offset": 3603,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 3662,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 16155742064470097754,
+   "offset": 3703,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 3957,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 4036026951480147622,
+   "offset": 3997,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 4056,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13060364964122537205,
+   "offset": 4097,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 4351,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 4858253876473887276,
+   "offset": 4391,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 4450,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 238,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 11896939823453199193,
+   "offset": 4491,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 4746,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 53,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 6921614283848721821,
+   "offset": 4786,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 4856,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 238,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 9392755716055007162,
+   "offset": 4897,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 5152,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 6684288671137020599,
+   "offset": 5192,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 5257,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 17951385213515979379,
+   "offset": 5298,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 5552,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 1742722106830931825,
+   "offset": 5592,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 5657,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 11381213588484317928,
+   "offset": 5698,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 5952,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 51,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 3844266404585389630,
+   "offset": 5992,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 6060,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 238,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 3287390635260886494,
+   "offset": 6101,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 6356,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 5421151710272429687,
+   "offset": 6396,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 6461,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 235,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 2147166352305949961,
+   "offset": 6502,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 6754,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 11679252612391768804,
+   "offset": 6794,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 6859,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 1818378740443539221,
+   "offset": 6900,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 7154,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 11018707095511443967,
+   "offset": 7194,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 7259,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 234,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 4397053903721442420,
+   "offset": 7300,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 7551,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13302947476648525201,
+   "offset": 7591,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 7656,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 16935349095136615251,
+   "offset": 7697,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 7951,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 3091705696955812287,
+   "offset": 7991,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 8056,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 229,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 956396846443827554,
+   "offset": 8097,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 8343,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 10236149039760612665,
+   "offset": 8383,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 8448,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 9844862312372724230,
+   "offset": 8489,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 8743,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 9644305059698451418,
+   "offset": 8783,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 8848,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 185340278803420269,
+   "offset": 8889,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 9143,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 7370611538957826725,
+   "offset": 9183,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 9248,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 236,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 10108561328215077749,
+   "offset": 9289,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 9542,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 5912182724395462926,
+   "offset": 9582,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 9647,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 2610900712115119197,
+   "offset": 9688,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 9942,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 17799677558669612940,
+   "offset": 9982,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 10047,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 7833753687336603815,
+   "offset": 10088,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 10342,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 51,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 3716120429710866460,
+   "offset": 10382,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 10450,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 238,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 7776382184638145493,
+   "offset": 10491,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 10746,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 49,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 12124390451735789637,
+   "offset": 10786,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 10852,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 239,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 17564441654962465350,
+   "offset": 10893,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 11149,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 6578122250696600466,
+   "offset": 11189,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 11248,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 17789174119141508018,
+   "offset": 11289,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 11543,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 15178440912527631112,
+   "offset": 11583,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 11642,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 238,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 332607737241394986,
+   "offset": 11683,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 11938,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 16135773498227687490,
+   "offset": 11978,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 12037,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 9455209559960484815,
+   "offset": 12078,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 12332,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 54,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 91532788363755915,
+   "offset": 12372,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 12443,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 238,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 3304059064575258033,
+   "offset": 12484,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 12739,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 2813404204024656672,
+   "offset": 12779,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 12844,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 5120171757634492562,
+   "offset": 12885,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 13139,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 455371584852873638,
+   "offset": 13179,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 13244,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 236,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 8832278141356840219,
+   "offset": 13285,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 13538,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 49,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 902912107962758982,
+   "offset": 13578,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 13644,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 238,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 7069297529555564787,
+   "offset": 13685,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 13940,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 4806496332370727922,
+   "offset": 13980,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 14045,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 18260488114786565018,
+   "offset": 14086,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 14340,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 50,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 14095341691623074982,
+   "offset": 14380,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 14447,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 238,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 613361811665248007,
+   "offset": 14488,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 14743,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 49,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 407112021953564699,
+   "offset": 14783,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 14849,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 239,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 1458967293490694787,
+   "offset": 14890,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 15146,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 5297319340896484768,
+   "offset": 15186,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 15245,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 3007216713852767351,
+   "offset": 15286,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 15540,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 10090537393296426012,
+   "offset": 15580,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 15639,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 11425638506328184149,
+   "offset": 15680,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 15934,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 14545707986229632105,
+   "offset": 15974,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 16033,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 238,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13243140393918059384,
+   "offset": 16074,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 16329,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 17433461962956064449,
+   "offset": 16369,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 16428,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 16140749190689327510,
+   "offset": 16469,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 16723,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 15446728794648565238,
+   "offset": 16763,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 16822,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 10668420280967647800,
+   "offset": 16863,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 17117,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 14532246563295834998,
+   "offset": 17157,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 17216,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 236,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13599219450643776903,
+   "offset": 17257,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 17510,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 5858789243045816615,
+   "offset": 17550,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 17609,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 237,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 11506928831422048657,
+   "offset": 17650,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 17904,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 44,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 17484405807385556795,
+   "offset": 17944,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 18005,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 230,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 12788412394927617204,
+   "offset": 18046,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 18293,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 12304432002877050574,
+   "offset": 18333,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 18392,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 236,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 3478297594255419679,
+   "offset": 18433,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 18686,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 8166817984994655864,
+   "offset": 18726,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 18785,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 236,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 2804144117703542471,
+   "offset": 18826,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 19079,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 3898041682085749190,
+   "offset": 19119,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 19178,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 236,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 5747421379496121377,
+   "offset": 19219,
+   "uncompressed": 450
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 19472,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 40,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 5092618271797804563,
+   "offset": 19512,
+   "uncompressed": 72
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 9811519155172565421,
+   "offset": 19569,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 217,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 3850567144439357328,
+   "offset": 19610,
+   "uncompressed": 405
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-lines.parquet",
+   "fnv": 9811519155172565421,
+   "offset": 19844,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 10395765969269579674,
+   "offset": 19,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 78,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 18160140147347991449,
+   "offset": 119,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 320,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 12642533513508189709,
+   "offset": 360,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 419,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 185,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 6115121826333866329,
+   "offset": 460,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 662,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 49,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 17725666217802459629,
+   "offset": 702,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 768,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 185,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 5391689147901478191,
+   "offset": 809,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 1011,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 3206368730036283135,
+   "offset": 1051,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 1116,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 181,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 12906021995883881537,
+   "offset": 1157,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 1355,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 51,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 10726085465614217038,
+   "offset": 1395,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 1463,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 8406398932804642448,
+   "offset": 1504,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 1705,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 10610622350143539637,
+   "offset": 1745,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 1810,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 15715728841879414980,
+   "offset": 1851,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 2052,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 49,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 4268143499768637595,
+   "offset": 2092,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 2158,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 188,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 2517509441579239789,
+   "offset": 2199,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 2404,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 14070787452266822416,
+   "offset": 2444,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 2503,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 12856239584407140583,
+   "offset": 2544,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 2745,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 16895601624726241602,
+   "offset": 2785,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 2844,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 4563507216302417066,
+   "offset": 2885,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 3086,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 11176516633436529048,
+   "offset": 3126,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 3185,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 16365504020920944143,
+   "offset": 3226,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 3427,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 4036026951480147622,
+   "offset": 3467,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 3526,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13098044069902935318,
+   "offset": 3567,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 3768,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 4858253876473887276,
+   "offset": 3808,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 3867,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 185,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 1753562560559890850,
+   "offset": 3908,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 4110,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 53,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 6921614283848721821,
+   "offset": 4150,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 4220,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 185,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 9726875913128581312,
+   "offset": 4261,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 4463,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 6684288671137020599,
+   "offset": 4503,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 4568,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 10746899099840352696,
+   "offset": 4609,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 4810,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 1742722106830931825,
+   "offset": 4850,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 4915,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 12480680813224943182,
+   "offset": 4956,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 5157,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 51,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 3844266404585389630,
+   "offset": 5197,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 5265,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 186,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 11522112986932269948,
+   "offset": 5306,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 5509,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 5421151710272429687,
+   "offset": 5549,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 5614,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 181,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 4170516395222765966,
+   "offset": 5655,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 5853,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 11679252612391768804,
+   "offset": 5893,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 5958,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 183,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 576023457452486569,
+   "offset": 5999,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 6199,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 11018707095511443967,
+   "offset": 6239,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 6304,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 180,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 14674409919418188773,
+   "offset": 6345,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 6542,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13302947476648525201,
+   "offset": 6582,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 6647,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 183,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 4058269865628687701,
+   "offset": 6688,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 6888,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 3091705696955812287,
+   "offset": 6928,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 6993,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 175,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 15344097334135473918,
+   "offset": 7034,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 7226,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 10236149039760612665,
+   "offset": 7266,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 7331,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 183,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 8151778575213660241,
+   "offset": 7372,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 7572,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 9644305059698451418,
+   "offset": 7612,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 7677,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 9109537142703880935,
+   "offset": 7718,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 7919,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 7370611538957826725,
+   "offset": 7959,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 8024,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 183,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 9356091205101483063,
+   "offset": 8065,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 8265,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 5912182724395462926,
+   "offset": 8305,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 8370,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 15177968446539298433,
+   "offset": 8411,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 8612,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 17799677558669612940,
+   "offset": 8652,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 8717,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 2657899950780680856,
+   "offset": 8758,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 8959,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 51,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 3716120429710866460,
+   "offset": 8999,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 9067,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 186,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 17069324901838517360,
+   "offset": 9108,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 9311,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 49,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 12124390451735789637,
+   "offset": 9351,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 9417,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 187,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 4071354799459460901,
+   "offset": 9458,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 9662,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 6578122250696600466,
+   "offset": 9702,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 9761,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 187,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 12203160149702607782,
+   "offset": 9802,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 10006,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 15178440912527631112,
+   "offset": 10046,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 10105,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 188,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 904441883704958465,
+   "offset": 10146,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 10351,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 16135773498227687490,
+   "offset": 10391,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 10450,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 188,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 3040205660418931140,
+   "offset": 10491,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 10696,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 54,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 91532788363755915,
+   "offset": 10736,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 10807,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 185,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 18185880321612497400,
+   "offset": 10848,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 11050,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 2813404204024656672,
+   "offset": 11090,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 11155,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 10088951993260275068,
+   "offset": 11196,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 11397,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 455371584852873638,
+   "offset": 11437,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 11502,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 1336145864444634670,
+   "offset": 11543,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 11744,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 49,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 902912107962758982,
+   "offset": 11784,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 11850,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 187,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 11803389478278358081,
+   "offset": 11891,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 12095,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 4806496332370727922,
+   "offset": 12135,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 12200,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 11280611495030551407,
+   "offset": 12241,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 12442,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 50,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 14095341691623074982,
+   "offset": 12482,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 12549,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 186,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 11419400762119369780,
+   "offset": 12590,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 12793,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 49,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 407112021953564699,
+   "offset": 12833,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 12899,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 186,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 9047307414521185362,
+   "offset": 12940,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 13143,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 5297319340896484768,
+   "offset": 13183,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 13242,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 16217804671115157139,
+   "offset": 13283,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 13484,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 10090537393296426012,
+   "offset": 13524,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 13583,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 7364292894449736302,
+   "offset": 13624,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 13825,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 14545707986229632105,
+   "offset": 13865,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 13924,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 184,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 17832643366545080321,
+   "offset": 13965,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 14166,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 17433461962956064449,
+   "offset": 14206,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 14265,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 187,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 10677907965248931677,
+   "offset": 14306,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 14510,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 15446728794648565238,
+   "offset": 14550,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 14609,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 190,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 17741675991478569873,
+   "offset": 14650,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 14857,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 14532246563295834998,
+   "offset": 14897,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 14956,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 189,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 5659169948937149365,
+   "offset": 14997,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 15203,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 5858789243045816615,
+   "offset": 15243,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 15302,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 189,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13197215232493031165,
+   "offset": 15343,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 15549,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 44,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 17484405807385556795,
+   "offset": 15589,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 15650,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 183,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 12152840145697085460,
+   "offset": 15691,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 15891,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 12304432002877050574,
+   "offset": 15931,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 15990,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 190,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 2689379906095872653,
+   "offset": 16031,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 16238,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 8166817984994655864,
+   "offset": 16278,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 16337,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 185,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 17875719345699382402,
+   "offset": 16378,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 16580,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 3898041682085749190,
+   "offset": 16620,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 16679,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 186,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 8049937539034619997,
+   "offset": 16720,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 16923,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 9846134978536175019,
+   "offset": 16963,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 17022,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 189,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13770111338204407344,
+   "offset": 17063,
+   "uncompressed": 250
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-points.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 17269,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 6924972602748359243,
+   "offset": 19,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 78,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 1586012346329195917,
+   "offset": 119,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 857,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 2610855862615362938,
+   "offset": 897,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 956,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 10449449129820638116,
+   "offset": 997,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 1735,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 50,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 4468193938745540590,
+   "offset": 1775,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 1842,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 14292571865271164410,
+   "offset": 1883,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 2621,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 5706319198820733003,
+   "offset": 2661,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 2726,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 2501047719518723800,
+   "offset": 2767,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 3505,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 50,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 2719920787418072800,
+   "offset": 3545,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 3612,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 9489922737633579539,
+   "offset": 3653,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 4391,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 4037567056044171020,
+   "offset": 4431,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 4496,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 12218849864221441882,
+   "offset": 4537,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 5275,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 52,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 7688491487296999092,
+   "offset": 5315,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 5384,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 15386098063116327231,
+   "offset": 5425,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 6163,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 6588248714681931139,
+   "offset": 6203,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 6262,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 18395935118496539523,
+   "offset": 6303,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 7041,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 542436657723690033,
+   "offset": 7081,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 7140,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 8375291276884171554,
+   "offset": 7181,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 7919,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 52,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 6110804387726771820,
+   "offset": 7959,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 8028,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 7793938541246047806,
+   "offset": 8069,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 8807,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 17126390028957800635,
+   "offset": 8847,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 8906,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 1080606484915664992,
+   "offset": 8947,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 9685,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 9119208854145251482,
+   "offset": 9725,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 9784,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 3931931659585676597,
+   "offset": 9825,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 10563,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 55,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 10336423718762023697,
+   "offset": 10603,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 10675,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13030634014425507027,
+   "offset": 10716,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 11454,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 6703950930506905160,
+   "offset": 11494,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 11559,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 14501214651479785663,
+   "offset": 11600,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 12338,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 3525077426612624919,
+   "offset": 12378,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 12443,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 11991212011688485878,
+   "offset": 12484,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 13222,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 12647943599814262456,
+   "offset": 13262,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 13327,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 15548102236764115353,
+   "offset": 13368,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 14106,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 3231683230266070537,
+   "offset": 14146,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 14211,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 14936607519526421703,
+   "offset": 14252,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 14990,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 9622697241944363903,
+   "offset": 15030,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 15095,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 1146408871793134442,
+   "offset": 15136,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 15874,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 15267765264772464574,
+   "offset": 15914,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 15979,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 11815270233065135114,
+   "offset": 16020,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 16758,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 5533605545835815451,
+   "offset": 16798,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 16863,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 15225557361042403584,
+   "offset": 16904,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 17642,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 15468694148250769100,
+   "offset": 17682,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 17747,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 3769194253096389405,
+   "offset": 17788,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 18526,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 1360879503473061333,
+   "offset": 18566,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 18631,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 4221204895310119079,
+   "offset": 18672,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 19410,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 12484332465479012472,
+   "offset": 19450,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 19515,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 976400892361437123,
+   "offset": 19556,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 20294,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 8518280599563912370,
+   "offset": 20334,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 20399,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 703,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13076848209347865610,
+   "offset": 20440,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 21160,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 17683510140839362808,
+   "offset": 21200,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 21265,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 16329836896966117025,
+   "offset": 21306,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 22044,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13586449545633507980,
+   "offset": 22084,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 22149,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 12016406300645398409,
+   "offset": 22190,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 22928,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 50,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 15233514341707600514,
+   "offset": 22968,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 23035,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 14063370169751658781,
+   "offset": 23076,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 23814,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 52,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 3099970937903366057,
+   "offset": 23854,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 23923,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 11971717347827715900,
+   "offset": 23964,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 24702,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13183567153047079934,
+   "offset": 24742,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 24801,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 1146012724709214394,
+   "offset": 24842,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 25580,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 10251542902599354138,
+   "offset": 25620,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 25679,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 17611487924358717625,
+   "offset": 25720,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 26458,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 6131405388345040155,
+   "offset": 26498,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 26557,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 6734529215215525888,
+   "offset": 26598,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 27336,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 50,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 6596139996248128699,
+   "offset": 27376,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 27443,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 15470942053546776827,
+   "offset": 27484,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 28222,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 15133945499699085170,
+   "offset": 28262,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 28327,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 684017422358297058,
+   "offset": 28368,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 29106,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 12654292020531229056,
+   "offset": 29146,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 29211,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 6893704152582487578,
+   "offset": 29252,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 29990,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 54,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 3415760942252697518,
+   "offset": 30030,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 30101,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 17133871377085249342,
+   "offset": 30142,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 30880,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 219209143777515984,
+   "offset": 30920,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 30985,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 7377552507315701021,
+   "offset": 31026,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 31764,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 48,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 12458663725742319181,
+   "offset": 31804,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 31869,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13868343168208040456,
+   "offset": 31910,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 32648,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 52,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 12438490931257423303,
+   "offset": 32688,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 32757,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 11365770288995808538,
+   "offset": 32798,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 33536,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 8912108472101390874,
+   "offset": 33576,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 33635,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 6261434272001725544,
+   "offset": 33676,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 34414,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 16346753556075111783,
+   "offset": 34454,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 34513,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 5031411079146759387,
+   "offset": 34554,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 35292,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 15656436329502954551,
+   "offset": 35332,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 35391,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 17979536183385401040,
+   "offset": 35432,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 36170,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 14157991599680798565,
+   "offset": 36210,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 36269,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 14270669972582209908,
+   "offset": 36310,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 37048,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 11122938137992685196,
+   "offset": 37088,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 37147,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 17353031078773460569,
+   "offset": 37188,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 37926,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 1696339216322286721,
+   "offset": 37966,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 38025,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 4348125665425355496,
+   "offset": 38066,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 38804,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 2115876446387416066,
+   "offset": 38844,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 38903,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 2196803485231488187,
+   "offset": 38944,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 39682,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 11326273916826024963,
+   "offset": 39722,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 39781,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 6913541225585356572,
+   "offset": 39822,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 40560,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 9236485129070147927,
+   "offset": 40600,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 40659,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 10348826596318897382,
+   "offset": 40700,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 41438,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13604756063176702534,
+   "offset": 41478,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 41537,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 6549060268641422078,
+   "offset": 41578,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 42316,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 44,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 11404262780485459749,
+   "offset": 42356,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 42417,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 702,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 2531231674052850189,
+   "offset": 42458,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 43177,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 42,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 12879094006275586355,
+   "offset": 43217,
+   "uncompressed": 80
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 43276,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 721,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 1327662423857892164,
+   "offset": 43317,
+   "uncompressed": 970
+  },
+  {
+   "compressed": 25,
+   "file": "data/geospatial/geography-polygons.parquet",
+   "fnv": 13002729958526207171,
+   "offset": 44055,
+   "uncompressed": 16
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15308871778098119387,
+   "offset": 18,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 74,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15530284801536568492,
+   "offset": 164,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 220,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 4635051155532287707,
+   "offset": 312,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 368,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 461,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 517,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 14254078365541634426,
+   "offset": 611,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 667,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 759,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 815,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 10864952712196745750,
+   "offset": 912,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 968,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 5923296581161951193,
+   "offset": 1058,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 1114,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 9331493663555072842,
+   "offset": 1204,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 1260,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 1351,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 1407,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 11793640486735049526,
+   "offset": 1499,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 1555,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 1392352293777032139,
+   "offset": 1645,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 1701,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 8155611988129540602,
+   "offset": 1796,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 1852,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15565624441540338976,
+   "offset": 1944,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 2000,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12398158650925118835,
+   "offset": 2092,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 2148,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 2241,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 2297,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7912360184938913596,
+   "offset": 2391,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 2447,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15742420069085436192,
+   "offset": 2539,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 2595,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12493868834113414876,
+   "offset": 2692,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 2748,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 2946862526686789898,
+   "offset": 2840,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 2896,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 4419805335668170977,
+   "offset": 2988,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 3044,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 3137,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 3193,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12134972334233097970,
+   "offset": 3287,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 3343,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 4434925706273467092,
+   "offset": 3435,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 3491,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 3588,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 3644,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 3733,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 3789,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 3878,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 3934,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 4024,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 4080,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 4171,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 4227,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 4316,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 4372,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 4466,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 4522,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 4611,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 4667,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 4756,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 4812,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 4902,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 4958,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 5049,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 5105,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 5194,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 5250,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 5344,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 5400,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 17841871742757598509,
+   "offset": 5499,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 5555,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 4568753012719667156,
+   "offset": 5654,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 5710,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 13213149802052823445,
+   "offset": 5810,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 5866,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7130755237252078722,
+   "offset": 5967,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 6023,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 3412877904910665260,
+   "offset": 6122,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 6178,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 6282,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 6338,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 18286621594741407571,
+   "offset": 6434,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 6490,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 3655373827341681762,
+   "offset": 6586,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 6642,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 10507935299492745530,
+   "offset": 6739,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 6795,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 897736311454893207,
+   "offset": 6893,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 6949,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 8213419018361660186,
+   "offset": 7045,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 7101,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 7202,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 7258,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 16644570879353075728,
+   "offset": 7357,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 7413,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 6828326611388594476,
+   "offset": 7512,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 7568,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 8984408575401748432,
+   "offset": 7668,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 7724,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 14467064046755730440,
+   "offset": 7825,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 7881,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 5942041789251177853,
+   "offset": 7980,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 8036,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 8140,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 8196,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 6474782173811658573,
+   "offset": 8284,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 8340,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 13511310136224323283,
+   "offset": 8430,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 8486,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 6631525303526403056,
+   "offset": 8577,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 8633,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 5888111241558739665,
+   "offset": 8725,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 8781,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 226429096387993345,
+   "offset": 8871,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 8927,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 13362892803259214185,
+   "offset": 9022,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 9078,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 4632669125170827472,
+   "offset": 9175,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 9231,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 18380598050306319228,
+   "offset": 9328,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 9384,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 16038372209008516879,
+   "offset": 9482,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 9538,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 847226429250171959,
+   "offset": 9637,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 9693,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 345957955564651924,
+   "offset": 9790,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 9846,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12179250933880758119,
+   "offset": 9948,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 10004,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 9784802680322047326,
+   "offset": 10098,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 10154,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 1101961556071203133,
+   "offset": 10248,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 10304,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 3232700585171816769,
+   "offset": 10399,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 10455,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 1071351152347864093,
+   "offset": 10551,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 10607,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 2057001437599872374,
+   "offset": 10701,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 10757,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 10856,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 10912,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 6474782173811658573,
+   "offset": 11006,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 11062,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12702925684895613479,
+   "offset": 11156,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 11212,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 990452853653551550,
+   "offset": 11307,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 11363,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 5329385992187751286,
+   "offset": 11459,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 11515,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 16645720422637231327,
+   "offset": 11609,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 11665,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 11764,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 11820,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 9929646806074584996,
+   "offset": 11910,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 11966,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 12056,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 12112,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 12203,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 12259,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 11790326293768230694,
+   "offset": 12351,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 12407,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 12497,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 12553,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 12648,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 12704,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 14350248220922706707,
+   "offset": 12809,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 12865,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 8896670857615971025,
+   "offset": 12970,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 13026,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 14037260207305763594,
+   "offset": 13132,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 13188,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 2234431516877168422,
+   "offset": 13295,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 13351,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 16965530012970743792,
+   "offset": 13456,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 13512,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 13622,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 13678,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 2176758606528958830,
+   "offset": 13783,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 13839,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 17944564136384265567,
+   "offset": 13944,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 14000,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 14037260207305763594,
+   "offset": 14106,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 14162,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 5211327900770448843,
+   "offset": 14269,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 14325,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 10209957984499441323,
+   "offset": 14430,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 14486,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 14596,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 14652,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 17924583658950843099,
+   "offset": 14757,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 14813,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 2809434993034817747,
+   "offset": 14918,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 14974,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 4283888174182465809,
+   "offset": 15080,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 15136,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 2863743263308605439,
+   "offset": 15243,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 15299,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 536437648013504798,
+   "offset": 15404,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 15460,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 15570,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 15626,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 17790671830240741157,
+   "offset": 15728,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 15784,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 10112496603469323005,
+   "offset": 15886,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 15942,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 18266001433956838607,
+   "offset": 16045,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 16101,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 11904236371248564506,
+   "offset": 16205,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 16261,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 1882407792882066986,
+   "offset": 16363,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 16419,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 16526,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 16582,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 9002280154849876258,
+   "offset": 16680,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 16736,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 8546867343425046757,
+   "offset": 16834,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 16890,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15324897344112656887,
+   "offset": 16989,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 17045,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 17747957531864450994,
+   "offset": 17145,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 17201,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 2836050117090091290,
+   "offset": 17299,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 17355,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 17458,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 17514,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 11042062345882976877,
+   "offset": 17619,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 17675,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 1924377127055867249,
+   "offset": 17780,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 17836,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 14037260207305763594,
+   "offset": 17942,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 17998,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 3417812737594817173,
+   "offset": 18105,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 18161,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 13852175086194754726,
+   "offset": 18266,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 18322,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 18432,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 18488,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 18578,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 18634,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 18724,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 18780,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 18871,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 18927,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 19019,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 19075,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 19165,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 19221,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 19316,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 19372,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 19466,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 19522,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 19616,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 19672,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 19767,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 19823,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 19919,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 19975,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 20069,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 20125,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 20224,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 20280,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 20377,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 20433,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 20530,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 20586,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 20684,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 20740,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 20839,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 20895,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 20992,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 21048,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 21150,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 21206,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 21309,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 21365,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 21468,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 21524,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 21628,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 21684,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 21789,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 21845,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 21948,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 22004,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 22112,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 22168,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 22263,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 22319,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 22414,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 22470,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 22566,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 22622,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 22719,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 22775,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 22870,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 22926,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 23026,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 23082,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 23184,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 23240,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 23342,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 23398,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 23501,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 23557,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 23661,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 23717,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 23819,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 23875,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 23982,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 24038,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12199198273835788356,
+   "offset": 24144,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 24200,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 11568354972652956908,
+   "offset": 24306,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 24362,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 4047438626386221556,
+   "offset": 24469,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 24525,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12199198273835788356,
+   "offset": 24633,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 24689,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 16604255919488549970,
+   "offset": 24795,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 24851,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 24962,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 25018,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 14885995105594816258,
+   "offset": 25127,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 25183,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 1693255601196850769,
+   "offset": 25292,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 25348,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 17094245980038433600,
+   "offset": 25458,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 25514,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15181644998423286270,
+   "offset": 25625,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 25681,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 13724822811429189645,
+   "offset": 25790,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 25846,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 25960,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 26016,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 9929646806074584996,
+   "offset": 26114,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 26170,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 26268,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 26324,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 26423,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 26479,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15314965019561981077,
+   "offset": 26579,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 26635,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 26733,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 26789,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 26892,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 26948,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 9929646806074584996,
+   "offset": 27045,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 27101,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 27198,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 27254,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 27352,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 27408,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 4997363039078325801,
+   "offset": 27507,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 27563,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 27660,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 27716,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 27818,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 27874,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 27975,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 28031,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 28132,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 28188,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 28290,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 28346,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 28449,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 28505,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 28606,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 28662,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 28768,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 28824,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 11042062345882976877,
+   "offset": 28931,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 28987,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 49386626529581182,
+   "offset": 29094,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 29150,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 8984408575401748432,
+   "offset": 29258,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 29314,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 4154935368298905718,
+   "offset": 29423,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 29479,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15643837693190823316,
+   "offset": 29586,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 29642,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 29754,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 29810,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 11042062345882976877,
+   "offset": 29909,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 29965,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12628401335525663172,
+   "offset": 30064,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 30120,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 4519777761466569614,
+   "offset": 30220,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 30276,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 17395062756934395376,
+   "offset": 30377,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 30433,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 238570070791571516,
+   "offset": 30532,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 30588,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 9929646806074584996,
+   "offset": 30692,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 30748,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 9929646806074584996,
+   "offset": 30840,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 30896,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 9929646806074584996,
+   "offset": 30988,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 31044,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 31137,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 31193,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 31287,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 31343,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 31435,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 31491,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 10245642762365134474,
+   "offset": 31588,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 31644,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 10245642762365134474,
+   "offset": 31750,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 31806,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 31912,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 31968,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 32075,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 32131,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 32239,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 32295,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 32401,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 32457,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 32568,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 32624,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 32751,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 32807,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 32934,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 32990,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 7330941622364460005,
+   "offset": 33118,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 33174,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 33303,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 33359,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 17,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 12161962213042174405,
+   "offset": 33486,
+   "uncompressed": 8
+  },
+  {
+   "compressed": 12,
+   "file": "data/nested_structs.rust.parquet",
+   "fnv": 15035939262391187294,
+   "offset": 33542,
+   "uncompressed": 3
+  },
+  {
+   "compressed": 9,
+   "file": "data/page_v2_empty_compressed.parquet",
+   "fnv": 14695981039346656037,
+   "offset": 18,
+   "uncompressed": 0
+  },
+  {
+   "compressed": 10,
+   "file": "data/page_v2_empty_compressed.parquet",
+   "fnv": 12638153115695167455,
+   "offset": 55,
+   "uncompressed": 1
+  }
+ ],
+ "pyarrow": "26.0.1",
+ "revision": "0e00127a431f83388d38eebb22cf644d06e86a15"
+}

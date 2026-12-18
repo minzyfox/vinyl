@@ -36,6 +36,7 @@ import vinyl::values::plain;
 import vinyl::values::hybrid;
 import vinyl::zeroed;
 import vinyl::codec::snappy;
+import vinyl::codec::zstd;
 
 // The most values that one chunk may hold: a `Vec` has `i32` lengths (docs/FRICTION.md, F3).
 const DECODE_MAX_VALUES: u64 = 0x7FFF_FFFF;
@@ -163,10 +164,27 @@ pub fn pages_of(
 }
 
 // Decompress the page `block`, of codec `codec`, which holds `size` bytes, and append them to
-// `out`. `check_column` admitted the codec.
-fn decompress_page(codec: i32, block: ByteReader, size: u64, out: &mut Vec<u8>) -> Result<u64, ParseError> {
+// `out`. `check_column` admitted the codec. A ZSTD page uses `zstd`, the chunk's decoder.
+fn decompress_page(
+  codec: i32,
+  block: ByteReader,
+  size: u64,
+  zstd: &mut ZstdDecoder,
+  out: &mut Vec<u8>
+) -> Result<u64, ParseError> {
+  if codec == CODEC_ZSTD {
+    return zstd.decompress(block, size, out);
+  }
   assert(codec == CODEC_SNAPPY, "decompress_page: the plan admitted another codec");
   return snappy_decompress(block, size, out);
+}
+
+// True when a page of codec `codec` and `compressed` bytes may hold `uncompressed` bytes.
+fn page_fits(codec: i32, compressed: u64, uncompressed: u64) -> bool {
+  if codec == CODEC_ZSTD {
+    return zstd_fits(compressed, uncompressed);
+  }
+  return snappy_fits(compressed, uncompressed);
 }
 
 // The 4 little-endian bytes at `bytes[i]`. The caller has checked that they lie inside it.
@@ -315,8 +333,8 @@ fn at_offset(e: ParseError, at: u64) -> ParseError {
 ///
 /// A compressed page is decompressed first, into the chunk's buffer. Before anything is
 /// allocated, its header's uncompressed size must be one that its compressed bytes can hold
-/// (`snappy_fits`), and the chunk's decompressed bytes must stay within `limit` and below 2^31.
-/// So a batch can count a chunk's decompressed bytes from its metadata. The checks of its
+/// (`snappy_fits`, `zstd_fits`), and the chunk's decompressed bytes must stay within `limit`
+/// and below 2^31. So a batch can count a chunk's decompressed bytes from its metadata. The checks of its
 /// body then read the buffer. An error in a page's decompressed bytes is reported at the file
 /// offset of its compressed bytes, with the column and page.
 pub fn walk_pages(
@@ -351,6 +369,9 @@ pub fn walk_pages(
     tensor_view_1d(chunk.as_ptr(), chunk.remaining() as i64)
   };
   let mut buffer = Vec<u8>::new();
+  // One ZSTD decoder for the chunk's pages, which keeps its tables; it allocates nothing until
+  // its first page.
+  let mut zstd = zstd_decoder();
   let mut spans = Vec<PageSpan>::new();
   let mut r = chunk;
   let mut filled: u64 = 0;
@@ -392,7 +413,7 @@ pub fn walk_pages(
     }
     let size = h.compressed_page_size as u64;
     let body_size = h.uncompressed_page_size as u64;
-    if compressed && !snappy_fits(size, body_size) {
+    if compressed && !page_fits(codec, size, body_size) {
       return Result<ChunkPages, ParseError>::Err(page_error(ErrorKind::BadLength, at,
         "a page's uncompressed size is more than its compressed bytes can hold", column, page));
     }
@@ -485,7 +506,7 @@ pub fn walk_pages(
     let mut body_at = block_at;
     if compressed {
       body_at = buffer.len() as u64;
-      match decompress_page(codec, block, body_size, &mut buffer) {
+      match decompress_page(codec, block, body_size, &mut zstd, &mut buffer) {
         Result<u64, ParseError>::Ok(_n) => {}
         Result<u64, ParseError>::Err(e) => {
           return Result<ChunkPages, ParseError>::Err(in_page(e, column, page));

@@ -23,8 +23,10 @@ manifest with writer settings, hashes, page offsets and per-page row counts:
 The alpha adds `types.parquet`, `nullable.parquet`, `dictionary.parquet` and
 `dictionary_v1.parquet` (their steps in docs/TODO.md), and step A5 adds `types_snappy.parquet`,
 `nullable_snappy.parquet` and `dictionary_snappy.parquet`: the same three tables written with
-Snappy. The page inspector decompresses each Snappy page with pyarrow's codec and checks it as
-it checks an uncompressed one, and each Snappy fixture's references equal its twin's.
+Snappy. Step A5b adds `types_zstd.parquet`, `nullable_zstd.parquet` and
+`dictionary_zstd.parquet`: the same tables with ZSTD, at pyarrow's default level. The page
+inspector decompresses each Snappy or ZSTD page with pyarrow's codec and checks it as it checks
+an uncompressed one, and each compressed fixture's references equal its twin's.
 
 Columns are required `id: INT32` and `value: FLOAT`. The writer uses PLAIN values,
 uncompressed V1 data pages, no dictionaries, no page index/checksum, and no Arrow
@@ -66,7 +68,7 @@ The same generator also writes these deterministic cases:
 
 | Directory | Cases | Expected Vinyl behavior |
 |---|---|---|
-| `unsupported/` | ZSTD, V2 pages, BYTE_ARRAY, nested lists, and `mixed` | Return an unsupported-feature error with a named reason. `mixed` has required `id` (INT32), `big` (INT64) and `value` (FLOAT), `note` (optional Snappy INT32) and `packed` (ZSTD INT32): a scan that skips `packed` reads it. |
+| `unsupported/` | GZIP, V2 pages, BYTE_ARRAY, nested lists, and `mixed` | Return an unsupported-feature error with a named reason. `mixed` has required `id` (INT32), `big` (INT64) and `value` (FLOAT), `note` (optional Snappy INT32) and `packed` (GZIP INT32): a scan that skips `packed` reads it. |
 | `malformed/` | Zero-byte file, short magic, corrupted opening/closing magic, truncated trailer, oversized/zero footer length, truncated metadata, truncated page header, truncated payload | Return a malformed-input error at the recorded framing, metadata or page stage. |
 
 `cases.manifest.json` records each case's category, reason code, explanation,
@@ -76,8 +78,8 @@ and explain the mutation. Reason codes are fixture expectations, not a settled
 reader error API. No production Vinyl pass/fail results are claimed.
 
 All ten unsupported files fully read back with pyarrow and match their source
-values. The generator additionally verifies that ZSTD and V2 settings produced those
-features, and that in `mixed` only `note` is Snappy, only `packed` is ZSTD, and only `note` is
+values. The generator additionally verifies that GZIP and V2 settings produced those
+features, and that in `mixed` only `note` is Snappy, only `packed` is GZIP, and only `note` is
 optional. These files are valid Parquet and must not be
 classified as malformed merely because the initial reader cannot decode them.
 
@@ -119,7 +121,7 @@ files**, with sizes and SHA-256 hashes. Expected classifications for milestone 1
 
 | Classification | Files | Basis |
 |---|---:|---|
-| Supported | 9 | Flat INT32/INT64/FLOAT/DOUBLE/BOOLEAN, required or optional, PLAIN or dictionary, uncompressed or Snappy V1 pages; page headers inspected and pyarrow read with checksum verification. |
+| Supported | 9 | Flat INT32/INT64/FLOAT/DOUBLE/BOOLEAN, required or optional, PLAIN or dictionary, uncompressed, Snappy or ZSTD V1 pages; page headers inspected and pyarrow read with checksum verification. |
 | Unsupported | 213 | Named types, nesting, encodings, codecs, encryption, or variant features outside the scope. |
 | Malformed | 35 | Upstream-documented invalid schema, checksum, level, dictionary or variant data. |
 
@@ -133,7 +135,10 @@ These classifications describe expected support. The manifest's reader result is
 `not_run_reader_not_implemented`, since Vinyl reads no values yet, but its metadata layer now
 checks them: `scripts/test-thrift-corpus.sh` decodes every footer and compares it with
 `parquet-testing/metadata.json`, a digest of each valid file's decoded metadata that
-`scripts/generate-metadata-reference.py` computes with Apache Thrift. Its milestone 1 check
+`scripts/generate-metadata-reference.py` computes with Apache Thrift. The same script
+decompresses every ZSTD page of the corpus (1047 pages of 8 files, none of them supported) with
+Vinyl's decoder and compares each with `parquet-testing/zstd_pages.json`, the digest of what
+pyarrow's codec gives, which `scripts/generate-zstd-corpus-pages.py` computes. Its milestone 1 check
 (`src/file/support.vx`) accepts exactly the supported file and refuses the other 210 valid files
 (the 11 with encrypted footers aside) as unsupported. Ordinary
 out-of-scope files are classified from schema and column-chunk metadata; that is

@@ -1,0 +1,51 @@
+// A store to a field through a `&mut` after a field was moved out of a local struct leaves the
+// flat code generator (docs/FRICTION.md, F27):
+//
+//   VX_FLAT_DBG=1 scripts/vxc --run repros/store_after_partial_move.vx
+//
+// Expected: "ok", with no [flat-dbg] or [flat-codegen] line. Actual at a41e74d89a85: "ok", after
+// "fn take_fields declined at stmt #3: a store to a nested nominal field" and "program outside
+// the flat subset; using the AST path". Statement 3 is `t.ready = true`, the store after the
+// move of `copy.symbols`; without that move, or with `*t = copy_table(from)`, the program stays
+// on the flat path. Vx#4913.
+import std::vec;
+
+struct Table {
+  log: i32,
+  symbols: Vec<i32>,
+  ready: bool,
+}
+
+fn copy_table(t: &Table) -> Table {
+  let mut out = Table {
+    log: t.log, symbols: Vec<i32>::new(), ready: t.ready
+  };
+  for s in t.symbols.iter() {
+    out.symbols.push(*s);
+  }
+  return out;
+}
+
+// Moves a field of a local struct into the struct behind `t`, then stores another field.
+fn take_fields(t: &mut Table, from: &Table) -> void {
+  let copy = copy_table(from);
+  t.log = copy.log;
+  t.symbols = copy.symbols;
+  t.ready = true;
+}
+
+fn main() -> i32 {
+  let mut a = Table {
+    log: 1, symbols: Vec<i32>::new(), ready: false
+  };
+  let mut b = Table {
+    log: 5, symbols: Vec<i32>::new(), ready: false
+  };
+  b.symbols.push(7);
+  take_fields(&mut a, &b);
+  if a.log != 5 || a.symbols.len() != 1 || a.symbols.get(0) != 7 || !a.ready {
+    return 1;
+  }
+  println!("ok");
+  return 0;
+}

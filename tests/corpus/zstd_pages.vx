@@ -1,0 +1,124 @@
+// Decompresses every ZSTD page of the parquet-testing corpus with src/codec/zstd.vx and compares
+// it with pinned pyarrow's ZSTD (alpha step A5b). Run it with scripts/test-thrift-corpus.sh,
+// which passes, for each page that fixtures/parquet-testing/zstd_pages.json lists, five words:
+// the path, the file offset of its ZSTD bytes, their length, the uncompressed length, and the
+// FNV-1a digest of what pyarrow gives.
+//
+// The pages of a file share one decoder, as the pages of a chunk do. It prints each file that
+// fails, then a summary, and exits 1 if any page does not decompress to pyarrow's bytes.
+import core::result;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::file::bytes;
+import vinyl::file::input;
+import vinyl::codec::zstd;
+
+fn number_arg(s: &String) -> u64 {
+  let mut v: u64 = 0u64;
+  let mut i: i32 = 0;
+  while i < s.len() {
+    let c = s.byte(i);
+    if c < 48u8 || c > 57u8 {
+      return 0u64;
+    }
+    v = v * 10u64 + ((c - 48u8) as u64);
+    i += 1;
+  }
+  return v;
+}
+
+// FNV-1a over bytes, as `fnv` in scripts/generate-zstd-corpus-pages.py.
+fn fnv(v: &Vec<u8>) -> u64 {
+  let mut h: u64 = 14695981039346656037u64;
+  let mut i: i32 = 0;
+  while i < v.len() {
+    h = (h ^ (v.get(i) as u64)) * 1099511628211u64;
+    i += 1;
+  }
+  return h;
+}
+
+fn same_path(a: &String, b: &String) -> bool {
+  if a.len() != b.len() {
+    return false;
+  }
+  let mut i: i32 = 0;
+  while i < a.len() {
+    if a.byte(i) != b.byte(i) {
+      return false;
+    }
+    i += 1;
+  }
+  return true;
+}
+
+// Decompress the page of `len` ZSTD bytes at `offset` of `file`, which hold `size` bytes, and
+// give the digest of its output, or 0 with a message when it is refused.
+fn page_digest(z: &mut ZstdDecoder, file: &mut LocalFile, offset: u64, len: u64, size: u64) -> u64 {
+  let bytes = match file.read_range(offset, len) {
+    Result<Vec<u8>, ParseError>::Ok(b) => {
+      b
+    }
+    Result<Vec<u8>, ParseError>::Err(e) => {
+      println!("  cannot read {} bytes at {}: {}", len, offset, e.reason);
+      return 0u64;
+    }
+  };
+  // `bytes` lives until the end of this function, past the reader's last use.
+  let r = unsafe { vec_reader(&bytes, offset) };
+  let mut out = Vec<u8>::new();
+  match z.decompress(r, size, &mut out) {
+    Result<u64, ParseError>::Ok(_n) => {
+      return fnv(&out);
+    }
+    Result<u64, ParseError>::Err(e) => {
+      println!("  refused, kind {} at {}: {}", error_kind_code(e.kind), e.offset, e.reason);
+      return 0u64;
+    }
+  }
+}
+
+fn main(root: Root, args: Vec<String>) -> i32 {
+  let mut pages: i32 = 0;
+  let mut files: i32 = 0;
+  let mut failures: i32 = 0;
+  let mut bytes: u64 = 0u64;
+  // args[0] is the program.
+  let mut i: i32 = 1;
+  while i + 4 < args.len() {
+    let path = args.get_ref(i);
+    let mut file = match open_local(&root.files, path) {
+      Result<LocalFile, ParseError>::Ok(f) => {
+        f
+      }
+      Result<LocalFile, ParseError>::Err(e) => {
+        println!("FAIL {}: cannot open it: {}", path, e.reason);
+        return 1;
+      }
+    };
+    files += 1;
+    let mut z = zstd_decoder();
+    // The pages of this file, while the path stays the same.
+    while i + 4 < args.len() && same_path(args.get_ref(i), path) {
+      let offset = number_arg(args.get_ref(i + 1));
+      let len = number_arg(args.get_ref(i + 2));
+      let size = number_arg(args.get_ref(i + 3));
+      let want = number_arg(args.get_ref(i + 4));
+      let got = page_digest(&mut z, &mut file, offset, len, size);
+      if got != want {
+        println!("FAIL {}: the page at {} gives digest {}, want {}", path, offset, got, want);
+        failures += 1;
+      }
+      pages += 1;
+      bytes += size;
+      i += 5;
+    }
+  }
+  println!("decompressed {} ZSTD pages ({} bytes) of {} files, failures {}", pages, bytes, files, failures);
+  if failures > 0 || pages == 0 {
+    return 1;
+  }
+  return 0;
+}
