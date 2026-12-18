@@ -1,0 +1,14 @@
+$ vinyl scan fixtures/generated/polars_defaults.parquet --filter mean>=20 --select id,mean,flag --limit 8
+id                     mean   flag
+--  -----------------------  -----
+ 2                      inf   null
+ 4                       20  false
+12  1.7976931348623157e+308   null
+20                      inf  false
+22                       20   null
+30  1.7976931348623157e+308   true
+38                      inf  false
+40                       20  false
+... 163 more rows (--limit all prints them)
+171 rows in X ms on cpu
+-- exit 0

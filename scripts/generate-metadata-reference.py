@@ -212,6 +212,9 @@ def manifest_check(name, ref):
             continue
         for rg, want in zip(ref['row_groups'], f['row_groups']):
             for col, w in zip(rg['columns'], want):
+                # A column the fixture skips (a string, alpha step A7) has no pages recorded.
+                if 'skipped' in w:
+                    continue
                 data = [p for p in col['pages'] if p['data_page_header'] is not None]
                 want = [p for p in w['pages'] if 'rows' in p]
                 assert [p['offset'] for p in data] == [p['offset'] for p in want]

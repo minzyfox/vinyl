@@ -1,0 +1,10 @@
+$ vinyl scan fixtures/generated/pyarrow_defaults.parquet --batches 64k --select id,wide,even --limit 3
+batch 1: 1025 rows
+id           wide   even
+--  -------------  -----
+ 0  -549755813888   true
+ 1  -547101378127  false
+ 2  -544446942366   true
+... 1022 more rows (--limit all prints them)
+1025 rows in X ms on cpu
+-- exit 0

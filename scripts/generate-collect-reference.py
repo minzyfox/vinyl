@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Generate tests/vx/collect_reference.vx from the fixture references.
 
-For each fixture in scope (fixtures/generated/manifest.json), each query of its
-`*.reference.json` becomes one case: the Vx test makes the same request with the scan API,
+For each fixture in scope (fixtures/generated/manifest.json), or whose queries skip the columns
+out of scope, each query of its `*.reference.json` becomes one case: the Vx test makes the same request with the scan API,
 collects it on the CPU, and compares the row count, the output columns and their order, and
 every value with what pyarrow read. FLOAT and DOUBLE values are compared as IEEE binary32 and
 binary64 bits, and a null as `null`, which also checks each array's validity bitmap and its null
@@ -62,6 +62,18 @@ QUERIES = {
     'real_le_zero_project_id_real': (['id', 'real'], ('real', 'Le', 'float64_bits(0u64)')),
     'wide_gt_zero_project_wide_small': (['wide', 'small'], ('wide', 'Gt', 'int64(0i64)')),
     'flag_eq_true_project_small_flag': (['small', 'flag'], ('flag', 'Eq', 'boolean(true)')),
+    # The fixtures that pyarrow and Polars write with default settings (DEFAULTS_QUERIES and
+    # STRINGS_QUERIES in scripts/parquet_fixture_defaults.py), which also run `full`,
+    # `note_gt_zero`, `big_ne_zero_project_id_big`, `value_le_20_project_value_id`,
+    # `real_lt_zero_project_real`, `flag_eq_false_project_id_flag` and
+    # `id_lt_100_project_note_value_flag` above.
+    'wide_gt_zero_project_id_wide': (['id', 'wide'], ('wide', 'Gt', 'int64(0i64)')),
+    'ratio_gt_zero_project_id_ratio': (['id', 'ratio'], ('ratio', 'Gt', 'float32_bits(0u32)')),
+    'mean_ge_20_project_mean_flag': (['mean', 'flag'], ('mean', 'Ge', 'float64_bits(0x4034_0000_0000_0000u64)')),
+    'even_eq_true_project_id_even': (['id', 'even'], ('even', 'Eq', 'boolean(true)')),
+    'project_id_value_count': (['id', 'value', 'count'], None),
+    'value_gt_20_project_id_count': (['id', 'count'], ('value', 'Gt', 'float32_bits(0x41a0_0000u32)')),
+    'count_lt_zero_project_value': (['value'], ('count', 'Lt', 'int64(0i64)')),
 }
 
 
@@ -130,7 +142,9 @@ def render():
     manifest = json.loads((FIXTURES / 'manifest.json').read_text())
     cases = []
     for f in manifest['fixtures']:
-        if f['classification'] != 'initial_scope':
+        # A fixture with a column out of scope (`skips_columns`, a string) is in too: its queries
+        # never read that column.
+        if f['classification'] not in ('initial_scope', 'skips_columns'):
             continue
         ref_path = FIXTURES / f['reference']
         data = ref_path.read_bytes()

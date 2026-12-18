@@ -1,0 +1,12 @@
+$ vinyl scan fixtures/generated/polars_strings.parquet --select id,value,count --filter count<0 --limit 6
+id           value                 count
+--  --------------  --------------------
+ 4   1.1754942e-38                   -42
+ 5  -1.1754942e-38                    -1
+ 6   1.1754944e-38  -9223372036854775808
+ 7  -1.1754944e-38           -2147483649
+13  -3.4028235e+38                   -42
+14             inf                    -1
+... 450 more rows (--limit all prints them)
+456 rows in X ms on cpu
+-- exit 0

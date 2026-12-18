@@ -621,6 +621,21 @@ never run on the CPU. Each step is one PR, in this order, and the CLI shows each
       GPU. A table with a string column opens, and a scan that skips it works. The corpus walk
       reports the new accepted count. README's status and support matrix say what the alpha
       reads on each engine, and the release is tagged `v0.1.0-alpha`.
+      Status: all but the tag. `pyarrow_defaults` and `polars_defaults` (one numeric table of
+      1,025 rows, each type with nulls and without, written with no settings: pyarrow's Snappy,
+      dictionaries and required columns; Polars' ZSTD, optional columns and dictionaries for
+      few-valued integers) and `pyarrow_strings` and `polars_strings` (with a string column,
+      `name`) come from `scripts/parquet_fixture_defaults.py`, which checks each writer's shape.
+      Every reference query matches pyarrow through `collect` (`tests/vx/collect_reference.vx`)
+      and `batches` (`tests/vx/batches.vx`) on the CPU; the string tables open, list `name` in
+      their schema, refuse a scan that reads it at its schema element, and read every scan that
+      skips it. The Apple GPU supports no column of these files: each is compressed, and most
+      are optional or dictionary-encoded too, so `tests/vx/scan.vx` checks that it refuses every
+      column with one of those reasons. The corpus walk accepts the metadata of 12 files: the 9
+      that the manifest counts as supported, and `datapage_v2_empty_datapage.snappy`,
+      `empty_data_pages_v2` and `page_v2_empty_compressed`, whose V2 pages `check_page` refuses. README's status and
+      support matrix say what each engine reads. Left: the tag `v0.1.0-alpha`, on `main` after
+      this lands.
 
 ## Milestone 2 — broader flat-column support
 

@@ -135,13 +135,15 @@ def chunk_start(column):
     return start
 
 
-def inspect_pages(path):
+def inspect_pages(path, skip=()):
     """Walk every page of every column chunk with a reader of its own, check it, and decode its
     values: PLAIN, or dictionary indexes looked up in the chunk's dictionary page. Each column
     gets its pages, `payload` (the PLAIN value bytes of a required column without a dictionary)
     and `values` (one per row, None for a null), which callers pop before writing a manifest.
     A SNAPPY or ZSTD chunk's pages are decompressed with pyarrow's codec first, and the column
-    gets `codec`: 'SNAPPY' or 'ZSTD'; an uncompressed one has no `codec`."""
+    gets `codec`: 'SNAPPY' or 'ZSTD'; an uncompressed one has no `codec`. A column named in
+    `skip` (a string column, alpha step A7) is not walked: it gets no pages, and `skipped`, its
+    physical type."""
     data = path.read_bytes()
     if data[:4] != b'PAR1' or data[-4:] != b'PAR1':
         raise ValueError('invalid fixture magic')
@@ -154,6 +156,10 @@ def inspect_pages(path):
         for c in range(group.num_columns):
             column = group.column(c)
             optional = metadata.schema.column(c).max_definition_level == 1
+            if column.path_in_schema in skip:
+                columns.append({'name': column.path_in_schema, 'skipped': column.physical_type,
+                                'pages': [], 'payload': b'', 'values': []})
+                continue
             if column.compression not in ('UNCOMPRESSED', 'SNAPPY', 'ZSTD'):
                 raise ValueError('fixture must be uncompressed, SNAPPY or ZSTD')
             codec = None if column.compression == 'UNCOMPRESSED' else column.compression
@@ -302,7 +308,12 @@ def dump_reference(path, columns=None, float_gt_bits=None, int_gt=None, filter=N
     values; `float_gt_bits` and `int_gt` are the older filters on `value` and `id`."""
     file = pq.ParquetFile(path)
     table = file.read(use_threads=False)
-    values = {name: column_values(table[name]) for name in table.column_names}
+    projection = table.column_names if columns is None else columns
+    # Only the columns that the query reads, so a query may skip a column that column_values
+    # cannot read (a string, alpha step A7).
+    used = set(projection) | ({filter[0]} if filter is not None else set())
+    used |= ({'value'} if float_gt_bits is not None else set()) | ({'id'} if int_gt is not None else set())
+    values = {name: column_values(table[name]) for name in table.column_names if name in used}
     selected = list(range(table.num_rows))
     if float_gt_bits is not None:
         threshold = struct.unpack('<f', struct.pack('<I', float_gt_bits))[0]
@@ -312,7 +323,6 @@ def dump_reference(path, columns=None, float_gt_bits=None, int_gt=None, filter=N
     if filter is not None:
         name, op, constant = filter
         selected = [i for i in selected if matches(op, values[name][i], constant)]
-    projection = table.column_names if columns is None else columns
     schema = []
     for i, field in enumerate(table.schema):
         physical = file.schema.column(i)

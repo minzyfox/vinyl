@@ -3,13 +3,14 @@
 A Parquet library written in [Vx](https://github.com/vx-lang/Vx), for reading and, later, writing
 Parquet files. Reads are meant to run the same scan on the CPU and the Apple GPU.
 
-> **Status: early and incomplete.** Vinyl reads Parquet files of flat `INT32`, `INT64`,
-> `FLOAT`, `DOUBLE` and `BOOLEAN` columns, required or optional, uncompressed, Snappy or ZSTD,
-> `PLAIN` or dictionary-encoded: it selects columns, filters on one comparison, and collects a table or
-> streams batches, on the CPU, or on the Apple GPU for required, uncompressed `PLAIN` columns. Most real files use more
-> than that, and Vinyl refuses them with a reason. The plan toward an alpha that reads the
-> numeric files pyarrow and Polars write by default is in [docs/TODO.md](docs/TODO.md), and its
-> status in the [alpha's tracking issue](https://github.com/minzyfox/vinyl/issues/41).
+> **Status: alpha.** Vinyl reads the numeric columns of the Parquet files that pyarrow and
+> Polars write with their default settings: flat `INT32`, `INT64`, `FLOAT`, `DOUBLE` and
+> `BOOLEAN` columns, required or optional, `PLAIN` or dictionary-encoded, uncompressed, Snappy
+> or ZSTD. It selects columns, filters on one comparison, and collects a table or streams
+> batches, on the CPU. The Apple GPU reads only required, uncompressed `PLAIN` columns, which no
+> default writer produces. A column outside that (a string, say) is refused with a reason, and
+> only when a scan reads it, so a scan that skips it works. The table below says what each
+> engine reads; [docs/TODO.md](docs/TODO.md) holds the plan beyond the alpha.
 
 ## What Vinyl is meant to be
 
@@ -53,7 +54,27 @@ codec pyarrow uses by default, on the CPU: a decoder written in Vx decompresses 
 the pages are walked, with every size checked against the page header and the chunk's metadata
 before anything is allocated. Step A5b adds ZSTD, the codec Polars uses by default, the same
 way: a decoder in Vx, adapted from securl's. The Apple GPU refuses compressed columns until
-milestone 3.
+milestone 3. Step A7 checks the alpha against tables that pinned pyarrow and Polars write with
+default settings, numeric and with a string column that a scan skips: every query matches
+pyarrow's through `collect` and `batches` on the CPU.
+
+What each engine reads:
+
+| | CPU | Apple GPU |
+|---|---|---|
+| `INT32`, `INT64`, `FLOAT`, `DOUBLE`, `BOOLEAN` | Yes | Yes |
+| Required columns | Yes | Yes |
+| Optional columns (definition levels, nulls) | Yes | Refused |
+| `PLAIN` values | Yes | Yes |
+| Dictionary encoding (`RLE_DICTIONARY`, `PLAIN_DICTIONARY`) | Yes | Refused |
+| Uncompressed chunks | Yes | Yes |
+| Snappy and ZSTD chunks | Yes | Refused |
+| V1 data pages, any number of pages and row groups | Yes | Yes |
+| Strings and other types, V2 pages, other encodings and codecs, nested schemas, encryption | Refused | Refused |
+| Default files of pinned pyarrow 26.0.1 and Polars 2.2.0, numeric columns | Yes | Refused (each column is compressed, and most are optional or dictionary-encoded too) |
+
+A refused column is refused at plan time, with the file offset of what uses the feature; a
+forced GPU scan is never run on the CPU instead.
 
 | Area | State |
 |---|---|
@@ -104,7 +125,7 @@ without it every contract fails to prove (`VX_SOLVER=z3` chooses z3 instead).
 When you move the pin, move the snapshot's pin and every project's pin together; a project
 whose pin differs from the snapshot needs its own build.
 
-The Python tests need pyarrow 26.0.1, through `uv` or `$VINYL_PYTHON`. The Apple GPU tests
+The Python tests need pyarrow 26.0.1 and polars 2.2.0, through `uv` or `$VINYL_PYTHON`. The Apple GPU tests
 (`scripts/test-gpu.sh`) and probe (`scripts/probe-apple-gpu.sh`) run separately and need Apple
 silicon.
 

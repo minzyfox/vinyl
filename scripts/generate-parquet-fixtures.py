@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pyarrow==26.0.1"]
+# dependencies = ["pyarrow==26.0.1", "polars==2.2.0"]
 # ///
 """Generate and verify the initial supported Parquet fixtures and references."""
 import argparse
@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+from parquet_fixture_defaults import generate_defaults
 from parquet_fixture_variants import generate_variants
 from parquet_fixture_tools import PYARROW_VERSION, column_values, dump_reference, inspect_pages, write_json
 
@@ -379,6 +380,9 @@ def generate(output):
     manifest['fixtures'].append(generate_nullable(output, 'nullable_zstd', ZSTD_TYPES_SETTINGS))
     manifest['fixtures'].append(generate_dictionary(output, 'dictionary_zstd', ZSTD_DICTIONARY_SETTINGS,
                                                     'RLE_DICTIONARY'))
+    # Tables that pinned pyarrow and pinned Polars write with default settings, numeric and with
+    # a string column (alpha step A7).
+    manifest['fixtures'].extend(generate_defaults(output))
     count = generate_variants(output, SETTINGS)
     manifest['case_manifest'] = 'cases.manifest.json'
     write_json(output / 'manifest.json', manifest)

@@ -4,7 +4,7 @@ Generate the fixtures from the repository root:
 
 ```sh
 uv run --script scripts/generate-parquet-fixtures.py
-uv run --with pyarrow==26.0.1 python tests/test_parquet_fixtures.py
+uv run --with pyarrow==26.0.1 --with polars==2.2.0 python tests/test_parquet_fixtures.py
 ```
 
 The script pins pyarrow 26.0.1 and refuses another version. An existing environment
@@ -27,6 +27,16 @@ Snappy. Step A5b adds `types_zstd.parquet`, `nullable_zstd.parquet` and
 `dictionary_zstd.parquet`: the same tables with ZSTD, at pyarrow's default level. The page
 inspector decompresses each Snappy or ZSTD page with pyarrow's codec and checks it as it checks
 an uncompressed one, and each compressed fixture's references equal its twin's.
+
+Step A7 adds tables written with no settings at all, by pinned pyarrow (26.0.1) and pinned
+Polars (2.2.0), from `scripts/parquet_fixture_defaults.py`. `pyarrow_defaults.parquet` and
+`polars_defaults.parquet` hold one numeric table of 1,025 rows: each type that Vinyl reads,
+with nulls and without. pyarrow writes it in one row group, Snappy, a dictionary for every
+column but the BOOLEAN ones, required columns kept required; Polars in one row group, ZSTD,
+every column optional, a dictionary for `note` and `big` alone. `pyarrow_strings.parquet` and
+`polars_strings.parquet` add a string column, `name`, which their queries never read: the
+manifest marks them `skips_columns`, and the page inspector does not walk `name`. The generator
+checks each writer's shape, so a change of a writer's defaults fails it.
 
 Columns are required `id: INT32` and `value: FLOAT`. The writer uses PLAIN values,
 uncompressed V1 data pages, no dictionaries, no page index/checksum, and no Arrow
@@ -139,8 +149,10 @@ checks them: `scripts/test-thrift-corpus.sh` decodes every footer and compares i
 decompresses every ZSTD page of the corpus (1047 pages of 8 files, none of them supported) with
 Vinyl's decoder and compares each with `parquet-testing/zstd_pages.json`, the digest of what
 pyarrow's codec gives, which `scripts/generate-zstd-corpus-pages.py` computes. Its milestone 1 check
-(`src/file/support.vx`) accepts exactly the supported file and refuses the other 210 valid files
-(the 11 with encrypted footers aside) as unsupported. Ordinary
+(`src/file/support.vx`) accepts the metadata of 12 files and refuses the other 199 valid files
+(the 11 with encrypted footers aside) as unsupported. The 12 are the 9 supported files and
+`datapage_v2_empty_datapage.snappy`, `empty_data_pages_v2` and `page_v2_empty_compressed`, whose
+V2 data pages only their page headers show: `check_page` refuses them there. Ordinary
 out-of-scope files are classified from schema and column-chunk metadata; that is
 not proof that every value/page is valid. Known invalid files are classified from
 upstream descriptions/case records and are not decoded by this tool. Evidence

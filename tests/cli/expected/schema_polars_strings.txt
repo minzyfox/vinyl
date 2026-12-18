@@ -1,0 +1,8 @@
+$ vinyl schema fixtures/generated/polars_strings.parquet
+column  type
+id      INT32 optional
+name    BYTE_ARRAY optional
+value   FLOAT optional
+count   INT64 optional
+1025 rows, 4 columns
+-- exit 0

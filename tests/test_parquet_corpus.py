@@ -50,6 +50,12 @@ class CorpusTests(unittest.TestCase):
         self.assertIn('codec_gzip', result['reason_codes'])
         result = module.classify(ROOT / 'fixtures/generated/types_zstd.parquet')
         self.assertEqual(result['classification'], 'supported')
+        for writer in ('pyarrow', 'polars'):
+            result = module.classify(ROOT / f'fixtures/generated/{writer}_defaults.parquet')
+            self.assertEqual(result['classification'], 'supported', writer)
+            result = module.classify(ROOT / f'fixtures/generated/{writer}_strings.parquet')
+            self.assertEqual(result['classification'], 'unsupported', writer)
+            self.assertIn('physical_type_byte_array', result['reason_codes'])
         result = module.classify(ROOT / 'fixtures/generated/types_snappy.parquet')
         self.assertEqual(result['classification'], 'supported')
         result = module.classify(ROOT / 'fixtures/generated/nullable.parquet')

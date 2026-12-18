@@ -14,8 +14,9 @@
 #      ZSTD give, and that fixtures/parquet-testing/zstd_pages.json matches the corpus
 #   4. the `vinyl` command-line program, built without the GPU driver (scripts/test-cli.sh)
 #
-# The Python tests use $VINYL_PYTHON when it is set: a Python that has pyarrow 26.0.1.
-# Otherwise they use `uv run --with pyarrow==26.0.1 python`. Without either, suite 3 fails.
+# The Python tests use $VINYL_PYTHON when it is set: a Python that has pyarrow 26.0.1 and
+# polars 2.2.0, which writes fixtures of alpha step A7. Otherwise they use
+# `uv run --with pyarrow==26.0.1 --with polars==2.2.0 python`. Without either, suite 3 fails.
 # The Apple GPU and file-input probes are not part of this script. Run them by themselves
 # (scripts/probe-apple-gpu.sh, scripts/probe-file-input.sh).
 set -uo pipefail
@@ -59,10 +60,10 @@ echo "== Python fixture and corpus tests"
 if [ -n "${VINYL_PYTHON:-}" ]; then
   python=("$VINYL_PYTHON")
 elif command -v uv >/dev/null; then
-  python=(uv run --with pyarrow==26.0.1 python)
+  python=(uv run --with pyarrow==26.0.1 --with polars==2.2.0 python)
 else
   python=()
-  echo "error: set VINYL_PYTHON to a Python with pyarrow 26.0.1, or install uv" >&2
+  echo "error: set VINYL_PYTHON to a Python with pyarrow 26.0.1 and polars 2.2.0, or install uv" >&2
   failed+=("Python tests (no Python with pyarrow)")
 fi
 if [ ${#python[@]} -ne 0 ]; then

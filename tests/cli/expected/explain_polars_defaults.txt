@@ -1,0 +1,9 @@
+$ vinyl explain fixtures/generated/polars_defaults.parquet --select id,big --filter big!=0
+engine: cpu
+rows: 1025 in 1 row groups
+decode big INT64 optional dictionary zstd: output and filter
+decode id INT32 optional zstd: output
+filter: big != 0
+output: id big
+read: 2144 bytes in 2 column chunks
+-- exit 0

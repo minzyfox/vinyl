@@ -7,6 +7,8 @@ schema_multi schema fixtures/generated/multi_page_groups.parquet
 schema_types schema fixtures/generated/types.parquet
 schema_nullable schema fixtures/generated/nullable.parquet
 schema_dictionary schema fixtures/generated/dictionary.parquet
+schema_polars_strings schema fixtures/generated/polars_strings.parquet
+explain_polars_defaults explain fixtures/generated/polars_defaults.parquet --select id,big --filter big!=0
 explain_cpu explain fixtures/generated/multi_page_groups.parquet --select value --filter id<3
 explain_gpu explain fixtures/generated/edges.parquet --engine apple_gpu --filter value>=20
 explain_unsupported explain fixtures/generated/unsupported/gzip.parquet
@@ -49,10 +51,16 @@ scan_zstd scan fixtures/generated/types_zstd.parquet --limit 18
 scan_filter_zstd_nullable scan fixtures/generated/nullable_zstd.parquet --filter note>0 --select id,note,flag,gone --limit 8
 scan_filter_zstd_dictionary scan fixtures/generated/dictionary_zstd.parquet --filter value>20 --select id,value,small --limit 8
 scan_batches_zstd scan fixtures/generated/types_zstd.parquet --batches 12k --select flag,real --limit 3
+scan_pyarrow_defaults scan fixtures/generated/pyarrow_defaults.parquet --limit 12
+scan_polars_defaults scan fixtures/generated/polars_defaults.parquet --limit 12
+scan_filter_polars_defaults scan fixtures/generated/polars_defaults.parquet --filter mean>=20 --select id,mean,flag --limit 8
+scan_batches_pyarrow_defaults scan fixtures/generated/pyarrow_defaults.parquet --batches 64k --select id,wide,even --limit 3
+scan_polars_strings scan fixtures/generated/polars_strings.parquet --select id,value,count --filter count<0 --limit 6
 scan_batches scan fixtures/generated/multi_page_groups.parquet --batches 4k --limit 260
 scan_over_budget scan fixtures/generated/multi_page_groups.parquet --batches 100
 unsupported_byte_array scan fixtures/generated/unsupported/byte_array.parquet
 unsupported_mixed scan fixtures/generated/unsupported/mixed.parquet
+unsupported_strings scan fixtures/generated/pyarrow_strings.parquet
 malformed_payload scan fixtures/generated/malformed/truncated_payload.parquet
 malformed_suffix schema fixtures/generated/malformed/bad_suffix.parquet
 malformed_zero scan fixtures/generated/malformed/zero_bytes.parquet

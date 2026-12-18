@@ -1,0 +1,4 @@
+$ vinyl scan fixtures/generated/pyarrow_strings.parquet
+-- stderr
+error: unsupported: BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY columns need milestone 4 (byte 7844)
+-- exit 1
