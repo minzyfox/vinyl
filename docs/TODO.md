@@ -225,6 +225,13 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
 - [#50][50] Turn the Apple GPU probe into regression tests once an `apple_gpu` engine path
       exists. Each test must confirm Metal dispatch, not only matching values.
 - [#51][51] Decide whether to run the suites in CI. Metal tests need Apple hardware.
+- Done: a GitHub Pages site at https://minzyfox.github.io/vinyl/ ([#147][147]). As Hardwood's
+      site is, it is the docs: an mdBook 0.5.4 of the committed `docs/` (`book.toml`,
+      `docs/SUMMARY.md`), whose first page says what Vinyl reads, with the README's engine
+      table and build steps included rather than copied. `scripts/book-links.py` turns links
+      to files outside the book into GitHub links and fails the build on a missing target;
+      `.github/workflows/pages.yml` builds it, checks every page, file and heading link with
+      lychee, and deploys from `main`.
 
 ### Scan API and planning
 
@@ -904,3 +911,4 @@ Tracking issue: [#48][48].
 [135]: https://github.com/minzyfox/vinyl/issues/135
 [137]: https://github.com/minzyfox/vinyl/issues/137
 [143]: https://github.com/minzyfox/vinyl/issues/143
+[147]: https://github.com/minzyfox/vinyl/issues/147

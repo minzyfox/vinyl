@@ -1,0 +1,23 @@
+# The site at https://minzyfox.github.io/vinyl/: an mdBook of docs/, built by
+# .github/workflows/pages.yml with mdBook 0.5.4. Build it locally with `mdbook build`.
+
+[book]
+title = "Vinyl"
+description = "A Parquet reader, and later writer, written in Vx"
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "build/site"
+create-missing = false
+
+# Links from docs/ to files outside the book (source files, probes) become links to GitHub.
+[preprocessor.repo-links]
+command = "python3 scripts/book-links.py"
+after = ["links"]
+
+[output.html]
+site-url = "/vinyl/"
+git-repository-url = "https://github.com/minzyfox/vinyl"
+edit-url-template = "https://github.com/minzyfox/vinyl/edit/main/{path}"
+additional-js = ["www/mermaid.js"]
