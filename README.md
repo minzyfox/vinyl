@@ -1,7 +1,8 @@
 # Vinyl
 
 A Parquet library written in [Vx](https://github.com/vx-lang/Vx), for reading and, later, writing
-Parquet files. Reads are meant to run the same scan on the CPU and the Apple GPU.
+Parquet files. Reads are meant to run the same scan on the CPU and the Apple GPU. The documents
+in `docs/` are also published as a book at <https://minzyfox.github.io/vinyl/>.
 
 > **Status: alpha.** Vinyl reads the numeric columns of the Parquet files that pyarrow and
 > Polars write with their default settings: flat `INT32`, `INT64`, `FLOAT`, `DOUBLE` and
@@ -60,6 +61,7 @@ pyarrow's through `collect` and `batches` on the CPU.
 
 What each engine reads:
 
+<!-- ANCHOR: engines -->
 | | CPU | Apple GPU |
 |---|---|---|
 | `INT32`, `INT64`, `FLOAT`, `DOUBLE`, `BOOLEAN` | Yes | Yes |
@@ -72,6 +74,7 @@ What each engine reads:
 | V1 data pages, any number of pages and row groups | Yes | Yes |
 | Strings and other types, V2 pages, other encodings and codecs, nested schemas, encryption | Refused | Refused |
 | Default files of pinned pyarrow 26.0.1 and Polars 2.2.0, numeric columns | Yes | Refused (each column is compressed, and most are optional or dictionary-encoded too) |
+<!-- ANCHOR_END: engines -->
 
 A refused column is refused at plan time, with the file offset of what uses the feature; a
 forced GPU scan is never run on the CPU instead.
@@ -100,6 +103,7 @@ sub-issues are its items.
 
 ## Building
 
+<!-- ANCHOR: building -->
 Vinyl is built with a pinned revision of the Vx compiler (`vx-revision.txt`). One build of
 that revision is shared with the other projects that pin it, in `$VX_SNAPSHOT` (default
 `~/dev/vx-snapshot`, which has its own `vx-revision.txt` and `build.sh`):
@@ -128,9 +132,11 @@ whose pin differs from the snapshot needs its own build.
 The Python tests need pyarrow 26.0.1 and polars 2.2.0, through `uv` or `$VINYL_PYTHON`. The Apple GPU tests
 (`scripts/test-gpu.sh`) and probe (`scripts/probe-apple-gpu.sh`) run separately and need Apple
 silicon.
+<!-- ANCHOR_END: building -->
 
 ## The `vinyl` program
 
+<!-- ANCHOR: cli -->
 `scripts/build-cli.sh` builds `build/vinyl`: with the Apple GPU driver on a Mac with Apple silicon,
 without it elsewhere (`--cpu` and `--gpu` choose).
 
@@ -148,6 +154,7 @@ bytes (`64k`, `16m`). A file that Vinyl cannot read exits 1 with the reason and 
 wrong command line or request exits 2. `scripts/test-cli.sh` checks the program's output for each
 case in `tests/cli/cases.txt`; `scripts/test-all.sh` runs it, and `scripts/test-gpu.sh` runs it
 again with the GPU driver.
+<!-- ANCHOR_END: cli -->
 
 ## Layout
 
@@ -159,6 +166,7 @@ again with the GPU driver.
 | `fixtures/` | Small generated Parquet files with reference output |
 | `probes/`, `repros/` | Vx feature probes, and minimal reproductions of Vx issues |
 | `benchmarks/` | Micro-benchmarks for footer parsing and decoding, and the data-read benchmarks against pyarrow and Polars |
+| `book.toml`, `www/` | The site: an mdBook of `docs/` (`mdbook build`, into `build/site/`), deployed by `.github/workflows/pages.yml` |
 | `docs/` | [Architecture](docs/ARCHITECTURE.md), [engines](docs/ENGINES.md), [decode](docs/DECODE.md), [Thrift](docs/THRIFT.md), [batches](docs/BATCHES.md), [benchmarks](docs/BENCHMARKS.md), [plan](docs/TODO.md), [friction log](docs/FRICTION.md) |
 
 ## License
