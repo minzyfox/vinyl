@@ -26,6 +26,7 @@
 import core::option;
 import core::result;
 import std::string;
+import std::time;
 import std::vec;
 import vinyl::error;
 import vinyl::file::bytes;
@@ -44,6 +45,35 @@ import vinyl::zeroed;
 const CPU_MAX_VALUES: i64 = 0x7FFF_FFFF;
 
 pub struct CpuExecutor {}
+
+// Where the CPU driver's `run` spends its time, in nanoseconds, summed over the runs of a
+// `TimedCpuExecutor` (benchmarks/scan_speed.vx, mode `phases`). The page walk, and with it the
+// decompression of compressed pages, happens before `run`, in `work_list`.
+pub struct CpuTimes {
+  // Step 1: decoding the filter column.
+  filter_decode: i64,
+  // Step 1: comparing it and choosing the rows, and gathering it when it is output.
+  select: i64,
+  // Step 2: decoding the other output columns, every row or only the selected ones.
+  decode: i64,
+  // Step 2: placing their values and validity in the output arrays.
+  place: i64,
+}
+
+pub fn no_times() -> CpuTimes {
+  return CpuTimes {
+    filter_decode: 0i64, select: 0i64, decode: 0i64, place: 0i64
+  };
+}
+
+// `CpuExecutor`, timing the parts of each run into `times`.
+pub struct TimedCpuExecutor {
+  times: CpuTimes,
+}
+
+fn nanos_since(t: Instant) -> i64 {
+  return t.elapsed().as_nanos() as i64;
+}
 
 // How the CPU driver decodes an output column other than the filter column, chunk by chunk
 // (docs/DECODE.md, "Decoding only the selected rows"): `DECODE_AUTO` chooses, `DECODE_ALL`
@@ -548,7 +578,8 @@ fn filter_rows(
   work: &WorkList,
   file: &MappedFile,
   p: Predicate,
-  output: bool
+  output: bool,
+  times: &mut CpuTimes
 ) -> Result<Filtered, ParseError> {
   let plan = work.plan();
   let mut sels = Vec<Vec<i32>>::new();
@@ -592,7 +623,10 @@ fn filter_rows(
   let mut count: i64 = 0;
   let mut g: i32 = 0;
   while g < plan.row_groups.len() {
+    let t0 = Instant::now();
     let decoded = decode_filter(work, file, g, p.column, output)?;
+    times.filter_decode += nanos_since(t0);
+    let t1 = Instant::now();
     let valid = decoded.valid;
     let idx = decoded.indices;
     let spans = work.spans(g, p.column);
@@ -642,6 +676,7 @@ fn filter_rows(
       }
     }
     count += i64::from(sel.len());
+    times.select += nanos_since(t1);
     if count > CPU_MAX_VALUES {
       return Result<Filtered, ParseError>::Err(too_many(plan, g, p.column));
     }
@@ -797,7 +832,8 @@ fn gather_column(
   sels: &Vec<Vec<i32>>,
   all: bool,
   n: i64,
-  decode: i32
+  decode: i32,
+  times: &mut CpuTimes
 ) -> Result<HostArray, ParseError> {
   let plan = work.plan();
   if n > CPU_MAX_VALUES {
@@ -832,6 +868,7 @@ fn gather_column(
       sels.get_ref(g)
     };
     let mut every = all;
+    let t0 = Instant::now();
     let decoded = if !all && decodes_selected(decode, sel.len(), plan.row_groups.get_ref(g).num_rows, t, work.spans(g, c)) {
       // The values come one for each selected row, in order: place them all.
       every = true;
@@ -839,6 +876,8 @@ fn gather_column(
     } else {
       decode_planned(work, file, g, c)?
     };
+    times.decode += nanos_since(t0);
+    let t1 = Instant::now();
     if every {
       sel = &none;
     }
@@ -862,6 +901,7 @@ fn gather_column(
         at = place_bits(&mut bits, len, at, &v, sel, every);
       }
     }
+    times.place += nanos_since(t1);
     g += 1;
   }
   if at != len {
@@ -919,7 +959,12 @@ fn copy_string(s: &String) -> String {
 }
 
 // Steps 1 and 2 of the driver, with output columns decoded as `decode` says.
-fn run_cpu(work: &WorkList, file: &MappedFile, decode: i32) -> Result<HostBatch, ParseError> {
+fn run_cpu(
+  work: &WorkList,
+  file: &MappedFile,
+  decode: i32,
+  times: &mut CpuTimes
+) -> Result<HostBatch, ParseError> {
   let plan = work.plan();
   let mut filtered = Filtered {
     sels: Vec<Vec<i32>>::new(), count: plan.num_rows, array: Option<HostArray>::None()
@@ -928,7 +973,7 @@ fn run_cpu(work: &WorkList, file: &MappedFile, decode: i32) -> Result<HostBatch,
   let mut filter_column: i32 = -1;
   match plan.predicate {
     Option<Predicate>::Some(p) => {
-      filtered = filter_rows(work, file, p, is_output(plan.columns.get_ref(p.column).role))?;
+      filtered = filter_rows(work, file, p, is_output(plan.columns.get_ref(p.column).role), times)?;
       filter_column = p.column;
       all = false;
     }
@@ -950,7 +995,7 @@ fn run_cpu(work: &WorkList, file: &MappedFile, decode: i32) -> Result<HostBatch,
         }
       }
     } else {
-      let a = gather_column(work, file, c, &filtered.sels, all, filtered.count, decode)?;
+      let a = gather_column(work, file, c, &filtered.sels, all, filtered.count, decode, times)?;
       let _pushed = arrays.push(a);
     }
     k += 1;
@@ -1058,7 +1103,8 @@ impl Executor for CpuExecutor {
     work: &WorkList,
     file: &MappedFile
   ) -> Result<HostBatch, ParseError> {
-    return run_cpu(work, file, DECODE_AUTO);
+    let mut times = no_times();
+    return run_cpu(work, file, DECODE_AUTO, &mut times);
   }
 
 }
@@ -1079,6 +1125,27 @@ impl Executor for ForcedCpuExecutor {
     work: &WorkList,
     file: &MappedFile
   ) -> Result<HostBatch, ParseError> {
-    return run_cpu(work, file, self.decode);
+    let mut times = no_times();
+    return run_cpu(work, file, self.decode, &mut times);
+  }
+}
+
+impl Executor for TimedCpuExecutor {
+  type Output = HostBatch;
+
+  fn engine(self: &TimedCpuExecutor) -> Engine {
+    return Engine::Cpu;
+  }
+
+  fn cost(self: &TimedCpuExecutor, plan: &ScanPlan, g0: i32, g1: i32) -> u64 {
+    return CpuExecutor {}.cost(plan, g0, g1);
+  }
+
+  fn run(
+    self: &mut TimedCpuExecutor,
+    work: &WorkList,
+    file: &MappedFile
+  ) -> Result<HostBatch, ParseError> {
+    return run_cpu(work, file, DECODE_AUTO, &mut self.times);
   }
 }
