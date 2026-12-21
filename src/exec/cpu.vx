@@ -458,9 +458,9 @@ fn match_table(dict: ColumnValues, ranges: &Ranges) -> Vec<u8> {
 }
 
 // Remove from `sel` the rows that are null in `valid`, which is empty for a required column, in
-// place and in order: a null never matches a comparison.
-fn drop_nulls(sel: &mut Vec<i32>, valid: &Vec<u8>) -> void {
-  if valid.len() == 0 {
+// place and in order: a null never matches a comparison. `nulls` is the chunk's count of them.
+fn drop_nulls(sel: &mut Vec<i32>, valid: &Vec<u8>, nulls: i32) -> void {
+  if valid.len() == 0 || nulls == 0 {
     return;
   }
   let mut k: i32 = 0;
@@ -627,6 +627,7 @@ fn filter_rows(
     let decoded = decode_filter(work, file, g, p.column, output)?;
     times.filter_decode += nanos_since(t0);
     let t1 = Instant::now();
+    let nulls = decoded.nulls;
     let valid = decoded.valid;
     let idx = decoded.indices;
     let spans = work.spans(g, p.column);
@@ -641,35 +642,35 @@ fn filter_rows(
     match decoded.values {
       ColumnValues::Int32(v) => {
         sel = select_i32(&v, &ranges.r32, spans, &idx, &table);
-        drop_nulls(&mut sel, &valid);
+        drop_nulls(&mut sel, &valid, nulls);
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather(&mut kept.ints, &v, &sel);
         }
       }
       ColumnValues::Int64(v) => {
         sel = select_i64(&v, &ranges.r64, spans, &idx, &table);
-        drop_nulls(&mut sel, &valid);
+        drop_nulls(&mut sel, &valid, nulls);
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather(&mut kept.longs, &v, &sel);
         }
       }
       ColumnValues::Float32Bits(v) => {
         sel = select_f32_bits(&v, &ranges.r32, spans, &idx, &table);
-        drop_nulls(&mut sel, &valid);
+        drop_nulls(&mut sel, &valid, nulls);
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather(&mut kept.floats, &v, &sel);
         }
       }
       ColumnValues::Float64Bits(v) => {
         sel = select_f64_bits(&v, &ranges.r64, spans, &idx, &table);
-        drop_nulls(&mut sel, &valid);
+        drop_nulls(&mut sel, &valid, nulls);
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather(&mut kept.doubles, &v, &sel);
         }
       }
       ColumnValues::Boolean(v) => {
         sel = select_bool(&v, &ranges.r32, spans, &idx, &table);
-        drop_nulls(&mut sel, &valid);
+        drop_nulls(&mut sel, &valid, nulls);
         if output && count + i64::from(sel.len()) <= CPU_MAX_VALUES {
           gather(&mut kept.flags, &v, &sel);
         }
@@ -780,6 +781,29 @@ fn place_bits(
   return o;
 }
 
+// Set the `rows` bits of a bitmap of `len` values from row `at` on, which are still 0: whole
+// bytes at once between the first and last partial byte. Returns the row after the last one.
+fn set_bits(out: &mut Tensor<u8, [?]>, len: i32, at: i32, rows: i32) -> i32 {
+  if rows > len - at {
+    panic("set_bits: more rows than the bitmap holds");
+  }
+  let end = at + rows;
+  let mut o = at;
+  while o < end && o % 8 != 0 {
+    out[o / 8] = out[o / 8] | (1u8 << ((o % 8) as u8));
+    o += 1;
+  }
+  while o + 8 <= end {
+    out[o / 8] = 0xFFu8;
+    o += 8;
+  }
+  while o < end {
+    out[o / 8] = out[o / 8] | (1u8 << ((o % 8) as u8));
+    o += 1;
+  }
+  return end;
+}
+
 // A tensor of `n` values of type T, or of none when `want` is false: of the five tensors that
 // `gather_column` makes, only the column's type has room. The size is a `let`, not an `if` in the
 // shape: the AST code generator fails to verify that in a function generic over the element
@@ -797,6 +821,20 @@ fn room<T: Copy>(want: bool, n: i32) -> Tensor<T, [?]> {
 fn count_nulls(bits: &Tensor<u8, [?]>, len: i32) -> i32 {
   let mut nulls: i32 = 0;
   let mut i: i32 = 0;
+  // Whole bytes: one with every bit set holds no null.
+  while i + 8 <= len {
+    let b = bits[i / 8];
+    if b != 0xFFu8 {
+      let mut k: u8 = 0u8;
+      while k < 8u8 {
+        if ((b >> k) & 1u8) == 0u8 {
+          nulls += 1;
+        }
+        k += 1u8;
+      }
+    }
+    i += 8;
+  }
   while i < len {
     if ((bits[i / 8] >> ((i % 8) as u8)) & 1u8) == 0u8 {
       nulls += 1;
@@ -881,7 +919,15 @@ fn gather_column(
     if every {
       sel = &none;
     }
-    if nullable {
+    if nullable && decoded.nulls == 0 {
+      // No row of the chunk is null: every row placed has a value.
+      let rows = if every {
+        decoded.valid.len()
+      } else {
+        sel.len()
+      };
+      let _set = set_bits(&mut valid_bits, len, at, rows);
+    } else if nullable {
       let _placed = place_bits(&mut valid_bits, len, at, &decoded.valid, sel, every);
     }
     match decoded.values {

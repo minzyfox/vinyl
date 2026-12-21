@@ -582,6 +582,10 @@ fn spread<T: Copy>(
   present: i32,
   zero: T
 ) -> void {
+  // A page with no null keeps every value at its own row.
+  if present == n {
+    return;
+  }
   let mut j = present - 1;
   let mut i = n - 1;
   while i >= 0 {
@@ -684,7 +688,14 @@ fn decode_pages(
     let mut p: i32 = 0;
     while p < spans.len() {
       let s = spans.get_ref(p);
-      if s.num_values > 0 {
+      if s.num_values > 0 && s.present == s.num_values {
+        // The page walk counted a value in every row from levels it checked: no row is null.
+        let mut i: i32 = 0;
+        while i < s.num_values {
+          valid[s.first_value + i] = 1u8;
+          i += 1;
+        }
+      } else if s.num_values > 0 {
         let read = read_levels(bytes, base, (s.levels_offset - base) as i64, s.levels_len as i64,
           i64::from(s.num_values), 1u32, true, &mut valid, s.first_value);
         match read {
@@ -914,10 +925,15 @@ fn page_picks(
   valid: &mut Vec<u8>
 ) -> PagePicks {
   let mut ranks = Vec<i32>::with_capacity(k1 - k0);
-  if !nullable {
+  // A page whose every row has a value, as the page walk counted from its checked levels, needs
+  // no levels read: each row's rank is its place in the page.
+  if !nullable || s.present == s.num_values {
     let mut k = k0;
     while k < k1 {
       let _pushed = ranks.push(sel.get(k) - s.first_value);
+      if nullable {
+        let _valid = valid.push(1u8);
+      }
       k += 1;
     }
   } else {
