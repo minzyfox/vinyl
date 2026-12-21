@@ -389,8 +389,26 @@ that the generated `tests/vx/collect_reference.vx` is up to date.
 
 - [#60][60] Compare both engines with reference results for every supported fixture and
       API. Include empty results, filter-only columns, and floating-point edge cases.
-- [#61][61] Verify unsupported-feature errors and forced GPU behavior. Run mutation
-      tests against metadata and page data on both execution paths.
+- Done: Verify unsupported-feature errors and forced GPU behavior. Run mutation
+      tests against metadata and page data on both execution paths. ([#61][61].)
+      `tests/gpu/forced_gpu.vx` scans 28 fixtures outside the GPU's scope (nulls, dictionaries,
+      Snappy, ZSTD, the default writers' files, strings, the unsupported and malformed files)
+      through `GpuExecutor` (eight malformed ones fail at the footer, before an engine is chosen;
+      the test checks the rest): `collect` and `batches` fail with the GPU plan's error, or with the
+      page walk's, the CPU's own when it fails too and `Unsupported` when the CPU reads the file,
+      so the GPU never hands a scan to the CPU; `explain` gives the reason; no kernel launches.
+      Then 3,619 mutated copies of single, edges, multi_page_groups and types, each byte three
+      ways and 200 seeded changes of 1 to 4 bytes, alternately in the pages and in the footer,
+      scanned whole and with `value > 20.0` on both engines: 3,760 scans give the same rows and
+      bits, the rest fail on both with the same kind and offset, none is refused by the GPU
+      alone, and the 13,496 launches that the test expects are Metal's. `tests/vx/mutated_files.vx` mutates the same
+      way every fixture the CPU reads (16, with nulls, dictionaries, Snappy, ZSTD and the default
+      writers' files; 8,930 copies): each opens, plans and reads to a value or a `ParseError` at
+      an offset inside the file, and `batches` at its smallest budget delivers `collect`'s rows,
+      or fails after whole batches when `collect` fails. Injected faults each fail a test: a GPU
+      plan that accepts optional columns, `batches` that goes on after an error, an error offset
+      outside the file. One survives: the GPU's refusal of dictionary pages that the metadata
+      does not list (`only_plain_pages`), as no fixture hides its dictionary; #78 removes it.
 - [#62][62] Verify memory behavior with a slow consumer and multiple batches.
 - [#63][63] Publish end-to-end CPU and Apple GPU timings, time to first batch, throughput,
       and peak memory. Report reading, decoding, filtering, and host access separately.
@@ -669,6 +687,8 @@ Tracking issue: [#42][42].
       decodes them to check them against the dictionary, and the decode decodes them again.
 - [#155][155] Place the validity of a chunk that has nulls a byte at a time, not a bit at a
       time from a byte per row.
+- [#159][159] Prove with Z3 that the float bit comparisons (`f32_bits_cmp`, `f64_bits_cmp`,
+      `f32_bits_range`) agree with IEEE 754 for every pair of inputs: NaN, ±0, subnormals.
 
 Done when: every newly claimed flat uncompressed feature matches reference values
 and nullability on supported engines. Unsupported combinations return clear errors,
@@ -689,6 +709,10 @@ Tracking issue: [#43][43].
 - [#86][86] Extend compressed fixtures, corruption tests, corpus coverage, and benchmarks.
 - [#154][154] Make the ZSTD decoder faster: 0.78 to 0.87 GB/s against 1.1 to 2.4 for pyarrow
       (A5b), and about half of a CPU scan of Polars' default file.
+- [#157][157] Fuzz the decoders of untrusted page data: Snappy, ZSTD, the RLE/bit-packed hybrid
+      and the page walk. Every input ends in a value or a `ParseError`; crashes become tests.
+- [#158][158] Put `requires`/`ensures` on the unchecked index math of the ZSTD and Snappy copy
+      loops, so each copy is proven to stay within its buffers. Measure that it costs nothing.
 
 Done when: supported compressed files match references, hostile size declarations
 return errors, and codec placement, memory use, and timings are documented.
@@ -733,6 +757,9 @@ Basic projection and comparison filtering already ship in milestone 1.
       thread scaling and preserve bounded memory and output order.
 - [#95][95] Tune GPU page batching and overlap input with execution. Measure scheduling,
       allocation, synchronization, and data-movement costs.
+- [#160][160] Model CPU threads ([#69][69]) and GPU input overlap ([#95][95]) in TLA+ before
+      building them: file order, the memory budget, no buffer reused while the GPU reads it,
+      and every batch before a failing page, then the error, never a successful end.
 - [#96][96] Add automatic execution selection only after measurements justify decisions.
       Explain engine choices and fallback reasons. Keep forced modes available.
 - [#97][97] Consider Bloom filters. Add other GPU backends only with hardware validation.
@@ -930,3 +957,7 @@ Tracking issue: [#48][48].
 [153]: https://github.com/minzyfox/vinyl/issues/153
 [154]: https://github.com/minzyfox/vinyl/issues/154
 [155]: https://github.com/minzyfox/vinyl/issues/155
+[157]: https://github.com/minzyfox/vinyl/issues/157
+[158]: https://github.com/minzyfox/vinyl/issues/158
+[159]: https://github.com/minzyfox/vinyl/issues/159
+[160]: https://github.com/minzyfox/vinyl/issues/160

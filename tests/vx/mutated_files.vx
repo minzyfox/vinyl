@@ -1,0 +1,423 @@
+// Reads mutated copies of the generated fixtures through the whole CPU path: footer, metadata,
+// plan, page walk, decompression and decode, by `collect` and by `batches`.
+//
+// Each copy is written to tests/vx/mutated_files.tmp and scanned whole. Small fixtures get each
+// byte set to 0x00, 0xFF and its complement in turn; larger ones a seeded run of changes of 1 to
+// 4 bytes, alternately in the pages (before the footer) and in the footer. Every copy must:
+//
+// - open, plan and read to a result or a `ParseError`, never stop the program;
+// - report each error at an offset inside the file;
+// - give `collect` and `batches` the same outcome. When `collect` reads the copy, `batches`, at
+//   the smallest budget, delivers its rows in order, batch after batch, with the same values and
+//   validity. When `collect` fails, `batches` fails too, after delivering only whole batches,
+//   and then gives nothing.
+//
+// The fixtures are restored before each scan, so a mutation never carries over to the next.
+// Run with scripts/test-vx.sh from the repository root. It prints the outcomes, then
+// "mutated_files: ok".
+import core::panic;
+import core::ptr;
+import core::option;
+import core::result;
+import core::convert;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::file::input;
+import vinyl::scan;
+import vinyl::arrow;
+import vinyl::exec::executor;
+import vinyl::exec::cpu;
+
+// Stop the program with `what` when `ok` is false, naming the line of the check that failed.
+fn check(ok: bool, what: *const i8, at: Caller) -> void {
+  if !ok {
+    panic(what, at);
+  }
+}
+
+fn text(s: *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+fn tmp_path() -> String {
+  return text("tests/vx/mutated_files.tmp");
+}
+
+fn read_whole(files: &Files, path: *const i8) -> Vec<u8> {
+  match open_local(files, &text(path)) {
+    Result<LocalFile, ParseError>::Ok(f) => {
+      let mut file = f;
+      let n = file.size();
+      match file.read_range(0u64, n) {
+        Result<Vec<u8>, ParseError>::Ok(v) => {
+          return v;
+        }
+        Result<Vec<u8>, ParseError>::Err(_e) => {
+          panic(path);
+        }
+      }
+    }
+    Result<LocalFile, ParseError>::Err(_e) => {
+      panic(path);
+    }
+  }
+}
+
+fn write_whole(files: &Files, path: &String, bytes: &Vec<u8>) -> void {
+  let mut out = File::open(files, path, OpenMode::Write()).unwrap();
+  let written = out.write(bytes).unwrap();
+  check(written == bytes.len() as u64, "a mutated copy was not written whole");
+}
+
+// The bits of value `i` of `a`: an INT32 or FLOAT value as 32 bits, a BOOLEAN as 0 or 1.
+fn cell(a: &HostArray, i: i32) -> u64 {
+  match a {
+    HostArray::Int32(x) => {
+      return u64::from(x.values[i] as u32);
+    }
+    HostArray::Int64(x) => {
+      return x.values[i] as u64;
+    }
+    HostArray::Float32(x) => {
+      return u64::from(x.values[i]);
+    }
+    HostArray::Float64(x) => {
+      return x.values[i];
+    }
+    HostArray::Boolean(x) => {
+      return u64::from((x.bits[i / 8] >> ((i % 8) as u8)) & 1u8);
+    }
+  }
+}
+
+fn valid(a: &HostArray, i: i32) -> bool {
+  match a {
+    HostArray::Int32(x) => {
+      return x.validity.is_valid(i);
+    }
+    HostArray::Int64(x) => {
+      return x.validity.is_valid(i);
+    }
+    HostArray::Float32(x) => {
+      return x.validity.is_valid(i);
+    }
+    HostArray::Float64(x) => {
+      return x.validity.is_valid(i);
+    }
+    HostArray::Boolean(x) => {
+      return x.validity.is_valid(i);
+    }
+  }
+}
+
+fn kind_of(a: &HostArray) -> i32 {
+  match a {
+    HostArray::Int32(_x) => {
+      return 0;
+    }
+    HostArray::Int64(_x) => {
+      return 1;
+    }
+    HostArray::Float32(_x) => {
+      return 2;
+    }
+    HostArray::Float64(_x) => {
+      return 3;
+    }
+    HostArray::Boolean(_x) => {
+      return 4;
+    }
+  }
+}
+
+// The rows of `part` are those of `whole` from row `at` on: the same columns, values and nulls.
+fn same_rows(part: &HostBatch, whole: &HostBatch, at: i64) -> bool {
+  if part.num_columns() != whole.num_columns() || at + part.num_rows > whole.num_rows {
+    return false;
+  }
+  let mut k: i32 = 0;
+  while k < part.num_columns() {
+    let p = part.arrays.get_ref(k);
+    let w = whole.arrays.get_ref(k);
+    if !part.names.get_ref(k).eq(whole.names.get_ref(k)) || kind_of(p) != kind_of(w) ||
+    i64::from(p.len()) != part.num_rows {
+      return false;
+    }
+    let mut i: i32 = 0;
+    while i < p.len() {
+      let j = (at as i32) + i;
+      if valid(p, i) != valid(w, j) || cell(p, i) != cell(w, j) {
+        return false;
+      }
+      i += 1;
+    }
+    k += 1;
+  }
+  return true;
+}
+
+// What the copies gave.
+struct Tally {
+  read: i32,
+  refused: i32,
+}
+
+impl Copy for Tally {}
+
+fn check_error(e: &ParseError, size: u64) -> void {
+  check(e.offset <= size, "an error offset outside the file");
+}
+
+fn refused(t: Tally) -> Tally {
+  return Tally {
+    read: t.read, refused: t.refused + 1
+  };
+}
+
+// The rows that `batches` at the smallest budget delivers before it ends, and whether it ended
+// with an error. When `whole` read the copy, each batch must be its rows from where the last one
+// ended. Each row group may be a batch of its own at that budget.
+struct Delivered {
+  rows: i64,
+  failed: bool,
+}
+
+impl Copy for Delivered {}
+
+fn deliver(files: &Files, size: u64, budget: u64, whole: &Result<HostBatch, ParseError>) -> Delivered {
+  let mut s = scan(files, &tmp_path()).unwrap();
+  let mut b = batches(&mut s, CpuExecutor {}, budget).unwrap();
+  let mut rows: i64 = 0;
+  let mut failed = false;
+  loop {
+    match b.next() {
+      Option<Result<HostBatch, ParseError>>::Some(r) => {
+        check(!failed, "batches gives a batch after an error");
+        match r {
+          Result<HostBatch, ParseError>::Ok(part) => {
+            match whole {
+              Result<HostBatch, ParseError>::Ok(w) => {
+                check(same_rows(&part, w, rows), "a batch is not the rows of collect");
+              }
+              Result<HostBatch, ParseError>::Err(_c) => {}
+            }
+            rows += part.num_rows;
+          }
+          Result<HostBatch, ParseError>::Err(e) => {
+            check_error(&e, size);
+            failed = true;
+          }
+        }
+      }
+      Option<Result<HostBatch, ParseError>>::None() => {
+        break;
+      }
+    }
+  }
+  return Delivered {
+    rows: rows, failed: failed
+  };
+}
+
+// The smallest budget of the copy's batches, or the error that plans them.
+fn smallest_budget_of(files: &Files) -> Result<u64, ParseError> {
+  let mut s = scan(files, &tmp_path()).unwrap();
+  let b = batches(&mut s, CpuExecutor {}, 0xFFFF_FFFF_FFFF_FFFFu64)?;
+  return Result<u64, ParseError>::Ok(b.smallest_budget());
+}
+
+// Scan the copy at tmp_path(), of `size` bytes, with `collect` and with `batches`.
+fn scan_copy(files: &Files, size: u64, t: Tally) -> Tally {
+  let mut s = match scan(files, &tmp_path()) {
+    Result<Scan, ParseError>::Ok(s) => {
+      s
+    }
+    Result<Scan, ParseError>::Err(e) => {
+      check_error(&e, size);
+      return refused(t);
+    }
+  };
+  let mut cpu = CpuExecutor {};
+  let whole = collect(&mut s, &mut cpu);
+  let budget = match smallest_budget_of(files) {
+    Result<u64, ParseError>::Ok(b) => {
+      b
+    }
+    Result<u64, ParseError>::Err(e) => {
+      check_error(&e, size);
+      // `batches` plans as `collect` does, so `collect` failed the same way.
+      match &whole {
+        Result<HostBatch, ParseError>::Ok(_w) => {
+          panic("batches refuses a copy that collect reads");
+        }
+        Result<HostBatch, ParseError>::Err(c) => {
+          check(error_kind_code(c.kind) == error_kind_code(e.kind) && c.offset == e.offset,
+            "batches and collect refuse a copy's plan differently");
+        }
+      }
+      return refused(t);
+    }
+  };
+  let d = deliver(files, size, budget, &whole);
+  match &whole {
+    Result<HostBatch, ParseError>::Ok(w) => {
+      check(!d.failed, "batches fails on a copy that collect reads");
+      check(d.rows == w.num_rows, "the batches give another number of rows than collect");
+      return Tally {
+        read: t.read + 1, refused: t.refused
+      };
+    }
+    Result<HostBatch, ParseError>::Err(e) => {
+      check_error(e, size);
+      check(d.failed, "batches reads a copy that collect refuses");
+      return refused(t);
+    }
+  }
+}
+
+// One step of xorshift64.
+fn next_random(x: u64) -> u64 {
+  let a = x ^ (x << 13u64);
+  let b = a ^ (a >> 7u64);
+  return b ^ (b << 17u64);
+}
+
+// Where the footer's metadata starts: the length in the last 8 bytes, before "PAR1".
+fn footer_start(data: &Vec<u8>) -> i32 {
+  let n = data.len();
+  let len = i32::from(data.get(n - 8)) | (i32::from(data.get(n - 7)) << 8) |
+  (i32::from(data.get(n - 6)) << 16) | (i32::from(data.get(n - 5)) << 24);
+  return n - 8 - len;
+}
+
+// Write `data` to the copy and scan it.
+fn try_copy(files: &Files, data: &Vec<u8>, t: Tally) -> Tally {
+  write_whole(files, &tmp_path(), data);
+  return scan_copy(files, data.len() as u64, t);
+}
+
+// Each byte set to 0x00, 0xFF and its complement, one at a time.
+fn every_byte(files: &Files, path: *const i8) -> Tally {
+  let mut data = read_whole(files, path);
+  let mut t = try_copy(files, &data, Tally {
+    read: 0, refused: 0
+  });
+  check(t.read == 1, "a fixture does not read before it is mutated");
+  let mut i: i32 = 0;
+  while i < data.len() {
+    let old = data.get(i);
+    let _a = data.set(i, 0u8);
+    t = try_copy(files, &data, t);
+    let _b = data.set(i, 0xFFu8);
+    t = try_copy(files, &data, t);
+    let _c = data.set(i, 0xFFu8 - old);
+    t = try_copy(files, &data, t);
+    let _d = data.set(i, old);
+    i += 1;
+  }
+  return t;
+}
+
+// `rounds` seeded changes of 1 to 4 bytes, alternately in the pages and in the footer.
+fn random_bytes(files: &Files, path: *const i8, rounds: i32, seed0: u64) -> Tally {
+  let original = read_whole(files, path);
+  let mut t = try_copy(files, &original, Tally {
+    read: 0, refused: 0
+  });
+  check(t.read == 1, "a fixture does not read before it is mutated");
+  let n = original.len();
+  let start = footer_start(&original);
+  check(start > 4 && start < n - 8, "a fixture's footer length is outside the file");
+  let mut seed = seed0;
+  let mut round: i32 = 0;
+  while round < rounds {
+    let mut data = read_whole(files, path);
+    // Pages: bytes 4 .. start. Footer: start .. n - 8, the metadata only.
+    let (from, to) = if round % 2 == 0 {
+      (4, start)
+    } else {
+      (start, n - 8)
+    };
+    seed = next_random(seed);
+    let changes = (seed % 4u64) as i32 + 1;
+    let mut k: i32 = 0;
+    while k < changes {
+      seed = next_random(seed);
+      let at = from + ((seed % ((to - from) as u64)) as i32);
+      let _s = data.set(at, ((seed >> 32u64) & 0xFFu64) as u8);
+      k += 1;
+    }
+    t = try_copy(files, &data, t);
+    round += 1;
+  }
+  return t;
+}
+
+// The fixtures mutated at random.
+const FIXTURES: i32 = 13;
+
+fn path_of(i: i32) -> *const i8 {
+  if i == 0 {
+    return "fixtures/generated/multi_page_groups.parquet";
+  }
+  if i == 1 {
+    return "fixtures/generated/types.parquet";
+  }
+  if i == 2 {
+    return "fixtures/generated/nullable.parquet";
+  }
+  if i == 3 {
+    return "fixtures/generated/dictionary.parquet";
+  }
+  if i == 4 {
+    return "fixtures/generated/dictionary_v1.parquet";
+  }
+  if i == 5 {
+    return "fixtures/generated/types_snappy.parquet";
+  }
+  if i == 6 {
+    return "fixtures/generated/nullable_snappy.parquet";
+  }
+  if i == 7 {
+    return "fixtures/generated/dictionary_snappy.parquet";
+  }
+  if i == 8 {
+    return "fixtures/generated/types_zstd.parquet";
+  }
+  if i == 9 {
+    return "fixtures/generated/nullable_zstd.parquet";
+  }
+  if i == 10 {
+    return "fixtures/generated/dictionary_zstd.parquet";
+  }
+  if i == 11 {
+    return "fixtures/generated/pyarrow_defaults.parquet";
+  }
+  return "fixtures/generated/polars_defaults.parquet";
+}
+
+fn report(path: *const i8, t: Tally) -> void {
+  println!("{}: {} read, {} refused", unsafe { String::from_c_str(path) }, t.read, t.refused);
+}
+
+fn main(root: Root) -> i32 {
+  let files = &root.files;
+  // Small fixtures, byte by byte: no rows, one row, and the edge values.
+  report("empty", every_byte(files, "fixtures/generated/empty.parquet"));
+  report("single", every_byte(files, "fixtures/generated/single.parquet"));
+  report("edges", every_byte(files, "fixtures/generated/edges.parquet"));
+  // The rest (path_of), at random: many pages and row groups, each type, nulls, dictionaries, Snappy and
+  // ZSTD, and the files of pyarrow's and Polars' default settings.
+  let mut seed: u64 = 88172645463325252u64;
+  let mut i: i32 = 0;
+  while i < FIXTURES {
+    seed = next_random(seed);
+    report(path_of(i), random_bytes(files, path_of(i), 400, seed));
+    i += 1;
+  }
+  let _removed = remove_file(files, &tmp_path());
+  println!("mutated_files: ok");
+  return 0;
+}
