@@ -657,6 +657,14 @@ Tracking issue: [#42][42].
 - [#79][79] Add data page V2, including its separate level and compressed-value sections.
 - [#80][80] Extend CPU and Metal execution where supported. Document each engine's limits.
 - [#81][81] Measure performance and generated-code quality for each common decode path.
+- Done: Decode optional columns without per-row validity work when a page has no nulls
+      ([#149][149]). The page walk's count of present values (`present == num_values`) lets the
+      CPU skip reading the levels and `spread`, `place` sets a chunk's validity a byte at a time,
+      a filter skips `drop_nulls`, and the nulls are counted a byte at a time. On 10,000,000 rows,
+      uncompressed (`benchmarks/scan_speed.vx`, `phases`, `full`), an optional PLAIN column went
+      from 90 to 28 ms (16 required) and an optional dictionary one from 117 to 55 (44 required);
+      placing the validity of pyarrow's default 125,000,000-row file from 585 to 91 ms. Seven
+      mutations of the new paths each fail `scripts/test-vx.sh`.
 
 Done when: every newly claimed flat uncompressed feature matches reference values
 and nullability on supported engines. Unsupported combinations return clear errors,
@@ -912,3 +920,4 @@ Tracking issue: [#48][48].
 [137]: https://github.com/minzyfox/vinyl/issues/137
 [143]: https://github.com/minzyfox/vinyl/issues/143
 [147]: https://github.com/minzyfox/vinyl/issues/147
+[149]: https://github.com/minzyfox/vinyl/issues/149
