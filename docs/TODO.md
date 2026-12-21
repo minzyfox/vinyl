@@ -665,6 +665,10 @@ Tracking issue: [#42][42].
       from 90 to 28 ms (16 required) and an optional dictionary one from 117 to 55 (44 required);
       placing the validity of pyarrow's default 125,000,000-row file from 585 to 91 ms. Seven
       mutations of the new paths each fail `scripts/test-vx.sh`.
+- [#153][153] Read each dictionary-encoded page's indexes once on the CPU: the page walk
+      decodes them to check them against the dictionary, and the decode decodes them again.
+- [#155][155] Place the validity of a chunk that has nulls a byte at a time, not a bit at a
+      time from a byte per row.
 
 Done when: every newly claimed flat uncompressed feature matches reference values
 and nullability on supported engines. Unsupported combinations return clear errors,
@@ -683,6 +687,8 @@ Tracking issue: [#43][43].
 - [#85][85] State where decompression executes for each engine. Measure CPU staging and
       GPU data access rather than describing CPU decompression as GPU work.
 - [#86][86] Extend compressed fixtures, corruption tests, corpus coverage, and benchmarks.
+- [#154][154] Make the ZSTD decoder faster: 0.78 to 0.87 GB/s against 1.1 to 2.4 for pyarrow
+      (A5b), and about half of a CPU scan of Polars' default file.
 
 Done when: supported compressed files match references, hostile size declarations
 return errors, and codec placement, memory use, and timings are documented.
@@ -921,3 +927,6 @@ Tracking issue: [#48][48].
 [143]: https://github.com/minzyfox/vinyl/issues/143
 [147]: https://github.com/minzyfox/vinyl/issues/147
 [149]: https://github.com/minzyfox/vinyl/issues/149
+[153]: https://github.com/minzyfox/vinyl/issues/153
+[154]: https://github.com/minzyfox/vinyl/issues/154
+[155]: https://github.com/minzyfox/vinyl/issues/155
