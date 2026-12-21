@@ -6,15 +6,20 @@
 //   lt1    both columns where value < 1.0  (about 1% of the rows)
 //   lt50   both columns where value < 50.0 (about half)
 //
-// Modes: `collect`, the whole scan as one batch, and `batches`, read under a budget of 256 MiB,
-// which also gives the time to the first batch. One scan and one mode per
-// process. It prints the first run, the median of the runs after it, the rows, the checksum
+// Modes: `collect`, the whole scan as one batch; `batches`, read under a budget of 256 MiB,
+// which also gives the time to the first batch; and `phases`, `collect`'s steps timed one by one:
+// opening the file and decoding its footer and metadata (`open`), planning (`plan`), mapping
+// the file and walking the planned pages, which decompresses compressed ones (`walk`), then the
+// driver's run, split as `CpuTimes` splits it: decoding the filter column (`filter_decode`),
+// choosing the rows (`select`), decoding the output columns (`decode`) and placing them in their
+// arrays (`place`). Each is the median of its own times. One scan and one mode per process. It prints the first run, the median of the runs after it, the rows, the checksum
 // (the rows, the sum of `id`, and the wrapping sum of the bits of `value`), and the peak
 // resident memory above what the process held before the first run. The file is mapped, so its
 // pages that were read count as resident.
 //
 //   scripts/vxc -O3 --package vinyl=src --run benchmarks/scan_speed.vx -- /tmp/scan.parquet lt1 collect
 //   scripts/vxc -O3 --package vinyl=src --run benchmarks/scan_speed.vx -- /tmp/scan.parquet lt1 batches
+//   scripts/vxc -O3 --package vinyl=src --run benchmarks/scan_speed.vx -- /tmp/scan.parquet lt1 phases
 import core::ptr;
 import core::iter::traits;
 import core::option;
@@ -28,6 +33,8 @@ import vinyl::scan;
 import vinyl::arrow;
 import vinyl::exec::executor;
 import vinyl::exec::cpu;
+import vinyl::file::input;
+import vinyl::file::work;
 
 extern {
   fn getrusage(who: i32, usage: *mut u8) -> i32;
@@ -195,6 +202,127 @@ fn batches_once(
   return total;
 }
 
+// The times of one run of `phases`, in microseconds.
+struct Phases {
+  open: i64,
+  plan: i64,
+  walk: i64,
+  filter_decode: i64,
+  select: i64,
+  decode: i64,
+  place: i64,
+  total: i64,
+}
+
+// One run of `collect`, one step at a time. The checksum is of the last run.
+fn phases_once(files: &Files, path: &String, which: &String, c: &mut Checksum) -> Phases {
+  let t = Instant::now();
+  let s = scan_of(files, path, which);
+  let open = ms_since(t);
+  let t1 = Instant::now();
+  let p = match s.plan(Engine::Cpu) {
+    Result<ScanPlan, ParseError>::Ok(p) => {
+      p
+    }
+    Result<ScanPlan, ParseError>::Err(_e) => {
+      panic("the scan does not plan");
+    }
+  };
+  let plan = ms_since(t1);
+  let t2 = Instant::now();
+  let m = match s.file.map() {
+    Result<MappedFile, ParseError>::Ok(m) => {
+      m
+    }
+    Result<MappedFile, ParseError>::Err(_e) => {
+      panic("the file does not map");
+    }
+  };
+  let w = match work_list(p, &m) {
+    Result<WorkList, ParseError>::Ok(w) => {
+      w
+    }
+    Result<WorkList, ParseError>::Err(_e) => {
+      panic("the pages do not walk");
+    }
+  };
+  let walk = ms_since(t2);
+  let mut e = TimedCpuExecutor {
+    times: no_times()
+  };
+  let b = match e.run(&w, &m) {
+    Result<HostBatch, ParseError>::Ok(b) => {
+      b
+    }
+    Result<HostBatch, ParseError>::Err(_e) => {
+      panic("the run fails");
+    }
+  };
+  let total = ms_since(t);
+  *c = Checksum {
+    rows: 0i64, id_sum: 0i64, bits: 0u64
+  };
+  add_batch(c, &b);
+  return Phases {
+    open: open,
+    plan: plan,
+    walk: walk,
+    filter_decode: e.times.filter_decode / 1000,
+    select: e.times.select / 1000,
+    decode: e.times.decode / 1000,
+    place: e.times.place / 1000,
+    total: total
+  };
+}
+
+// `us` microseconds as milliseconds with one decimal.
+fn print_ms(name: *const i8, us: i64) -> void {
+  print!(", {} {}.{}", text(name), us / 1000, (us % 1000) / 100);
+}
+
+// Runs `phases` and prints its line.
+fn run_phases(files: &Files, path: &String, which: &String) -> i32 {
+  let base = peak_bytes();
+  let mut c = Checksum {
+    rows: 0i64, id_sum: 0i64, bits: 0u64
+  };
+  let first = phases_once(files, path, which, &mut c);
+  let mut open = Vec<i64>::new();
+  let mut plan = Vec<i64>::new();
+  let mut walk = Vec<i64>::new();
+  let mut filter_decode = Vec<i64>::new();
+  let mut select = Vec<i64>::new();
+  let mut decode = Vec<i64>::new();
+  let mut place = Vec<i64>::new();
+  let mut total = Vec<i64>::new();
+  let mut run: i32 = 0;
+  while run < SCAN_RUNS {
+    let r = phases_once(files, path, which, &mut c);
+    let _a = open.push(r.open);
+    let _b = plan.push(r.plan);
+    let _c = walk.push(r.walk);
+    let _d = filter_decode.push(r.filter_decode);
+    let _e = select.push(r.select);
+    let _f = decode.push(r.decode);
+    let _g = place.push(r.place);
+    let _h = total.push(r.total);
+    run += 1;
+  }
+  let peak = peak_bytes() - base;
+  let m = sorted_median(&mut total);
+  print!("vinyl cpu phases {}: first {}.{} ms, median {}.{} ms of {}", which, first.total / 1000,
+  (first.total % 1000) / 100, m / 1000, (m % 1000) / 100, SCAN_RUNS);
+  print_ms("open", sorted_median(&mut open));
+  print_ms("plan", sorted_median(&mut plan));
+  print_ms("walk", sorted_median(&mut walk));
+  print_ms("filter_decode", sorted_median(&mut filter_decode));
+  print_ms("select", sorted_median(&mut select));
+  print_ms("decode", sorted_median(&mut decode));
+  print_ms("place", sorted_median(&mut place));
+  println!(", rows {}, checksum {} {}, peak +{} MiB", c.rows, c.id_sum, c.bits, peak / 1048576);
+  return 0;
+}
+
 fn main(root: Root, args: Vec<String>) -> i32 {
   if args.len() < 4 {
     panic("give the file, the scan (full, id, lt1, lt50) and the mode (collect, batches)");
@@ -202,6 +330,9 @@ fn main(root: Root, args: Vec<String>) -> i32 {
   let path = args.get_ref(1);
   let which = args.get_ref(2);
   let mode = args.get_ref(3);
+  if mode.eq(&text("phases")) {
+    return run_phases(&root.files, path, which);
+  }
   let budget_mib: u64 = 256u64;
   let budget = budget_mib * 1048576u64;
   let base = peak_bytes();
@@ -220,7 +351,7 @@ fn main(root: Root, args: Vec<String>) -> i32 {
       let _t = times.push(batches_once(&root.files, path, which, budget, &mut c, &mut first, &mut count));
       let _f = firsts.push(first);
     } else {
-      panic("the mode is collect or batches");
+      panic("the mode is collect, batches or phases");
     }
     run += 1;
   }

@@ -20,6 +20,9 @@ sum of `id`, and the wrapping sum of the bits of `value`), and the peak resident
 what the process held before the first run. Run it with
 
     uv run --script benchmarks/scan_baselines.py /tmp/scan.parquet pyarrow lt1
+
+`--versions` prints the readers' versions, and `--layout FILE` the file's row groups and each
+column's codec, encodings and repetition (benchmarks/scan_report.sh prints both).
 """
 import argparse
 import os
@@ -43,7 +46,28 @@ def checksum(ids, values):
     return rows, id_sum, int(bits)
 
 
+def describe(argv):
+    import numpy as np
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    import polars as pl
+    if argv[0] == '--versions':
+        print(f'readers: pyarrow {pa.__version__}, polars {pl.__version__}, numpy {np.__version__}, '
+              f'Python {sys.version.split()[0]}')
+        return
+    meta = pq.ParquetFile(argv[1]).metadata
+    print(f'layout: {meta.num_rows} rows in {meta.num_row_groups} row groups, written by '
+          f'{meta.created_by}')
+    for k in range(meta.num_columns):
+        c = meta.row_group(0).column(k)
+        rep = 'optional' if meta.schema.column(k).max_definition_level else 'required'
+        print(f'  {c.path_in_schema}: {meta.schema.column(k).physical_type}, {rep}, '
+              f'{c.compression}, {"/".join(sorted(set(c.encodings)))}')
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] in ('--versions', '--layout'):
+        return describe(sys.argv[1:])
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('path')
     parser.add_argument('reader', choices=['pyarrow', 'pyarrow1', 'polars', 'polars1'])
