@@ -12,3 +12,6 @@ __pycache__/
 
 # The vinyl program (scripts/build-cli.sh)
 /build/
+
+# Mutated copies that the tests write and remove
+/tests/**/*.tmp

@@ -157,7 +157,10 @@ lane decodes the 8 rows of one byte of the output bitmap, so it still writes onl
 index. `tests/gpu/page_of.vx` checks the page search with empty pages,
 and `tests/gpu/select.vx` the compaction on 42 masks. `tests/gpu/runs_gpu.vx` checks a plan
 narrowed to a run of row groups, and `tests/gpu/batches_gpu.vx` the batches under a sweep of
-budgets, both against the CPU driver. `scripts/test-gpu.sh` runs them on every
+budgets, both against the CPU driver. `tests/gpu/forced_gpu.vx` checks that a forced GPU scan
+refuses each fixture outside its scope with the error of its plan or page walk, `Unsupported` when
+the CPU reads the file, and launches nothing; and that mutated copies of the four fixtures in scope
+give the CPU's rows, or are refused alike. `scripts/test-gpu.sh` runs them on every
 code generator, on Metal (each test predicts its launches, and the log must show exactly that
 many) and with `VX_METAL=0`.
 

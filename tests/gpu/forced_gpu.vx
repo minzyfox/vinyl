@@ -1,0 +1,496 @@
+// Checks that a forced Apple GPU scan reports what it cannot read, and reads what it can as the
+// CPU does, on fixtures and on mutated copies of them (docs/TODO.md, #61).
+//
+// - Refusals: each generated fixture outside the GPU's scope (nulls, dictionaries, Snappy, ZSTD,
+//   pyarrow's and Polars' default files, strings, the unsupported features and the malformed
+//   files) is scanned whole through `GpuExecutor`. `collect` and `batches` fail with the error of
+//   the GPU's plan, or, when that plan is made, of the page walk. When the CPU reads the file, the
+//   GPU's error is `Unsupported`: the GPU never hands the scan to the CPU. `explain` for the GPU
+//   gives the reason as text. No refused scan launches a kernel.
+// - Mutated copies: the GPU's fixtures (single, edges, multi_page_groups, types) are mutated as
+//   in tests/vx/mutated_files.vx (each byte of the small ones three ways, seeded changes of 1 to
+//   4 bytes in the pages and the footer of the large ones), written to tests/gpu/forced_gpu.tmp,
+//   and scanned whole and with `value > 20.0` on both engines. Both read it with the same rows,
+//   values and bits; or the GPU refuses it as `Unsupported` (its plan or page support refuses
+//   what the CPU reads); or both fail with the same kind at the same offset.
+//
+// It needs the machine file, so scripts/test-gpu.sh runs it, on Metal and with VX_METAL=0.
+// It prints the Metal launches it expects, then "forced_gpu: ok".
+import core::panic;
+import core::ptr;
+import core::option;
+import core::result;
+import core::convert;
+import std::fs;
+import std::string;
+import std::vec;
+import vinyl::error;
+import vinyl::file::input;
+import vinyl::scan;
+import vinyl::arrow;
+import vinyl::exec::executor;
+import vinyl::exec::cpu;
+import vinyl::exec::gpu;
+
+const UNSUPPORTED: i32 = 6;
+
+// Stop the program with `what` when `ok` is false, naming the line of the check that failed.
+fn check(ok: bool, what: *const i8, at: Caller) -> void {
+  if !ok {
+    panic(what, at);
+  }
+}
+
+fn text(s: *const i8) -> String {
+  return unsafe { String::from_c_str(s) };
+}
+
+fn tmp_path() -> String {
+  return text("tests/gpu/forced_gpu.tmp");
+}
+
+fn read_whole(files: &Files, path: *const i8) -> Vec<u8> {
+  match open_local(files, &text(path)) {
+    Result<LocalFile, ParseError>::Ok(f) => {
+      let mut file = f;
+      let n = file.size();
+      match file.read_range(0u64, n) {
+        Result<Vec<u8>, ParseError>::Ok(v) => {
+          return v;
+        }
+        Result<Vec<u8>, ParseError>::Err(_e) => {
+          panic(path);
+        }
+      }
+    }
+    Result<LocalFile, ParseError>::Err(_e) => {
+      panic(path);
+    }
+  }
+}
+
+fn write_whole(files: &Files, path: &String, bytes: &Vec<u8>) -> void {
+  let mut out = File::open(files, path, OpenMode::Write()).unwrap();
+  let written = out.write(bytes).unwrap();
+  check(written == bytes.len() as u64, "a mutated copy was not written whole");
+}
+
+// The bits of value `i` of `a`: an INT32 or FLOAT value as 32 bits, a BOOLEAN as 0 or 1.
+fn cell(a: &HostArray, i: i32) -> u64 {
+  match a {
+    HostArray::Int32(x) => {
+      return u64::from(x.values[i] as u32);
+    }
+    HostArray::Int64(x) => {
+      return x.values[i] as u64;
+    }
+    HostArray::Float32(x) => {
+      return u64::from(x.values[i]);
+    }
+    HostArray::Float64(x) => {
+      return x.values[i];
+    }
+    HostArray::Boolean(x) => {
+      return u64::from((x.bits[i / 8] >> ((i % 8) as u8)) & 1u8);
+    }
+  }
+}
+
+fn valid(a: &HostArray, i: i32) -> bool {
+  match a {
+    HostArray::Int32(x) => {
+      return x.validity.is_valid(i);
+    }
+    HostArray::Int64(x) => {
+      return x.validity.is_valid(i);
+    }
+    HostArray::Float32(x) => {
+      return x.validity.is_valid(i);
+    }
+    HostArray::Float64(x) => {
+      return x.validity.is_valid(i);
+    }
+    HostArray::Boolean(x) => {
+      return x.validity.is_valid(i);
+    }
+  }
+}
+
+fn kind_of(a: &HostArray) -> i32 {
+  match a {
+    HostArray::Int32(_x) => {
+      return 0;
+    }
+    HostArray::Int64(_x) => {
+      return 1;
+    }
+    HostArray::Float32(_x) => {
+      return 2;
+    }
+    HostArray::Float64(_x) => {
+      return 3;
+    }
+    HostArray::Boolean(_x) => {
+      return 4;
+    }
+  }
+}
+
+// The rows of `part` are those of `whole` from row `at` on: the same columns, values and nulls.
+fn same_rows(part: &HostBatch, whole: &HostBatch, at: i64) -> bool {
+  if part.num_columns() != whole.num_columns() || at + part.num_rows > whole.num_rows {
+    return false;
+  }
+  let mut k: i32 = 0;
+  while k < part.num_columns() {
+    let p = part.arrays.get_ref(k);
+    let w = whole.arrays.get_ref(k);
+    if !part.names.get_ref(k).eq(whole.names.get_ref(k)) || kind_of(p) != kind_of(w) ||
+    i64::from(p.len()) != part.num_rows {
+      return false;
+    }
+    let mut i: i32 = 0;
+    while i < p.len() {
+      let j = (at as i32) + i;
+      if valid(p, i) != valid(w, j) || cell(p, i) != cell(w, j) {
+        return false;
+      }
+      i += 1;
+    }
+    k += 1;
+  }
+  return true;
+}
+
+// One step of xorshift64.
+fn next_random(x: u64) -> u64 {
+  let a = x ^ (x << 13u64);
+  let b = a ^ (a >> 7u64);
+  return b ^ (b << 17u64);
+}
+
+// Where the footer's metadata starts: the length in the last 8 bytes, before "PAR1".
+fn footer_start(data: &Vec<u8>) -> i32 {
+  let n = data.len();
+  let len = i32::from(data.get(n - 8)) | (i32::from(data.get(n - 7)) << 8) |
+  (i32::from(data.get(n - 6)) << 16) | (i32::from(data.get(n - 5)) << 24);
+  return n - 8 - len;
+}
+
+fn same_text(a: *const i8, b: *const i8) -> bool {
+  let mut i: u64 = 0u64;
+  loop {
+    let x = unsafe { *add(a, i as usize) } as u8;
+    let y = unsafe { *add(b, i as usize) } as u8;
+    if x != y {
+      return false;
+    }
+    if x == 0u8 {
+      return true;
+    }
+    i += 1u64;
+  }
+}
+
+fn starts_with(t: &String, head: &String) -> bool {
+  if t.len() < head.len() {
+    return false;
+  }
+  let mut i: i32 = 0;
+  while i < head.len() {
+    if t.byte(i) != head.byte(i) {
+      return false;
+    }
+    i += 1;
+  }
+  return true;
+}
+
+fn same_error(a: &ParseError, b: &ParseError) -> bool {
+  return error_kind_code(a.kind) == error_kind_code(b.kind) && a.offset == b.offset;
+}
+
+// The first error of the GPU's batches of `s`, which must have one.
+fn first_batch_error(s: &mut Scan) -> ParseError {
+  match batches(s, GpuExecutor {}, 0xFFFF_FFFF_FFFF_FFFFu64) {
+    Result<Batches<GpuExecutor>, ParseError>::Ok(b) => {
+      let mut it = b;
+      loop {
+        match it.next() {
+          Option<Result<DeviceBatch, ParseError>>::Some(r) => {
+            match r {
+              Result<DeviceBatch, ParseError>::Ok(_d) => {}
+              Result<DeviceBatch, ParseError>::Err(e) => {
+                return e;
+              }
+            }
+          }
+          Option<Result<DeviceBatch, ParseError>>::None() => {
+            panic("the GPU's batches read a file that its collect refuses");
+          }
+        }
+      }
+    }
+    Result<Batches<GpuExecutor>, ParseError>::Err(e) => {
+      return e;
+    }
+  }
+}
+
+fn open_or_none(files: &Files, path: &String) -> Option<Scan> {
+  match scan(files, path) {
+    Result<Scan, ParseError>::Ok(s) => {
+      return Option<Scan>::Some(s);
+    }
+    Result<Scan, ParseError>::Err(_e) => {
+      return Option<Scan>::None();
+    }
+  }
+}
+
+// The error of the GPU's `collect` of `s`, which must fail.
+fn gpu_collect_error(s: &mut Scan) -> ParseError {
+  let mut gpu = GpuExecutor {};
+  match collect(s, &mut gpu) {
+    Result<DeviceBatch, ParseError>::Ok(_d) => {
+      panic("the GPU reads a file outside its scope");
+    }
+    Result<DeviceBatch, ParseError>::Err(e) => {
+      return e;
+    }
+  }
+}
+
+// A fixture outside the GPU's scope, scanned whole: the forced GPU refuses it, and launches
+// nothing. A file whose footer or metadata does not read is refused before any engine is chosen:
+// then it returns 1, else 0.
+fn gpu_refuses(files: &Files, p: *const i8) -> i32 {
+  let path = text(p);
+  let mut s = match open_or_none(files, &path) {
+    Option<Scan>::Some(s) => {
+      s
+    }
+    Option<Scan>::None() => {
+      return 1;
+    }
+  };
+  let ge = gpu_collect_error(&mut s);
+  let mut bs = scan(files, &path).unwrap();
+  check(same_error(&first_batch_error(&mut bs), &ge), "the GPU's batches and collect refuse a file differently");
+  let ps = scan(files, &path).unwrap();
+  match ps.plan(Engine::AppleGpu) {
+    Result<ScanPlan, ParseError>::Ok(_p) => {
+      // The plan is made, so the page walk refused it, on both engines alike when it is malformed.
+      let mut cs = scan(files, &path).unwrap();
+      let mut cpu = CpuExecutor {};
+      match collect(&mut cs, &mut cpu) {
+        Result<HostBatch, ParseError>::Ok(_b) => {
+          check(error_kind_code(ge.kind) == UNSUPPORTED, "the GPU fails a file that the CPU reads, not as Unsupported");
+        }
+        Result<HostBatch, ParseError>::Err(ce) => {
+          check(error_kind_code(ge.kind) == UNSUPPORTED || same_error(&ce, &ge),
+            "the GPU's page walk fails a file otherwise than the CPU's");
+        }
+      }
+    }
+    Result<ScanPlan, ParseError>::Err(pe) => {
+      check(same_error(&pe, &ge) && same_text(pe.reason, ge.reason), "the GPU's collect does not fail with its plan's error");
+      if error_kind_code(pe.kind) == UNSUPPORTED {
+        // explain says why, as text.
+        let t = ps.explain(Engine::AppleGpu).unwrap();
+        let mut want = text("engine: apple_gpu\nunsupported: ");
+        want.push_str(&text(pe.reason));
+        check(starts_with(&t, &want),
+          "explain for the GPU does not give the reason it refuses a file");
+      }
+    }
+  }
+  return 0;
+}
+
+fn refusals(files: &Files) -> void {
+  let mut at_footer: i32 = 0;
+  at_footer += gpu_refuses(files, "fixtures/generated/nullable.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/dictionary.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/dictionary_v1.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/types_snappy.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/nullable_snappy.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/dictionary_snappy.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/types_zstd.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/nullable_zstd.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/dictionary_zstd.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/pyarrow_defaults.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/polars_defaults.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/pyarrow_strings.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/polars_strings.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/unsupported/byte_array.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/unsupported/gzip.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/unsupported/mixed.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/unsupported/nested_list.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/unsupported/page_v2.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/malformed/bad_prefix.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/malformed/bad_suffix.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/malformed/oversized_footer.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/malformed/short_magic.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/malformed/truncated_metadata.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/malformed/truncated_page_header.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/malformed/truncated_payload.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/malformed/truncated_trailer.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/malformed/zero_bytes.parquet");
+  at_footer += gpu_refuses(files, "fixtures/generated/malformed/zero_footer_length.parquet");
+  println!("refused fixtures: 28, of which {} at the footer", at_footer);
+}
+
+// What the mutated copies gave, and the Metal launches of the GPU scans that read them.
+struct Tally {
+  both: i32,
+  gpu_refused: i32,
+  failed: i32,
+  launches: i32,
+}
+
+impl Copy for Tally {}
+
+// The copy scanned whole, or with `value > 20.0`.
+fn copy_scan(files: &Files, filtered: bool) -> Option<Scan> {
+  let mut s = match open_or_none(files, &tmp_path()) {
+    Option<Scan>::Some(s) => {
+      s
+    }
+    Option<Scan>::None() => {
+      return Option<Scan>::None();
+    }
+  };
+  if filtered {
+    s.filter(compare(text("value"), CompareOp::Gt, float32_bits(0x41a0_0000u32)));
+  }
+  return Option<Scan>::Some(s);
+}
+
+// One scan of the copy on both engines. The copy opened once, so it opens again.
+fn agree(files: &Files, size: u64, filtered: bool, t: Tally) -> Tally {
+  let mut cs = copy_scan(files, filtered).unwrap();
+  let mut cpu = CpuExecutor {};
+  let c = collect(&mut cs, &mut cpu);
+  let mut gs = copy_scan(files, filtered).unwrap();
+  let mut gpu = GpuExecutor {};
+  match collect(&mut gs, &mut gpu) {
+    Result<DeviceBatch, ParseError>::Ok(d) => {
+      let g = d.to_host();
+      match &c {
+        Result<HostBatch, ParseError>::Ok(b) => {
+          check(g.num_rows == b.num_rows && same_rows(&g, b, 0i64), "the GPU reads a copy otherwise than the CPU");
+          let mut launches = g.num_columns();
+          if filtered {
+            launches += 3;
+          }
+          return Tally {
+            both: t.both + 1, gpu_refused: t.gpu_refused, failed: t.failed, launches: t.launches + launches
+          };
+        }
+        Result<HostBatch, ParseError>::Err(_e) => {
+          panic("the GPU reads a copy that the CPU refuses");
+        }
+      }
+    }
+    Result<DeviceBatch, ParseError>::Err(ge) => {
+      check(ge.offset <= size, "an error offset outside the file");
+      match &c {
+        Result<HostBatch, ParseError>::Ok(_b) => {
+          check(error_kind_code(ge.kind) == UNSUPPORTED, "the GPU fails a copy that the CPU reads, not as Unsupported");
+          return Tally {
+            both: t.both, gpu_refused: t.gpu_refused + 1, failed: t.failed, launches: t.launches
+          };
+        }
+        Result<HostBatch, ParseError>::Err(ce) => {
+          check(error_kind_code(ge.kind) == UNSUPPORTED || same_error(ce, &ge),
+            "the engines fail a copy differently");
+          return Tally {
+            both: t.both, gpu_refused: t.gpu_refused, failed: t.failed + 1, launches: t.launches
+          };
+        }
+      }
+    }
+  }
+}
+
+// Write `data` to the copy and scan it whole and filtered, when it opens.
+fn try_copy(files: &Files, data: &Vec<u8>, t: Tally) -> Tally {
+  write_whole(files, &tmp_path(), data);
+  match open_or_none(files, &tmp_path()) {
+    Option<Scan>::Some(_s) => {}
+    Option<Scan>::None() => {
+      return Tally {
+        both: t.both, gpu_refused: t.gpu_refused, failed: t.failed + 1, launches: t.launches
+      };
+    }
+  }
+  let size = data.len() as u64;
+  let a = agree(files, size, false, t);
+  return agree(files, size, true, a);
+}
+
+fn every_byte(files: &Files, path: *const i8, t0: Tally) -> Tally {
+  let mut data = read_whole(files, path);
+  let mut t = t0;
+  let mut i: i32 = 0;
+  while i < data.len() {
+    let old = data.get(i);
+    let _a = data.set(i, 0u8);
+    t = try_copy(files, &data, t);
+    let _b = data.set(i, 0xFFu8);
+    t = try_copy(files, &data, t);
+    let _c = data.set(i, 0xFFu8 - old);
+    t = try_copy(files, &data, t);
+    let _d = data.set(i, old);
+    i += 1;
+  }
+  return t;
+}
+
+fn random_bytes(files: &Files, path: *const i8, rounds: i32, seed0: u64, t0: Tally) -> Tally {
+  let original = read_whole(files, path);
+  let n = original.len();
+  let start = footer_start(&original);
+  check(start > 4 && start < n - 8, "a fixture's footer length is outside the file");
+  let mut t = t0;
+  let mut seed = seed0;
+  let mut round: i32 = 0;
+  while round < rounds {
+    let mut data = read_whole(files, path);
+    let (from, to) = if round % 2 == 0 {
+      (4, start)
+    } else {
+      (start, n - 8)
+    };
+    seed = next_random(seed);
+    let changes = (seed % 4u64) as i32 + 1;
+    let mut k: i32 = 0;
+    while k < changes {
+      seed = next_random(seed);
+      let at = from + ((seed % ((to - from) as u64)) as i32);
+      let _s = data.set(at, ((seed >> 32u64) & 0xFFu64) as u8);
+      k += 1;
+    }
+    t = try_copy(files, &data, t);
+    round += 1;
+  }
+  return t;
+}
+
+fn main(root: Root) -> i32 {
+  let files = &root.files;
+  refusals(files);
+  let mut t = Tally {
+    both: 0, gpu_refused: 0, failed: 0, launches: 0
+  };
+  t = every_byte(files, "fixtures/generated/single.parquet", t);
+  t = every_byte(files, "fixtures/generated/edges.parquet", t);
+  t = random_bytes(files, "fixtures/generated/multi_page_groups.parquet", 200, 88172645463325252u64, t);
+  t = random_bytes(files, "fixtures/generated/types.parquet", 200, 2463534242u64, t);
+  let _removed = remove_file(files, &tmp_path());
+  println!("mutated scans: {} read alike, {} refused by the GPU only, {} failed on both", t.both, t.gpu_refused, t.failed);
+  println!("launches: {}", t.launches);
+  println!("forced_gpu: ok");
+  return 0;
+}
