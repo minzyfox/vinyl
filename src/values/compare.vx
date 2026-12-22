@@ -129,9 +129,9 @@ ensures writes_only()
 // A value matches when its key lies in `[lo, lo + span]`, unless `invert`. An empty range is the
 // whole range, inverted.
 pub struct KeyRange {
-  lo: u32,
-  span: u32,
-  invert: bool,
+  pub get lo: u32,
+  pub get span: u32,
+  pub get invert: bool,
 }
 
 /// The key of an INT32 value: its bits with the sign flipped.
@@ -227,9 +227,9 @@ pub fn f32_bits_range(op: i32, c: u32) -> KeyRange {
 
 // The 64-bit keys of INT64 and DOUBLE values, as `KeyRange` for 32-bit ones.
 pub struct KeyRange64 {
-  lo: u64,
-  span: u64,
-  invert: bool,
+  pub get lo: u64,
+  pub get span: u64,
+  pub get invert: bool,
 }
 
 /// The key of an INT64 value: its bits with the sign flipped, so keys order as values do.

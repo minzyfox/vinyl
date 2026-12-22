@@ -4,7 +4,8 @@
 //   scripts/vxc --run repros/struct_value_invariant.vx
 //
 // Expected: a compile error at the literal `Reader { len: 4, pos: 9 }`, or at `skip`, which can
-// move `pos` past `len`. Actual: it compiles and prints 19.
+// move `pos` past `len`. Actual before Vx `2812101afda5`: it compiles and prints
+// 19. Since then it is E8019 at the literal, at `skip`'s `return` and before the call to `skip`.
 struct Reader {
   len : u64,
   pos : u64,

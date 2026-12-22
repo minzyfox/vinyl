@@ -33,11 +33,11 @@ pub enum ErrorKind {
 impl Copy for ErrorKind {}
 
 pub struct ParseError {
-  kind: ErrorKind,
-  offset: u64,
-  column: Option<i32>,
-  page: Option<i32>,
-  reason: *const i8,
+  pub get kind: ErrorKind,
+  pub offset: u64,
+  pub column: Option<i32>,
+  pub page: Option<i32>,
+  pub get reason: *const i8,
 }
 
 /// An error of `kind` at file offset `offset`, with no column or page yet.

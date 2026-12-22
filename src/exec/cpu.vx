@@ -51,13 +51,13 @@ pub struct CpuExecutor {}
 // decompression of compressed pages, happens before `run`, in `work_list`.
 pub struct CpuTimes {
   // Step 1: decoding the filter column.
-  filter_decode: i64,
+  pub get filter_decode: i64,
   // Step 1: comparing it and choosing the rows, and gathering it when it is output.
-  select: i64,
+  pub get select: i64,
   // Step 2: decoding the other output columns, every row or only the selected ones.
-  decode: i64,
+  pub get decode: i64,
   // Step 2: placing their values and validity in the output arrays.
-  place: i64,
+  pub get place: i64,
 }
 
 pub fn no_times() -> CpuTimes {
@@ -68,7 +68,7 @@ pub fn no_times() -> CpuTimes {
 
 // `CpuExecutor`, timing the parts of each run into `times`.
 pub struct TimedCpuExecutor {
-  times: CpuTimes,
+  pub times: CpuTimes,
 }
 
 fn nanos_since(t: Instant) -> i64 {
@@ -87,7 +87,7 @@ pub const DECODE_SELECTED: i32 = 2;
 // for benchmarks. `CpuExecutor` is `ForcedCpuExecutor { decode: DECODE_AUTO }`. Its `cost` is
 // `CpuExecutor`'s, which counts what `DECODE_AUTO` holds.
 pub struct ForcedCpuExecutor {
-  decode: i32,
+  pub decode: i32,
 }
 
 // `DECODE_AUTO` decodes only the selected rows of a chunk when at most 1 row in

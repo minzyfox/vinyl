@@ -69,17 +69,17 @@ const ENCODING_ALP: i32 = 10;
 // One element of the flattened schema: a group (with `num_children`) or a leaf column (with
 // `physical_type`). The first element is the root.
 pub struct SchemaElement {
-  name: ByteReader,
-  physical_type: Option<i32>,
-  type_length: Option<i32>,
-  repetition: Option<i32>,
-  num_children: Option<i32>,
-  converted_type: Option<i32>,
+  pub get name: ByteReader,
+  pub get physical_type: Option<i32>,
+  pub get type_length: Option<i32>,
+  pub get repetition: Option<i32>,
+  pub get num_children: Option<i32>,
+  pub get converted_type: Option<i32>,
   // The field id of the `LogicalType` union's one field (1 STRING, 5 DECIMAL, 8 TIMESTAMP and
   // so on), or 0 when the element has no logical type. The union's value is not read.
-  logical_type: i32,
+  pub get logical_type: i32,
   // The file offset of the element, for errors about it.
-  offset: u64,
+  pub get offset: u64,
 }
 
 impl Copy for SchemaElement {}
@@ -89,20 +89,20 @@ const ENCODING_OTHER_BIT: u32 = 0x8000_0000u32;
 
 // `ColumnMetaData`: where a column chunk's pages are and how they are written.
 pub struct ColumnMetaData {
-  physical_type: i32,
+  pub get physical_type: i32,
   // The encodings the chunk uses, as a set: bit `e` for encoding `e` below 31, and
   // `ENCODING_OTHER_BIT` for any other id. Each page names its own encoding as well.
-  encodings: u32,
+  pub get encodings: u32,
   // `path_in_schema`: `path_len` strings, written back to back as in the list. `path_part`
   // reads one. Not copied, like every binary value.
   path: ByteReader,
-  path_len: u32,
-  codec: i32,
-  num_values: i64,
-  total_uncompressed_size: i64,
-  total_compressed_size: i64,
-  data_page_offset: i64,
-  dictionary_page_offset: Option<i64>,
+  pub get path_len: u32,
+  pub get codec: i32,
+  pub get num_values: i64,
+  pub get total_uncompressed_size: i64,
+  pub get total_compressed_size: i64,
+  pub get data_page_offset: i64,
+  pub get dictionary_page_offset: Option<i64>,
 }
 
 impl Copy for ColumnMetaData {}
@@ -134,38 +134,38 @@ fn encoding_bit(e: i32) -> u32 {
 
 // `ColumnChunk`: one column of one row group.
 pub struct ColumnChunk {
-  meta_data: Option<ColumnMetaData>,
+  pub get meta_data: Option<ColumnMetaData>,
   // `file_path` is present: the chunk is stored in another file.
-  has_file_path: bool,
+  pub get has_file_path: bool,
   // `crypto_metadata` or `encrypted_column_metadata` is present: the chunk is encrypted.
-  encrypted: bool,
-  offset: u64,
+  pub get encrypted: bool,
+  pub get offset: u64,
 }
 
 impl Copy for ColumnChunk {}
 
-struct RowGroup {
-  columns: Vec<ColumnChunk>,
-  num_rows: i64,
-  offset: u64,
+pub struct RowGroup {
+  pub get columns: Vec<ColumnChunk>,
+  pub get num_rows: i64,
+  pub get offset: u64,
 }
 
 pub struct FileMetaData {
-  version: i32,
-  schema: Vec<SchemaElement>,
-  num_rows: i64,
-  row_groups: Vec<RowGroup>,
+  pub get version: i32,
+  pub get schema: Vec<SchemaElement>,
+  pub get num_rows: i64,
+  pub get row_groups: Vec<RowGroup>,
   // `encryption_algorithm` is present: some columns are encrypted, and the footer may be
   // followed by a signature.
-  encrypted_columns: bool,
+  pub get encrypted_columns: bool,
 }
 
 // `DataPageHeader`, the header of a V1 data page.
 pub struct DataPageHeader {
-  num_values: i32,
-  encoding: i32,
-  definition_level_encoding: i32,
-  repetition_level_encoding: i32,
+  pub get num_values: i32,
+  pub get encoding: i32,
+  pub get definition_level_encoding: i32,
+  pub get repetition_level_encoding: i32,
 }
 
 impl Copy for DataPageHeader {}
@@ -173,20 +173,20 @@ impl Copy for DataPageHeader {}
 // `DictionaryPageHeader`, the header of a dictionary page: its values and their encoding.
 // `is_sorted` is skipped.
 pub struct DictionaryPageHeader {
-  num_values: i32,
-  encoding: i32,
+  pub get num_values: i32,
+  pub get encoding: i32,
 }
 
 impl Copy for DictionaryPageHeader {}
 
 pub struct PageHeader {
-  page_type: i32,
-  uncompressed_page_size: i32,
-  compressed_page_size: i32,
-  data_page_header: Option<DataPageHeader>,
-  dictionary_page_header: Option<DictionaryPageHeader>,
+  pub get page_type: i32,
+  pub get uncompressed_page_size: i32,
+  pub get compressed_page_size: i32,
+  pub get data_page_header: Option<DataPageHeader>,
+  pub get dictionary_page_header: Option<DictionaryPageHeader>,
   // The bytes the header takes; the page's data follows it.
-  header_len: u64,
+  pub get header_len: u64,
 }
 
 impl Copy for PageHeader {}

@@ -5,7 +5,8 @@
 //   scripts/vxc --run repros/search_loop_invariant.vx
 //
 // Expected: compiles (the invariant holds in linear integer arithmetic) and prints 4.
-// Actual: E8009, "this loop invariant ... may not hold after a pass through the loop body".
+// Actual before Vx `2812101afda5`: E8009, "this loop invariant ... may not hold after a pass
+// through the loop body". Since then it prints 4, with the Vx solver and with z3.
 // A counting loop with `invariant(i >= 0 && i <= n)` is proven, so loops in general are not the
 // problem; this shape is. The real search (src/exec/gpu.vx, page_of) has no contract for this.
 fn page_of(pages : i32, row : i32) -> i32

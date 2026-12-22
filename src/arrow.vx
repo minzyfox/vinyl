@@ -17,8 +17,8 @@ import std::vec;
 // Which values of an array are there. `bits` is a bitmap of the array's length, or empty when
 // `null_count` is 0.
 pub struct Validity {
-  bits: Tensor<u8, [?]>,
-  null_count: i32,
+  pub bits: Tensor<u8, [?]>,
+  pub null_count: i32,
 }
 
 /// The validity of an array with no nulls.
@@ -39,36 +39,36 @@ impl Validity {
 }
 
 pub struct HostInt32Array {
-  values: Tensor<i32, [?]>,
-  len: i32,
-  validity: Validity,
+  pub values: Tensor<i32, [?]>,
+  pub len: i32,
+  pub validity: Validity,
 }
 
 // The bits of each FLOAT value.
 pub struct HostFloat32Array {
-  values: Tensor<u32, [?]>,
-  len: i32,
-  validity: Validity,
+  pub values: Tensor<u32, [?]>,
+  pub len: i32,
+  pub validity: Validity,
 }
 
 pub struct HostInt64Array {
-  values: Tensor<i64, [?]>,
-  len: i32,
-  validity: Validity,
+  pub values: Tensor<i64, [?]>,
+  pub len: i32,
+  pub validity: Validity,
 }
 
 // The bits of each DOUBLE value.
 pub struct HostFloat64Array {
-  values: Tensor<u64, [?]>,
-  len: i32,
-  validity: Validity,
+  pub values: Tensor<u64, [?]>,
+  pub len: i32,
+  pub validity: Validity,
 }
 
 // `len` values in a bitmap of `(len + 7) / 8` bytes.
 pub struct HostBooleanArray {
-  bits: Tensor<u8, [?]>,
-  len: i32,
-  validity: Validity,
+  pub bits: Tensor<u8, [?]>,
+  pub len: i32,
+  pub validity: Validity,
 }
 
 pub enum HostArray {
@@ -82,9 +82,9 @@ pub enum HostArray {
 // The output of a scan in CPU memory: one array for each output column, in output order, all of
 // the same length.
 pub struct HostBatch {
-  names: Vec<String>,
-  arrays: Vec<HostArray>,
-  num_rows: i64,
+  pub names: Vec<String>,
+  pub arrays: Vec<HostArray>,
+  pub num_rows: i64,
 }
 
 /// An array of the values of `v`, copied into a tensor of exactly their number.

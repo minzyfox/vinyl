@@ -61,13 +61,13 @@ pub fn unpacked_at(bytes: &Tensor<u8, [?]>, at: i64, i: i64, width: u32) -> u32 
 
 // One run, as its header declares it.
 pub struct HybridRun {
-  packed: bool,
+  pub get packed: bool,
   // The values the run declares: copies of `value`, or 8 for each group of a bit-packed run.
-  count: i64,
+  pub get count: i64,
   // The value of an RLE run.
-  value: u32,
+  pub get value: u32,
   // The index in `bytes` of a bit-packed run's first byte.
-  at: i64,
+  pub get at: i64,
 }
 
 impl Copy for HybridRun {}

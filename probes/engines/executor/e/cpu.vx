@@ -2,8 +2,8 @@
 import e::core;
 
 pub struct HostColumn {
-  values : Tensor<i32, [?]>,
-  len : i32,
+  pub values : Tensor<i32, [?]>,
+  pub len : i32,
 }
 
 pub struct CpuExecutor {}

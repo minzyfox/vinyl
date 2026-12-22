@@ -45,9 +45,9 @@ pub const MAX_SIZE: u64 = 0x7FFF_FFFFu64;
 // bool field, `kind` is `T_TRUE` or `T_FALSE` and is the value. `offset` is the file offset
 // of the header, for errors about the field.
 pub struct FieldHeader {
-  id: i32,
-  kind: u8,
-  offset: u64,
+  pub id: i32,
+  pub kind: u8,
+  pub offset: u64,
 }
 
 impl Copy for FieldHeader {}
@@ -74,17 +74,17 @@ impl FieldHeader {
 
 // A list or set header: `size` elements of wire type `elem`, each written with no field header.
 pub struct ListHeader {
-  size: u32,
-  elem: u8,
+  pub size: u32,
+  pub elem: u8,
 }
 
 impl Copy for ListHeader {}
 
 // A map header: `size` pairs. `key` and `value` are 0 when `size` is 0.
 pub struct MapHeader {
-  size: u32,
-  key: u8,
-  value: u8,
+  pub size: u32,
+  pub key: u8,
+  pub value: u8,
 }
 
 impl Copy for MapHeader {}

@@ -95,18 +95,18 @@ pub struct PageSpan {
   // The file offset of the first byte of the page's values: the PLAIN values, or the hybrid
   // stream of dictionary indexes after their bit width. A driver that reads a view of part of
   // the file subtracts the view's first file offset.
-  body_offset: u64,
-  byte_len: u64,
+  pub get body_offset: u64,
+  pub get byte_len: u64,
   // The rows of the page: its levels, or its values in a required column.
-  num_values: i32,
+  pub get num_values: i32,
   // The index, in the chunk, of the page's first row.
-  first_value: i32,
+  pub get first_value: i32,
   // The definition levels of an optional column's page: the file offset of the hybrid stream
   // (after its length) and its bytes. 0 bytes in a required column.
-  levels_offset: u64,
-  levels_len: u64,
+  pub get levels_offset: u64,
+  pub get levels_len: u64,
   // The rows that have a value: `num_values` in a required column.
-  present: i32,
+  pub get present: i32,
   // How the values are stored: `ENCODING_PLAIN`, or `ENCODING_RLE_DICTIONARY` for dictionary
   // indexes. A PLAIN_DICTIONARY data page stores them the same way, and is recorded as
   // RLE_DICTIONARY.
@@ -143,12 +143,12 @@ fn starts_with_dictionary(chunk: ByteReader) -> bool {
 /// The pages of a column chunk, checked, and the decompressed bytes of a compressed chunk.
 pub struct ChunkPages {
   // One span for each data page, in order.
-  spans: Vec<PageSpan>,
+  pub get spans: Vec<PageSpan>,
   // True when the chunk's codec is not UNCOMPRESSED. Its pages are then decompressed into
   // `decompressed`, back to back, and the spans' offsets index that buffer (base 0) rather than
   // the file. Errors still report file offsets.
-  compressed: bool,
-  decompressed: Vec<u8>,
+  pub get compressed: bool,
+  pub get decompressed: Vec<u8>,
 }
 
 /// `walk_pages` of a chunk whose codec is UNCOMPRESSED: its spans hold file offsets.
@@ -557,17 +557,17 @@ pub fn walk_pages(
 
 // The values of one column chunk, one for each row, and which rows have one.
 pub struct Decoded {
-  values: ColumnValues,
+  pub get values: ColumnValues,
   // One byte for each row of an optional column: 1 when the row has a value, 0 when it is null.
   // Empty for a required column, whose rows all have one.
-  valid: Vec<u8>,
-  nulls: i32,
+  pub get valid: Vec<u8>,
+  pub get nulls: i32,
   // The chunk's dictionary, of the column's type; empty when the chunk has none.
-  dictionary: ColumnValues,
+  pub get dictionary: ColumnValues,
   // From `decode_indexed`, when a page is dictionary-encoded: one index into `dictionary` for
   // each row, set in the rows of dictionary-encoded pages that have a value, and 0 in every
   // other row. Empty otherwise.
-  indices: Vec<i32>,
+  pub get indices: Vec<i32>,
 }
 
 // Move the `present` values at `out[first ..]` to the rows of `valid[first .. first + n)` that
