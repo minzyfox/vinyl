@@ -20,12 +20,13 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 
 ## Open items
 
-Rechecked at Vx `a41e74d89a85` (2026-12-16, 132 commits after `375390d4b6d8`). F22 is fixed
-(Vx PR [#4478](https://github.com/vx-lang/Vx/pull/4478)), and Vinyl drops its workaround. F14 is
-partly addressed: a `const` is private to its file now, but two private constants of one name
-still clash. The other reproducers report what their entries say. F23 still calls its function in
-the loop, but internal linkage is faster again (see its entry). [Vx#3818](https://github.com/vx-lang/Vx/issues/3818) (F21 (a)) was closed after this
-revision; the other linked Vx issues are still open. F22 was fixed at `a41e74d89a85`, F18 at `92adf25c94fe`, F20 at
+Rechecked at Vx `2812101afda5` (2026-12-21, 97 commits after `a41e74d89a85`). F21 is fixed in
+Vx: a struct's value `invariant` is enforced (Vx PR [#5337](https://github.com/vx-lang/Vx/pull/5337)),
+and the search loop is proven with the Vx solver and with z3. Vinyl does not use either yet, so
+the entry stays open (see its entry). The other reproducers report what their entries say, and
+their linked Vx issues are still open. F23 was not measured again. A field with no level is now
+private to its file (Vx PR [#5388](https://github.com/vx-lang/Vx/pull/5388)), so each field that
+another file uses got `pub get` or `pub`. F22 was fixed at `a41e74d89a85`, F18 at `92adf25c94fe`, F20 at
 `311a9f4d3459`, F16 at `ea0d9e8ca321`, F9 and F10 at `06d0dc17338b`, F13 at `c764af261852`, F5
 at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 
@@ -38,7 +39,7 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 | F14: Private constants | Partly addressed: a `const` with no level is private to its file, and `pub const` and `pkg const` parse. Two files still cannot each have a private constant of one name (E6012), though two private structs of one name are fine. [Vx#5404](https://github.com/vx-lang/Vx/issues/5404). Tracked in [#121](https://github.com/minzyfox/vinyl/issues/121). |
 | F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). [Vx#4264](https://github.com/vx-lang/Vx/issues/4264). Tracked in [#122](https://github.com/minzyfox/vinyl/issues/122). |
 | F19: A kernel write at an index read from a tensor | A write in a loop of blocks at an index read from a tensor is E6032, even when the host made the indices disjoint. So no threadgroup per page and no scatter: each lane writes at `g * n + l` and finds its work by a search (ENGINES.md, R9). [Vx#3450](https://github.com/vx-lang/Vx/issues/3450). Tracked in [#123](https://github.com/minzyfox/vinyl/issues/123). |
-| F21: Contracts: struct invariants and a search loop | A struct's value `invariant` is accepted but not enforced at the pinned revision; [Vx#3818](https://github.com/vx-lang/Vx/issues/3818) was closed by Vx PR [#5337](https://github.com/vx-lang/Vx/pull/5337), merged after it. The prover does not prove the bounds invariant of a binary-search-shaped loop, even with a step of 1. The same with the Vx solver, now the default, and with z3. Vinyl puts no contract on either (ENGINES.md, R10). Tracked in [#124](https://github.com/minzyfox/vinyl/issues/124). |
+| F21: Contracts: struct invariants and a search loop | Fixed in Vx at the pinned revision: a struct's value `invariant` is enforced (E8019 at a literal, a `return` or a call; Vx PR [#5337](https://github.com/vx-lang/Vx/pull/5337)), and the bounds invariant of the binary search is proven with the Vx solver and with z3, also with the real midpoint. Vinyl has no contract on `page_of` yet: its callers, eight kernels, cannot show `pages >= 1`, and without that the invariant is not proven (see the entry). Tracked in [#124](https://github.com/minzyfox/vinyl/issues/124). |
 | F23: A `pub` function of an executable keeps external linkage | Every function but `main` is `hidden`, so LLVM does not inline a large one with several callers, and keeps a copy of each one it inlined everywhere. At `06d0dc17338b`, `f32_bits_matches` in the CPU filter's loop cost 1.6 times what it costs with internal linkage, which matched Rust. At `ea0d9e8ca321` and `311a9f4d3459` internal linkage no longer inlines it, and is the slower of the two (399 ms against 303 at `311a9f4d3459`); not traced. At `a41e74d89a85` internal linkage is faster again: 213 ms against 302, and 47 against 131 for the `flat` way. The CPU driver no longer calls it there. [Vx#4571](https://github.com/vx-lang/Vx/issues/4571). Tracked in [#126](https://github.com/minzyfox/vinyl/issues/126). |
 | F24: An `if` as the extent of a generic tensor | In a function generic over a tensor's element type, an `if` expression as the extent fails MLIR verification on the AST code generator; the flat code generator builds it. Worked around with the extent in a `let` first (`room` in src/exec/cpu.vx). [Vx#4963](https://github.com/vx-lang/Vx/issues/4963). Tracked in [#129](https://github.com/minzyfox/vinyl/issues/129). |
 | F25: A reference to a field of a `Vec` element | `&v.get_ref(i).a` cannot be returned (E4005, "points into this function's stack frame"), though `v.get_ref(i)` can. Worked around in `WorkList` (src/file/work.vx), which keeps each chunk's decompressed bytes in a vector of its own. [Vx#5405](https://github.com/vx-lang/Vx/issues/5405). Tracked in [#140](https://github.com/minzyfox/vinyl/issues/140). |
@@ -369,6 +370,16 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   to the tensor's length, so the unchecked writes would not be proven in bounds anyway.
 - **Workaround:** no contract where it cannot be proven; the GPU's `page_of` is tested directly
   (`tests/gpu/page_of.vx`) instead.
+- **Rechecked at `2812101afda5`:** fixed in Vx. (a) is now three E8019 errors: "the compiler
+  cannot prove the invariant `pos <= len` of `Reader`" at the literal, at the `return` of `skip`
+  and before the call to `skip`. (b) prints `4` with the Vx solver and with `VX_SOLVER=z3`, and so
+  does the real midpoint `lo + (hi - lo + 1) / 2`; a false invariant (`hi < pages - 5`) is still
+  E8008, so the loop is checked. In `page_of` (src/exec/gpu.vx) the contract `requires pages >= 1`,
+  `ensures return >= 0 && return < pages` with that invariant is proven, but each of the eight
+  kernels that call it gets E8006: none of them knows `pages >= 1`. Without the `requires`, the
+  invariant `lo >= 0 && (pages < 1 || (lo <= hi && hi < pages))` is E8009, because nothing bounds
+  `hi - lo + 1` when `pages < 1`. The entry closes when Vinyl carries `pages >= 1` from the work
+  list to the kernels and gives `page_of` its contract.
 
 ### F23. A `pub` function of an executable keeps external linkage, which blocks inlining
 

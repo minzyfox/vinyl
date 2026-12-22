@@ -24,8 +24,8 @@ const FRAMING_BYTES: u64 = 12;
 
 // Where the metadata lies in the file. `offset + len + 8 == size`.
 pub struct MetadataRange {
-  offset: u64,
-  len: u64,
+  pub get offset: u64,
+  pub get len: u64,
 }
 
 impl Copy for MetadataRange {}
@@ -78,8 +78,8 @@ pub fn metadata_range(
 
 // The metadata bytes of a file, and where they lie in it.
 pub struct Footer {
-  metadata: Vec<u8>,
-  offset: u64,
+  pub get metadata: Vec<u8>,
+  pub get offset: u64,
 }
 
 impl Footer {

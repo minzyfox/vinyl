@@ -27,8 +27,8 @@ const SELECT_BLOCK: i32 = 256;
 // The selected rows: `rows[0 .. count]`, ascending. `rows` keeps one unused entry when `count` is
 // 0, as a tensor of no elements is not made.
 pub struct Selection {
-  rows: Tensor<i32, [?], Memory::HBM>,
-  count: i32,
+  pub get rows: Tensor<i32, [?], Memory::HBM>,
+  pub get count: i32,
 }
 
 /// The block of selected row `k`: the last of the `blocks` blocks whose offset is at most `k`. An

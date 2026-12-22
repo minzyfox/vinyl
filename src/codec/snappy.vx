@@ -61,8 +61,8 @@ fn le_at(block: &ByteReader, i: u64, n: u64) -> u64 {
 
 /// The uncompressed length that a Snappy block declares, and the bytes of its varint.
 pub struct SnappyLength {
-  length: u64,
-  header: u64,
+  pub get length: u64,
+  pub get header: u64,
 }
 
 /// Read the varint at the start of `block`.

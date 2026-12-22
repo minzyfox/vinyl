@@ -110,15 +110,15 @@ pub fn compare(column: String, op: CompareOp, value: Constant) -> Comparison {
 }
 
 // One column of the file's schema.
-struct SchemaColumn {
-  name: String,
+pub struct SchemaColumn {
+  pub get name: String,
   // The Parquet physical type and repetition, with the values of parquet.thrift.
-  physical_type: i32,
-  repetition: i32,
+  pub get physical_type: i32,
+  pub get repetition: i32,
 }
 
 pub struct Schema {
-  columns: Vec<SchemaColumn>,
+  pub get columns: Vec<SchemaColumn>,
 }
 
 // Why the plan decodes a column.
@@ -133,75 +133,75 @@ pub enum ColumnRole {
 
 impl Copy for ColumnRole {}
 
-struct PlannedColumn {
-  name: String,
+pub struct PlannedColumn {
+  pub get name: String,
   // The column's position among the file's columns, and in each row group's chunks.
-  column: i32,
-  physical_type: i32,
+  pub get column: i32,
+  pub get physical_type: i32,
   // True for an optional column, whose rows may be null (maximum definition level 1).
-  nullable: bool,
+  pub get nullable: bool,
   // True when the metadata of a chunk of the column lists a dictionary page or a dictionary
   // encoding (alpha step A4). Its pages may still switch to PLAIN, chunk by chunk and page by page.
-  dictionary: bool,
+  pub get dictionary: bool,
   // The codec of the column's compressed chunks (alpha step A5), or `CODEC_UNCOMPRESSED` when
   // no chunk is compressed. Each chunk has its own codec, in `ChunkRange::codec`.
-  codec: i32,
-  role: ColumnRole,
+  pub get codec: i32,
+  pub get role: ColumnRole,
 }
 
 // The filter, resolved. `column` is an index into `ScanPlan::columns`.
 pub struct Predicate {
-  column: i32,
-  op: CompareOp,
-  value: Constant,
+  pub get column: i32,
+  pub get op: CompareOp,
+  pub get value: Constant,
 }
 
 impl Copy for Predicate {}
 
 // The bytes of one column chunk: its pages, from the first page header on, which is the
 // dictionary page's when the chunk has one.
-struct ChunkRange {
-  offset: u64,
-  len: u64,
-  num_values: i64,
+pub struct ChunkRange {
+  pub get offset: u64,
+  pub get len: u64,
+  pub get num_values: i64,
   // How the chunk's pages are compressed, a `CODEC_` value that `check_column` admitted, and its
   // total_uncompressed_size: the page walk refuses a compressed chunk whose pages decompress to
   // more, so it bounds the chunk's decompressed bytes.
-  codec: i32,
-  uncompressed: u64,
+  pub get codec: i32,
+  pub get uncompressed: u64,
 }
 
 impl Copy for ChunkRange {}
 
 // One row group to read: rows `first_row .. first_row + num_rows` of the file.
-struct PlannedRowGroup {
-  row_group: i32,
-  first_row: i64,
-  num_rows: i64,
+pub struct PlannedRowGroup {
+  pub get row_group: i32,
+  pub get first_row: i64,
+  pub get num_rows: i64,
   // One range for each column of `ScanPlan::columns`, in the same order.
-  chunks: Vec<ChunkRange>,
+  pub get chunks: Vec<ChunkRange>,
 }
 
 pub struct ScanPlan {
   engine: Engine,
   // The columns to decode, in decode order: the filter column first.
-  columns: Vec<PlannedColumn>,
+  pub get columns: Vec<PlannedColumn>,
   // The output columns in the order the caller selected them, as indices into `columns`.
-  output: Vec<i32>,
-  predicate: Option<Predicate>,
-  row_groups: Vec<PlannedRowGroup>,
-  num_rows: i64,
+  pub get output: Vec<i32>,
+  pub get predicate: Option<Predicate>,
+  pub get row_groups: Vec<PlannedRowGroup>,
+  pub get num_rows: i64,
   // The bytes of every planned column chunk.
-  read_bytes: u64,
+  pub get read_bytes: u64,
 }
 
 // A scan of one local file. It owns the file and the footer. `meta` borrows the footer's bytes.
 // `core::iter` also declares a `Scan`. A file that imports `vinyl::scan` sees this one, because a
 // direct import wins (docs/FRICTION.md, F15). A file that also imports `core::iter` cannot use it.
 pub struct Scan {
-  file: LocalFile,
-  footer: Footer,
-  meta: FileMetaData,
+  pub file: LocalFile,
+  pub get footer: Footer,
+  pub get meta: FileMetaData,
   // False until `select` is called: then every column is output, in file order.
   selected: bool,
   names: Vec<String>,

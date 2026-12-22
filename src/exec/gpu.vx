@@ -23,8 +23,8 @@
 //
 // Nothing in a kernel checks a tensor index, so the kernels rely on the work list: every span
 // lies inside the file and holds exactly its values, and the pages of a column hold exactly the
-// file's rows, in order (src/file/work.vx, src/file/pages.vx). The search has no contract: the prover
-// cannot prove a binary search's bounds (docs/FRICTION.md, F21). tests/gpu/page_of.vx checks it on
+// file's rows, in order (src/file/work.vx, src/file/pages.vx). The search has no contract yet: it
+// needs `pages >= 1`, which the kernels that call it cannot show (docs/FRICTION.md, F21). tests/gpu/page_of.vx checks it on
 // tables with empty pages first, inside and last, on Metal and on the CPU copy of the kernels.
 //
 // Device arrays live here, one holder per memory kind, because a struct cannot be generic over

@@ -48,11 +48,11 @@ pub struct Options {
   has_select: bool,
   filter: String,
   has_filter: bool,
-  engine: Engine,
+  pub get engine: Engine,
   // -1 prints every row.
   limit: i64,
   // 0 reads the scan with `collect`.
-  budget: u64,
+  pub get budget: u64,
 }
 
 fn text(s: *const i8) -> String {
