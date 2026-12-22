@@ -34,6 +34,35 @@ Found by web search on 2026-11-30; only cuDF has been read at the source.
   decompression runs. The next reference to study.
 - None found for Vulkan, WebGPU or Intel SYCL/oneAPI.
 
+## Papers
+
+Read in full, not at the source. Each names the TODO items it informs; come back to it when the
+item starts.
+
+- **GPU-Accelerated Parquet Compaction and Index Construction for High-Cardinality Time-Series
+  Databases** (Xu, Wang, Wang, Liu, Nankai University; CIKM '26, pp. 5510–5520,
+  [doi:10.1145/3799682.3840797](https://doi.org/10.1145/3799682.3840797); code
+  [Ke-Wng/GPU-Parquet](https://github.com/Ke-Wng/GPU-Parquet)). CPU+GPU (CUDA, A6000)
+  compaction for GreptimeDB's Parquet LSM-tree. cuDF does all Parquet I/O. Up to 49.6× over
+  GreptimeDB's CPU compaction, 2× over cuDF; tag-index build 3.8–5.2×. What carries over:
+  - Writing ([#111](https://github.com/minzyfox/vinyl/issues/111)): once the sorting is
+    fast, Parquet I/O takes most of the time, writing 52–70% and reading 22–24% (Fig. 7). The
+    paper calls that out of scope; for Vinyl it is the work.
+  - Engine selection ([#96](https://github.com/minzyfox/vinyl/issues/96)): a cost model per
+    segment, a formula for each of CPU and GPU, fed with metadata (row count, distinct keys,
+    key length). Warm-up assigns segments round-robin, then the model's numbers are updated
+    from measured times (moving average, α ≈ 0.33). Error is 30–70% at first and under 10%
+    only after about 15 rounds. Running CPU and GPU together beat "always GPU" by only 1.14× on
+    average, and lost in 2 of 20 rounds (0.69×).
+  - Pruning ([#92](https://github.com/minzyfox/vinyl/issues/92)): each row group's min/max
+    key splits row groups into those whose key ranges overlap others and those that don't.
+    That is the same metadata pruning reads.
+  - Already in Vinyl: decode the key columns first and fetch the other columns by row position
+    afterwards (`decode_rows`, #93), and work on dictionary codes instead of values (#72). The
+    paper sorts strings as codes, 56–67× faster than sorting the strings (Fig. 4). Its
+    dictionary spans several files, which matters only with multi-file datasets (#103).
+  - Not for Vinyl: the Puffin inverted index (FST plus Roaring bitmaps).
+
 Each file follows the same outline, so libraries can be compared section by section:
 
 1. What the library is, and the revision the notes describe.

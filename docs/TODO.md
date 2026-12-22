@@ -761,7 +761,9 @@ Basic projection and comparison filtering already ship in milestone 1.
       building them: file order, the memory budget, no buffer reused while the GPU reads it,
       and every batch before a failing page, then the error, never a successful end.
 - [#96][96] Add automatic execution selection only after measurements justify decisions.
-      Explain engine choices and fallback reasons. Keep forced modes available.
+      Explain engine choices and fallback reasons. Keep forced modes available. Prior work: the
+      CIKM '26 compaction paper's cost model, which learns from measured times
+      ([references](references/README.md#papers)).
 - [#97][97] Consider Bloom filters. Add other GPU backends only with hardware validation.
 
 Done when: pruning and scheduling preserve results, memory stays within the
@@ -839,7 +841,10 @@ and acceptance conditions before assigning them to a milestone.
 
 - [#111][111] Add Parquet writing after the read milestones. Define its scope (types, encodings,
       codecs, row-group and page sizing, statistics) and check its files against the
-      reader, pyarrow, and the parquet-testing corpus.
+      reader, pyarrow, and the parquet-testing corpus. Then revisit the CIKM '26 GPU Parquet
+      compaction paper ([doi:10.1145/3799682.3840797](https://doi.org/10.1145/3799682.3840797),
+      [references](references/README.md#papers)): with fast sorting, Parquet writing is its
+      bottleneck.
 - Done: Apply the vx-idioms skill ([minzyfox/vx-skills](https://github.com/minzyfox/vx-skills),
       kept in `.claude/skills/vx-idioms/`) to Vinyl's Vx code. ([#135][135].) The CLI prints
       only with the `&Stdout` or `&Stderr` that `main` lends it. `src/zeroed.vx` makes vectors of
