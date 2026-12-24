@@ -749,7 +749,8 @@ fn place<T: Copy>(
 }
 
 // `place` for BOOLEAN values, one byte each in `v`, into a bitmap of `len` values whose bits from
-// row `at` on are still 0.
+// row `at` on are still 0: a bit at a time up to a byte boundary and after the last whole byte,
+// and eight rows to a byte between them.
 fn place_bits(
   out: &mut Tensor<u8, [?]>,
   len: i32,
@@ -766,19 +767,46 @@ fn place_bits(
   if rows > len - at {
     panic("place: more rows than the tensor holds");
   }
+  let end = at + rows;
   let mut o = at;
   let mut k: i32 = 0;
-  while k < rows {
-    let b = if all {
-      v.get(k)
-    } else {
-      v.get(sel.get(k))
-    };
-    out[o / 8] = out[o / 8] | ((b & 1u8) << ((o % 8) as u8));
+  while o < end && o % 8 != 0 {
+    out[o / 8] = out[o / 8] | ((bit_at(v, sel, all, k)) << ((o % 8) as u8));
     o += 1;
     k += 1;
   }
-  return o;
+  if all {
+    while o + 8 <= end {
+      out[o / 8] = (v.get(k) & 1u8) | ((v.get(k + 1) & 1u8) << 1u8) | ((v.get(k + 2) & 1u8) << 2u8) |
+        ((v.get(k + 3) & 1u8) << 3u8) | ((v.get(k + 4) & 1u8) << 4u8) | ((v.get(k + 5) & 1u8) << 5u8) |
+        ((v.get(k + 6) & 1u8) << 6u8) | ((v.get(k + 7) & 1u8) << 7u8);
+      o += 8;
+      k += 8;
+    }
+  } else {
+    while o + 8 <= end {
+      out[o / 8] = (v.get(sel.get(k)) & 1u8) | ((v.get(sel.get(k + 1)) & 1u8) << 1u8) |
+        ((v.get(sel.get(k + 2)) & 1u8) << 2u8) | ((v.get(sel.get(k + 3)) & 1u8) << 3u8) |
+        ((v.get(sel.get(k + 4)) & 1u8) << 4u8) | ((v.get(sel.get(k + 5)) & 1u8) << 5u8) |
+        ((v.get(sel.get(k + 6)) & 1u8) << 6u8) | ((v.get(sel.get(k + 7)) & 1u8) << 7u8);
+      o += 8;
+      k += 8;
+    }
+  }
+  while o < end {
+    out[o / 8] = out[o / 8] | ((bit_at(v, sel, all, k)) << ((o % 8) as u8));
+    o += 1;
+    k += 1;
+  }
+  return end;
+}
+
+// Bit 0 of the `k`th row that `place_bits` places: `v[k]`, or `v[sel[k]]` unless `all`.
+fn bit_at(v: &Vec<u8>, sel: &Vec<i32>, all: bool, k: i32) -> u8 {
+  if all {
+    return v.get(k) & 1u8;
+  }
+  return v.get(sel.get(k)) & 1u8;
 }
 
 // Set the `rows` bits of a bitmap of `len` values from row `at` on, which are still 0: whole
@@ -821,18 +849,12 @@ fn room<T: Copy>(want: bool, n: i32) -> Tensor<T, [?]> {
 fn count_nulls(bits: &Tensor<u8, [?]>, len: i32) -> i32 {
   let mut nulls: i32 = 0;
   let mut i: i32 = 0;
-  // Whole bytes: one with every bit set holds no null.
+  // Whole bytes: the zero bits of each, counted in pairs, then nibbles, then the byte.
   while i + 8 <= len {
-    let b = bits[i / 8];
-    if b != 0xFFu8 {
-      let mut k: u8 = 0u8;
-      while k < 8u8 {
-        if ((b >> k) & 1u8) == 0u8 {
-          nulls += 1;
-        }
-        k += 1u8;
-      }
-    }
+    let z = bits[i / 8] ^ 0xFFu8;
+    let pairs = z - ((z >> 1u8) & 0x55u8);
+    let nibbles = (pairs & 0x33u8) + ((pairs >> 2u8) & 0x33u8);
+    nulls += ((nibbles + (nibbles >> 4u8)) & 0x0Fu8) as i32;
     i += 8;
   }
   while i < len {
