@@ -685,6 +685,12 @@ Tracking issue: [#42][42].
       mutations of the new paths each fail `scripts/test-vx.sh`.
 - [#153][153] Read each dictionary-encoded page's indexes once on the CPU: the page walk
       decodes them to check them against the dictionary, and the decode decodes them again.
+      Both reads are now faster: a bit-packed index is read as one 8-byte word, a run's largest
+      index is checked once after it, and the walk reads no index when the dictionary has an
+      entry for every value of the bit width. On 10,000,000 required rows, uncompressed, two
+      dictionary columns (`phases`, `full`), the walk went from 31 to 17 ms and the decode from
+      52 to 39 (87 to 60 in all); with 1,024-entry dictionaries the walk takes 5 ms (48 in all).
+      Left: the second read.
 - [#155][155] Place the validity of a chunk that has nulls a byte at a time, not a bit at a
       time from a byte per row.
 - [#159][159] Prove with Z3 that the float bit comparisons (`f32_bits_cmp`, `f64_bits_cmp`,

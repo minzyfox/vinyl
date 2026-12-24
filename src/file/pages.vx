@@ -18,7 +18,8 @@
 // them, and decodes no value: every page lies inside the chunk, each page holds exactly as many
 // bytes as its levels and values need, and the pages hold exactly the chunk's rows. To know how
 // many values an optional column's page holds, the walk reads its levels once and counts them,
-// and it reads every dictionary index once to check it against the dictionary. An error inside the
+// and it reads every dictionary index once to check it against the dictionary, unless the
+// dictionary has an entry for every value of the indexes' bit width. An error inside the
 // page walk names the column and the page. `decode_spans` then reads each value with the
 // element functions of src/values/plain.vx (layer 2), which every engine shares. `decode_chunk` does
 // both, for one chunk; the drivers walk the pages once, in the work list (src/file/work.vx).
