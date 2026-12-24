@@ -691,8 +691,14 @@ Tracking issue: [#42][42].
       dictionary columns (`phases`, `full`), the walk went from 31 to 17 ms and the decode from
       52 to 39 (87 to 60 in all); with 1,024-entry dictionaries the walk takes 5 ms (48 in all).
       Left: the second read.
-- [#155][155] Place the validity of a chunk that has nulls a byte at a time, not a bit at a
-      time from a byte per row.
+- Done: Place the validity of a chunk that has nulls a byte at a time, not a bit at a time
+      from a byte per row ([#155][155]). `place_bits` packs eight rows into each whole byte (and
+      BOOLEAN values with it), `count_nulls` counts a byte's zero bits without a loop, `spread`
+      moves values with no branch on each row's validity, and `read_levels` reads a bit-packed
+      level as a word and checks a run's largest level once, as `read_indices` does. On
+      10,000,000 rows, uncompressed, two optional PLAIN columns with random nulls (`phases`,
+      `full`): 98 to 60 ms at 1% null, 144 to 85 at 10%, 180 to 79 at 50% and 120 to 73 at 90%;
+      placing went from 40 to 7 ms at every fraction, and at 50% the decode from 106 to 50.
 - [#159][159] Prove with Z3 that the float bit comparisons (`f32_bits_cmp`, `f64_bits_cmp`,
       `f32_bits_range`) agree with IEEE 754 for every pair of inputs: NaN, ±0, subnormals.
 

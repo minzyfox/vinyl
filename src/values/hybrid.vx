@@ -205,7 +205,8 @@ impl HybridStream {
 /// Read `n` levels, each at most `max` (1 to 255), from the stream `bytes[at .. at + len)`, and
 /// count the levels equal to `max`: the values present. When `write`, `out[o + i]` becomes 1 for
 /// each level `i` equal to `max` and 0 for the others; `out` holds at least `o + n` bytes. A
-/// level above `max` is `Malformed`.
+/// level above `max` is `Malformed`; `out` may then hold the levels of the bit-packed run that
+/// holds it.
 pub fn read_levels(
   bytes: &Tensor<u8, [?]>,
   base: u64,
@@ -249,26 +250,37 @@ pub fn read_levels(
         }
       }
     } else {
+      // As in `read_indices`: a word for each level, and the largest level checked after the run.
+      // With a maximum of 1, the most common, a level of 1 bit is never above it.
+      let w = s.width as i64;
+      let mask = (1u64 << (s.width as u64)) - 1u64;
+      let mut largest: u32 = 0u32;
       let mut i: i64 = 0i64;
       while i < take {
-        let v = unpacked_at(bytes, run.at, i, s.width);
-        if v > max {
-          return Result<i64, ParseError>::Err(parse_error(ErrorKind::Malformed,
-            base + ((run.at + (i * (s.width as i64)) / 8i64) as u64),
-            "a definition level is above its column's maximum"));
-        }
+        let v = window_at(bytes, run.at, i, w, mask, s.end);
+        largest = if v > largest {
+          v
+        } else {
+          largest
+        };
         let bit: u8 = if v == max {
           1u8
         } else {
           0u8
         };
-        if bit == 1u8 {
-          present += 1i64;
-        }
+        present += bit as i64;
         if write {
           out[o + ((done + i) as i32)] = bit;
         }
         i += 1i64;
+      }
+      if largest > max {
+        let mut j: i64 = 0i64;
+        while window_at(bytes, run.at, j, w, mask, s.end) <= max {
+          j += 1i64;
+        }
+        return Result<i64, ParseError>::Err(parse_error(ErrorKind::Malformed,
+          base + ((run.at + (j * w) / 8i64) as u64), "a definition level is above its column's maximum"));
       }
     }
     done += take;
