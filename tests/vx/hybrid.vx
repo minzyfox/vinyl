@@ -489,6 +489,53 @@ fn indices_round_trip(rng: &mut Rng) -> void {
   }
 }
 
+// `read_indices` of one bit-packed run of 32 indexes of 3 bits, all 1 but `bad` at `at`, with a
+// dictionary of 5 entries, refuses the stream at the file offset of the byte that index `at`
+// starts in, whether it writes the indexes or only checks them. The stream starts at byte 0.
+fn refused_index(at: i32, bad: u32, what: *const i8) -> void {
+  let mut vals = Vec<u32>::new();
+  let mut i: i32 = 0;
+  while i < 32 {
+    let _pushed = vals.push(if i == at {
+      bad
+    } else if i == 3 {
+      4u32
+    } else {
+      1u32
+    });
+    i += 1;
+  }
+  let mut v = Vec<u8>::new();
+  push_packed(&mut v, 3u32, &vals, 0, 4);
+  let b = unsafe {
+    tensor_view_1d(v.as_mut_ptr() as *const u8, i64::from(v.len()))
+  };
+  let want = BASE + 1u64 + ((at as u64) * 3u64) / 8u64;
+  let mut out = Vec<i32>::new();
+  i = 0;
+  while i < 32 {
+    let _pushed = out.push(0);
+    i += 1;
+  }
+  let mut write = 0;
+  while write < 2 {
+    match read_indices(&b, BASE, 0i64, i64::from(v.len()), 32i64, 3u32, 5i64, write == 1, &mut out, 0) {
+      Result<i64, ParseError>::Ok(_n) => {
+        panic(what);
+      }
+      Result<i64, ParseError>::Err(e) => {
+        let wrong = error_kind_code(e.kind) != MALFORMED || e.offset != want;
+        if wrong {
+          println!("{}: kind {} at {}, want {}", unsafe { String::from_c_str(what) }, error_kind_code(e.kind), e.offset,
+            want);
+        }
+        check(!wrong, what);
+      }
+    }
+    write += 1;
+  }
+}
+
 // `pick_indices` at random ranks, ascending with -1s (nulls) among them, gives the values that
 // `decode_values` gives at those ranks, at every width.
 fn picks_round_trip(rng: &mut Rng) -> void {
@@ -562,6 +609,11 @@ fn main() -> i32 {
   indices_round_trip(&mut rng);
   picks_round_trip(&mut rng);
   refusals();
+  // The first index past the dictionary, read as an 8-byte word (byte 3 of 12), then as the
+  // last bytes of the stream (byte 9), after an index of 4, its last entry.
+  refused_index(10, 5u32, "an index past its dictionary in a word");
+  refused_index(25, 7u32, "an index past its dictionary near the stream's end");
+  refused_index(5, 6u32, "an index past its dictionary across two bytes");
   println!("hybrid: ok");
   return 0;
 }
