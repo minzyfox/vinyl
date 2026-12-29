@@ -46,7 +46,7 @@ fn main() -> i32 {
   }
   let _end = v.push(0xDDu8);
   let bytes = unsafe {
-    tensor_view_1d(v.as_mut_ptr() as *const u8, v.len() as i64)
+    tensor_view_1d(v.as_ptr(), v.len() as i64)
   };
 
   let mut i: i32 = 0;

@@ -71,7 +71,7 @@ fn main(root : Root) -> i32 {
   };
   let base = mapping.as_ptr();
   // Warm the kernel on a heap view.
-  let _w = once(data.as_mut_ptr() as *const u8, 1024);
+  let _w = once(data.as_ptr(), 1024);
   eprintln!("--- the whole file, five times");
   let mut i : i32 = 0;
   while i < 5 {

@@ -275,7 +275,7 @@ fn le64_at(v: &Vec<u8>, at: i32) -> u64 {
     le64_out_of_range();
   }
   // `v[at .. at + 8)` lies inside `v`, checked above.
-  let p = add(v.as_mut_ptr() as *const u8, at as usize);
+  let p = add(v.as_ptr(), at as usize);
   return unsafe {
     (read(p) as u64) | ((read(add(p, 1usize)) as u64) << 8u64) | ((read(add(p, 2usize)) as u64) << 16u64) |
     ((read(add(p, 3usize)) as u64) << 24u64) | ((read(add(p, 4usize)) as u64) << 32u64) |
@@ -308,7 +308,7 @@ fn append_range(dst: &mut Vec<u8>, src: &Vec<u8>, start: i32, end: i32) -> void 
   }
   // `src[start .. end)` lies inside `src`, checked above, and `dst` is another `Vec`.
   let _copied = unsafe {
-    dst.extend_from_raw(add(src.as_mut_ptr() as *const u8, start as usize), end - start)
+    dst.extend_from_raw(add(src.as_ptr(), start as usize), end - start)
   };
 }
 
@@ -1228,13 +1228,13 @@ fn run_seqs(
   let base = v.as_mut_ptr();
   // `out` and `lit` count the bytes written and the literals used; `d` and `s` point at them.
   let mut d = add_mut(base, len0 as usize);
-  let mut s = lits.as_mut_ptr() as *const u8;
+  let mut s = lits.as_ptr();
   let mut out = len0 as u64;
   let mut lit = 0u64;
   let nl = lits.len() as u64;
   let limit = out + (total as u64);
   let low = floor as u64;
-  let mut q = seqs.as_mut_ptr() as *const u64;
+  let mut q = seqs.as_ptr();
   let mut left = n;
   while left > 0 {
     // `q` points at one of the first `n` entries of `seqs`.

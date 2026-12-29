@@ -1,13 +1,14 @@
-// F24: in a function generic over a tensor's element type, an `if` expression as the tensor's
-// extent fails MLIR verification on the AST code generator. Run it with:
+// F24 (fixed): in a function generic over a tensor's element type, an `if` expression as the
+// tensor's extent failed MLIR verification on the AST code generator. Run it with:
 //
 //   scripts/vxc --legacy-codegen --run repros/generic_tensor_if_shape.vx
 //   scripts/vxc --run repros/generic_tensor_if_shape.vx
 //
-// Expected: both print "5 0". Actual: the flat code generator prints it; the AST one stops with
-// "'arith.index_cast' op requires the same shape for all operands and results" and "MLIR
-// verification failed". `concrete` (the same `if` with an `i64` element type) and `bound` (the
-// generic function with the extent in a `let` first) build on both.
+// Expected: both print "5 0". Actual before Vx `a38be4acc5c6`: the flat code generator printed
+// it; the AST one stopped with "'arith.index_cast' op requires the same shape for all operands
+// and results" and "MLIR verification failed". Since then both print it (Vx PR #5641).
+// `concrete` (the same `if` with an `i64` element type) and `bound` (the generic function with
+// the extent in a `let` first) build on both.
 import std::vec;
 
 fn room<T : Copy>(want : bool, n : i32) -> Tensor<T, [?]> {

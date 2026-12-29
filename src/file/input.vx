@@ -187,7 +187,7 @@ impl LocalFile {
       }
       // `read` reports at most `scratch.len()` bytes, and `scratch.len() <= want`.
       unsafe {
-        copy_nonoverlapping(scratch.as_mut_ptr() as *const u8, add_mut(out.as_mut_ptr(),
+        copy_nonoverlapping(scratch.as_ptr(), add_mut(out.as_mut_ptr(),
           filled as usize), got as usize);
       }
       filled = filled + got;

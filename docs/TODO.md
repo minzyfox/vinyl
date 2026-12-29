@@ -513,7 +513,8 @@ never run on the CPU. Each step is one PR, in this order, and the CLI shows each
       one's rows: Arrow C++ takes a data page without values as the end of its column chunk, a
       confirmed bug ([apache/arrow#55342](https://github.com/apache/arrow/issues/55342), with
       a fix in review in apache/arrow#54582). The
-      AST code generator's F24 is worked around in `room` (src/exec/cpu.vx).
+      AST code generator's F24 was worked around in `room` (src/exec/cpu.vx), until Vx fixed it
+      at `a38be4acc5c6`.
 - Done: **A3. Nullable flat columns.** The RLE/bit-packed hybrid decoder, definition levels
       (maximum level 1), and Arrow validity bitmaps in the host arrays. A null never matches a
       comparison. The CLI prints nulls. The GPU refuses nullable columns until it decodes the
