@@ -210,7 +210,7 @@ fn values_round_trip(rng: &mut Rng) -> void {
     while trial < 40 {
       let e = encode_random(rng, width, mask(width) + 1u64);
       let b = unsafe {
-        tensor_view_1d(e.bytes.as_mut_ptr() as *const u8, i64::from(e.bytes.len()))
+        tensor_view_1d(e.bytes.as_ptr(), i64::from(e.bytes.len()))
       };
       match decode_values(&b, AT, e.len, width, e.n) {
         Result<Vec<u32>, ParseError>::Ok(got) => {
@@ -243,7 +243,7 @@ fn levels_round_trip(rng: &mut Rng) -> void {
     while trial < 100 {
       let e = encode_random(rng, width, u64::from(max) + 1u64);
       let b = unsafe {
-        tensor_view_1d(e.bytes.as_mut_ptr() as *const u8, i64::from(e.bytes.len()))
+        tensor_view_1d(e.bytes.as_ptr(), i64::from(e.bytes.len()))
       };
       // Write after 5 bytes that must stay untouched.
       let mut out = Vec<u8>::new();
@@ -313,7 +313,7 @@ fn bytes_of(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, count: i32) -> Vec<u8> {
 // `decode_values` over all of `v` from byte 0 fails with `kind` at file offset `BASE + at`.
 fn refused(v: &Vec<u8>, width: u32, n: i64, kind: i32, at: u64, what: *const i8) -> void {
   let b = unsafe {
-    tensor_view_1d(v.as_mut_ptr() as *const u8, i64::from(v.len()))
+    tensor_view_1d(v.as_ptr(), i64::from(v.len()))
   };
   match decode_values(&b, 0i64, i64::from(v.len()), width, n) {
     Result<Vec<u32>, ParseError>::Ok(_got) => {
@@ -331,7 +331,7 @@ fn refused(v: &Vec<u8>, width: u32, n: i64, kind: i32, at: u64, what: *const i8)
 
 fn accepted(v: &Vec<u8>, width: u32, n: i64, what: *const i8) -> Vec<u32> {
   let b = unsafe {
-    tensor_view_1d(v.as_mut_ptr() as *const u8, i64::from(v.len()))
+    tensor_view_1d(v.as_ptr(), i64::from(v.len()))
   };
   match decode_values(&b, 0i64, i64::from(v.len()), width, n) {
     Result<Vec<u32>, ParseError>::Ok(got) => {
@@ -393,7 +393,7 @@ fn refusals() -> void {
   let mut none = Vec<u8>::new();
   let high = bytes_of(0x02u8, 0x03u8, 0u8, 0u8, 0u8, 0u8, 2);
   let hb = unsafe {
-    tensor_view_1d(high.as_mut_ptr() as *const u8, i64::from(high.len()))
+    tensor_view_1d(high.as_ptr(), i64::from(high.len()))
   };
   match read_levels(&hb, BASE, 0i64, 2i64, 1i64, 2u32, false, &mut none, 0) {
     Result<i64, ParseError>::Ok(_p) => {
@@ -406,7 +406,7 @@ fn refusals() -> void {
   // One group of width 2: levels 2, 2, 2, 2, then 2, 3 in the second byte.
   let packed = bytes_of(0x03u8, 0xAAu8, 0xEAu8, 0u8, 0u8, 0u8, 3);
   let pb = unsafe {
-    tensor_view_1d(packed.as_mut_ptr() as *const u8, i64::from(packed.len()))
+    tensor_view_1d(packed.as_ptr(), i64::from(packed.len()))
   };
   match read_levels(&pb, BASE, 0i64, 3i64, 8i64, 2u32, false, &mut none, 0) {
     Result<i64, ParseError>::Ok(_p) => {
@@ -433,7 +433,7 @@ fn indices_round_trip(rng: &mut Rng) -> void {
       };
       let e = encode_random(rng, width, limit);
       let b = unsafe {
-        tensor_view_1d(e.bytes.as_mut_ptr() as *const u8, i64::from(e.bytes.len()))
+        tensor_view_1d(e.bytes.as_ptr(), i64::from(e.bytes.len()))
       };
       let mut largest: i64 = -1i64;
       let mut i: i32 = 0;
@@ -508,7 +508,7 @@ fn refused_index(at: i32, bad: u32, what: *const i8) -> void {
   let mut v = Vec<u8>::new();
   push_packed(&mut v, 3u32, &vals, 0, 4);
   let b = unsafe {
-    tensor_view_1d(v.as_mut_ptr() as *const u8, i64::from(v.len()))
+    tensor_view_1d(v.as_ptr(), i64::from(v.len()))
   };
   let want = BASE + 1u64 + ((at as u64) * 3u64) / 8u64;
   let mut out = Vec<i32>::new();
@@ -550,7 +550,7 @@ fn picks_round_trip(rng: &mut Rng) -> void {
       };
       let e = encode_random(rng, width, limit);
       let b = unsafe {
-        tensor_view_1d(e.bytes.as_mut_ptr() as *const u8, i64::from(e.bytes.len()))
+        tensor_view_1d(e.bytes.as_ptr(), i64::from(e.bytes.len()))
       };
       let mut ranks = Vec<i32>::new();
       let mut i: i64 = 0i64;

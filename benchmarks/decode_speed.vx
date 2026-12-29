@@ -109,7 +109,7 @@ fn main() -> i32 {
     let t2 = Instant::now();
     let mut out = unsafe { Vec<u8>::zeroed(chunk.len()) };
     unsafe {
-      copy_nonoverlapping(chunk.as_mut_ptr() as *const u8, out.as_mut_ptr(), chunk.len() as usize);
+      copy_nonoverlapping(chunk.as_ptr(), out.as_mut_ptr(), chunk.len() as usize);
     }
     let _c = copy_ms.push(ms(t2));
     sum_copy = sum_copy + (out.get(0) as i64);

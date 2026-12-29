@@ -138,7 +138,7 @@ fn chunk_bytes(work: &WorkList, file: &MappedFile, g: i32, c: i32) -> Result<Chu
   if work.is_compressed(g, c) {
     let d = work.decompressed(g, c);
     return Result<ChunkBytes, ParseError>::Ok(ChunkBytes {
-      ptr: d.as_mut_ptr() as *const u8, len: d.len() as i64, base: 0u64
+      ptr: d.as_ptr(), len: d.len() as i64, base: 0u64
     });
   }
   let range = work.plan().row_groups.get_ref(g).chunks.get(c);
@@ -805,16 +805,13 @@ fn set_bits(out: &mut Tensor<u8, [?]>, len: i32, at: i32, rows: i32) -> i32 {
 }
 
 // A tensor of `n` values of type T, or of none when `want` is false: of the five tensors that
-// `gather_column` makes, only the column's type has room. The size is a `let`, not an `if` in the
-// shape: the AST code generator fails to verify that in a function generic over the element
-// type (docs/FRICTION.md, F24).
+// `gather_column` makes, only the column's type has room.
 fn room<T: Copy>(want: bool, n: i32) -> Tensor<T, [?]> {
-  let m = if want {
+  return Tensor<T, [?]>::new([if want {
     n
   } else {
     0
-  };
-  return Tensor<T, [?]>::new([m]);
+  }]);
 }
 
 // The nulls among the first `len` bits of the validity bitmap `bits`.

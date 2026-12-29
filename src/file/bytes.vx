@@ -40,7 +40,7 @@ pub unsafe fn byte_reader(data: *const u8, len: u64, base: u64) -> ByteReader {
 /// does not borrow `v`.
 pub unsafe fn vec_reader(v: &Vec<u8>, base: u64) -> ByteReader {
   return unsafe {
-    byte_reader(v.as_mut_ptr() as *const u8, v.len() as u64, base)
+    byte_reader(v.as_ptr(), v.len() as u64, base)
   };
 }
 

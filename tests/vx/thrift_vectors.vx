@@ -146,7 +146,7 @@ fn vector(n: i32, s: *const i8, want: u64) -> void {
   let v = hex(s);
   let len = v.len() as u64;
   let mut r = compact_reader(unsafe {
-    byte_reader(v.as_mut_ptr() as *const u8, len, 0u64)
+    byte_reader(v.as_ptr(), len, 0u64)
   });
   let h = digest_value(&mut r, T_STRUCT, 14695981039346656037u64);
   match r.status() {
@@ -163,7 +163,7 @@ fn vector(n: i32, s: *const i8, want: u64) -> void {
   }
   // The skip agrees with the decode.
   let mut s2 = compact_reader(unsafe {
-    byte_reader(v.as_mut_ptr() as *const u8, len, 0u64)
+    byte_reader(v.as_ptr(), len, 0u64)
   });
   s2.skip_value(T_STRUCT);
   match s2.status() {

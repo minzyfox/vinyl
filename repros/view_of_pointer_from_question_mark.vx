@@ -12,7 +12,7 @@ import core::result;
 import std::vec;
 
 fn address(v : &Vec<u8>) -> Result<*const u8, i32> {
-  return Result<*const u8, i32>::Ok(v.as_mut_ptr() as *const u8);
+  return Result<*const u8, i32>::Ok(v.as_ptr());
 }
 
 fn head(t : &Tensor<u8, [?]>) -> u8 {

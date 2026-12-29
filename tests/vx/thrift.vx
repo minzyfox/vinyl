@@ -242,7 +242,7 @@ fn check_varints() -> void {
   let mut cut: u64 = 1;
   while cut < 10 {
     let mut s = unsafe {
-      byte_reader(max64.as_mut_ptr() as *const u8, cut, BASE)
+      byte_reader(max64.as_ptr(), cut, BASE)
     };
     check(fails(of_u64(s.read_uleb128(10u64)), TRUNCATED, BASE), "a cut varint");
     check(s.remaining() == cut, "a failed varint moved the position");

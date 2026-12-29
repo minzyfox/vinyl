@@ -141,7 +141,7 @@ fn main(root: Root) -> i32 {
   check(trailer.len() == 8 && same_bytes(&trailer, &whole, 337), "trailer range");
   // A ByteReader over the trailer reports file offsets.
   let mut r = unsafe {
-    byte_reader(trailer.as_mut_ptr() as *const u8, 8, 337)
+    byte_reader(trailer.as_ptr(), 8, 337)
   };
   match r.read_u32_le() {
     Result<u32, ParseError>::Ok(footer_len) => {

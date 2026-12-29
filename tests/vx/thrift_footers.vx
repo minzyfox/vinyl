@@ -104,7 +104,10 @@ fn next_random(x: u64) -> u64 {
 fn check_footer(files: &Files, path: *const i8) -> Tally {
   let footer = footer_of(files, path);
   let n = footer.len();
-  let data = footer.metadata.as_mut_ptr();
+  // A copy of the metadata bytes to change: `Footer.metadata` is `pub get`.
+  let mut bytes = Vec<u8>::new();
+  let _copied = unsafe { bytes.extend_from_raw(footer.metadata.as_ptr(), n as i32) };
+  let data = bytes.as_mut_ptr();
   check(skip_code(data as *const u8, n) == 0, "the whole footer does not skip exactly");
   check(n < 65536u64, "the mutation run packs positions in 16 bits");
 

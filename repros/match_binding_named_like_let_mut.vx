@@ -1,11 +1,12 @@
-// A `match` assigned to a `let mut` whose arm binds the same name (docs/FRICTION.md, F26):
+// A `match` assigned to a `let mut` whose arm binds the same name (docs/FRICTION.md, F26, fixed):
 //
 //   scripts/vxc --legacy-codegen --run repros/match_binding_named_like_let_mut.vx
 //   scripts/vxc --run repros/match_binding_named_like_let_mut.vx
 //
-// Expected: both print "7". Actual at a41e74d89a85: the flat code generator prints it; the AST
-// code generator stops with "'llvm.load' op operand #0 must be LLVM pointer type, but got
-// '!llvm.struct<"H", (i32, i32)>'" and "MLIR verification failed". Naming the binding `h` builds.
+// Expected: both print "7". Actual from a41e74d89a85 to 2812101afda5: the flat code generator
+// printed it; the AST code generator stopped with "'llvm.load' op operand #0 must be LLVM pointer
+// type, but got '!llvm.struct<"H", (i32, i32)>'" and "MLIR verification failed". Naming the
+// binding `h` built. Since a38be4acc5c6 both print it.
 import core::option;
 
 struct H {

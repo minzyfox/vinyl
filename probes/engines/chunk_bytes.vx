@@ -108,9 +108,9 @@ fn main(root : Root) -> i32 {
     }
   }
 
-  let heap = unsafe { tensor_view_1d(data.as_mut_ptr() as *const u8, bytes) };
+  let heap = unsafe { tensor_view_1d(data.as_ptr(), bytes) };
   let shifted = unsafe {
-    tensor_view_1d(add(data.as_mut_ptr() as *const u8, 100), bytes)
+    tensor_view_1d(add(data.as_ptr(), 100), bytes)
   };
   let mut want = Tensor<i32, [?]>::new([WORDS]);
   let mut want100 = Tensor<i32, [?]>::new([WORDS]);
@@ -136,7 +136,7 @@ fn main(root : Root) -> i32 {
   };
 
   // Compile the kernel once, on 256 words.
-  let small = unsafe { tensor_view_1d(data.as_mut_ptr() as *const u8, 1024) };
+  let small = unsafe { tensor_view_1d(data.as_ptr(), 1024) };
   let mut small_want = Tensor<i32, [?]>::new([256]);
   for i in 0..256 {
     small_want[i] = word_at(&small, i);

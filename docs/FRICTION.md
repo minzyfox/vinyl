@@ -20,30 +20,29 @@ VX_FLAT_DBG=1 scripts/vxc --run repros/<file>.vx
 
 ## Open items
 
-Rechecked at Vx `2812101afda5` (2026-12-21, 97 commits after `a41e74d89a85`). F21 is fixed in
-Vx: a struct's value `invariant` is enforced (Vx PR [#5337](https://github.com/vx-lang/Vx/pull/5337)),
-and the search loop is proven with the Vx solver and with z3. Vinyl does not use either yet, so
-the entry stays open (see its entry). The other reproducers report what their entries say, and
-their linked Vx issues are still open. F23 was not measured again. A field with no level is now
-private to its file (Vx PR [#5388](https://github.com/vx-lang/Vx/pull/5388)), so each field that
-another file uses got `pub get` or `pub`. F22 was fixed at `a41e74d89a85`, F18 at `92adf25c94fe`, F20 at
-`311a9f4d3459`, F16 at `ea0d9e8ca321`, F9 and F10 at `06d0dc17338b`, F13 at `c764af261852`, F5
-at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
+Rechecked at Vx `a38be4acc5c6` (2026-12-28, 260 commits after `2812101afda5`). F24 and F26
+are fixed in Vx, and Vinyl dropped their workarounds. F21 is fixed in Vx but Vinyl does not use
+it yet, so the entry stays open (see its entry). The other reproducers report what their entries
+say, and their linked Vx issues are still open. F23 was not measured again. Vx now tells a
+read-only pointer from a mutable one: `Vec::as_mut_ptr` takes `&mut self` and `as_ptr` gives
+`*const T` (Vx PR [#5716](https://github.com/vx-lang/Vx/pull/5716)), so Vinyl takes `as_ptr()`
+where it only reads. F24 and F26 were fixed at `a38be4acc5c6`, F22 at
+`a41e74d89a85`, F18 at `92adf25c94fe`, F20 at `311a9f4d3459`, F16 at `ea0d9e8ca321`, F9 and F10
+at `06d0dc17338b`, F13 at `c764af261852`, F5 at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2
+and F12 at `c1c1398dd8ad`.
 
 | Entry | Status at the pinned revision |
 |---|---|
-| F3: `Vec` sizes and buffer methods | Partly addressed: `zeroed`, `extend_from_raw`, `reserve`, `set_len`, `truncate` and `clear` exist. Lengths are still `i32`; `resize` and `extend_from_slice` are absent. [Vx#3271](https://github.com/vx-lang/Vx/issues/3271). Tracked in [#117](https://github.com/minzyfox/vinyl/issues/117). |
+| F3: `Vec` sizes and buffer methods | Partly addressed: `zeroed`, `extend_from_raw`, `reserve`, `set_len`, `truncate` and `clear` exist. `swap` and `wipe` are new. Lengths are still `i32`; `resize` and `extend_from_slice` are absent. [Vx#3271](https://github.com/vx-lang/Vx/issues/3271). Tracked in [#117](https://github.com/minzyfox/vinyl/issues/117). |
 | F6: Metal subnormal FLOAT comparisons | Native comparisons flush subnormal inputs on Metal; all six bit-based IEEE predicates are implemented and verified. Tracked in [#118](https://github.com/minzyfox/vinyl/issues/118). |
 | F7: File errors | Mostly addressed: `File::open`, `read`, `write` and `seek_to` return `Result<_, FileError>`. Most failure categories still become `Os(code)`, and `read` always fills from the start of its buffer. `FileError` gained `InvalidInput`, so a full `match` needs a new arm. [Vx#1341](https://github.com/vx-lang/Vx/issues/1341) is closed; no open issue tracks these two gaps. Tracked in [#119](https://github.com/minzyfox/vinyl/issues/119). |
-| F8: Bounded byte slices | Partly addressed: `core::slice::Slice<T>` and `Vec::slice` give a checked, borrowing view with an `i32` length; tasks may share one, and `Slice<u8>::find_byte` exists. `&[u8]` still does not parse. A struct cannot keep a `Slice` into bytes that its own owner holds, so `ByteReader` stays. [Vx#534](https://github.com/vx-lang/Vx/issues/534). Tracked in [#120](https://github.com/minzyfox/vinyl/issues/120). |
+| F8: Bounded byte slices | Partly addressed: `core::slice::Slice<T>` and `Vec::slice` give a checked, borrowing view with an `i32` length; tasks may share one, and `Slice<u8>::find_byte` exists. `SliceMut<T>` and `Vec::slice_mut` give a writable one. `&[u8]` still does not parse. A struct cannot keep a `Slice` into bytes that its own owner holds, so `ByteReader` stays. [Vx#534](https://github.com/vx-lang/Vx/issues/534). Tracked in [#120](https://github.com/minzyfox/vinyl/issues/120). |
 | F14: Private constants | Partly addressed: a `const` with no level is private to its file, and `pub const` and `pkg const` parse. Two files still cannot each have a private constant of one name (E6012), though two private structs of one name are fine. [Vx#5404](https://github.com/vx-lang/Vx/issues/5404). Tracked in [#121](https://github.com/minzyfox/vinyl/issues/121). |
 | F17: A struct generic over memory | `struct Column<M : Memory> { values : Tensor<i32, [?], Memory::M> }` is E6025, though a function can take that tensor. Arrow holders exist once per memory kind (docs/ENGINES.md, R6). [Vx#4264](https://github.com/vx-lang/Vx/issues/4264). Tracked in [#122](https://github.com/minzyfox/vinyl/issues/122). |
 | F19: A kernel write at an index read from a tensor | A write in a loop of blocks at an index read from a tensor is E6032, even when the host made the indices disjoint. So no threadgroup per page and no scatter: each lane writes at `g * n + l` and finds its work by a search (ENGINES.md, R9). [Vx#3450](https://github.com/vx-lang/Vx/issues/3450). Tracked in [#123](https://github.com/minzyfox/vinyl/issues/123). |
 | F21: Contracts: struct invariants and a search loop | Fixed in Vx at the pinned revision: a struct's value `invariant` is enforced (E8019 at a literal, a `return` or a call; Vx PR [#5337](https://github.com/vx-lang/Vx/pull/5337)), and the bounds invariant of the binary search is proven with the Vx solver and with z3, also with the real midpoint. Vinyl has no contract on `page_of` yet: its callers, eight kernels, cannot show `pages >= 1`, and without that the invariant is not proven (see the entry). Tracked in [#124](https://github.com/minzyfox/vinyl/issues/124). |
 | F23: A `pub` function of an executable keeps external linkage | Every function but `main` is `hidden`, so LLVM does not inline a large one with several callers, and keeps a copy of each one it inlined everywhere. At `06d0dc17338b`, `f32_bits_matches` in the CPU filter's loop cost 1.6 times what it costs with internal linkage, which matched Rust. At `ea0d9e8ca321` and `311a9f4d3459` internal linkage no longer inlines it, and is the slower of the two (399 ms against 303 at `311a9f4d3459`); not traced. At `a41e74d89a85` internal linkage is faster again: 213 ms against 302, and 47 against 131 for the `flat` way. The CPU driver no longer calls it there. [Vx#4571](https://github.com/vx-lang/Vx/issues/4571). Tracked in [#126](https://github.com/minzyfox/vinyl/issues/126). |
-| F24: An `if` as the extent of a generic tensor | In a function generic over a tensor's element type, an `if` expression as the extent fails MLIR verification on the AST code generator; the flat code generator builds it. Worked around with the extent in a `let` first (`room` in src/exec/cpu.vx). [Vx#4963](https://github.com/vx-lang/Vx/issues/4963). Tracked in [#129](https://github.com/minzyfox/vinyl/issues/129). |
 | F25: A reference to a field of a `Vec` element | `&v.get_ref(i).a` cannot be returned (E4005, "points into this function's stack frame"), though `v.get_ref(i)` can. Worked around in `WorkList` (src/file/work.vx), which keeps each chunk's decompressed bytes in a vector of its own. [Vx#5405](https://github.com/vx-lang/Vx/issues/5405). Tracked in [#140](https://github.com/minzyfox/vinyl/issues/140). |
-| F26: A `match` binding named like the `let mut` it is assigned to | On the AST code generator, `d = match o { Some(d) => d, .. }` fails MLIR verification; the flat code generator builds it. Worked around in `walk_pages` (src/file/pages.vx), which keeps a data page's row count and encoding as numbers. [Vx#4827](https://github.com/vx-lang/Vx/issues/4827). Tracked in [#141](https://github.com/minzyfox/vinyl/issues/141). |
 | F27: A store through a `&mut` after a field moved out of a local struct leaves the flat path | After `t.symbols = copy.symbols` moves a field out of a local, the next store through `t` makes the flat code generator decline the function, and the program goes to the AST code generator. Worked around in `read_seq_table` (src/codec/zstd.vx), which replaces the whole table. [Vx#4913](https://github.com/vx-lang/Vx/issues/4913). Tracked in [#143](https://github.com/minzyfox/vinyl/issues/143). |
 
 ### F3. Partly addressed: `Vec` uses `i32` for lengths and indices
@@ -75,6 +74,10 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   largest `i32` capacity ([Vx PR #4948](https://github.com/vx-lang/Vx/issues/4948)), and LLVM inlines
   `push` into a loop again ([PR #5015](https://github.com/vx-lang/Vx/issues/5015)). Lengths are still
   `i32`; `resize` and `extend_from_slice` are still absent.
+- **Rechecked at `a38be4acc5c6`:** `Vec::swap` ([Vx PR #5629](https://github.com/vx-lang/Vx/pull/5629))
+  and `Vec::wipe` ([PR #6024](https://github.com/vx-lang/Vx/pull/6024)) are new, and `as_ptr` gives
+  `*const T` ([PR #5716](https://github.com/vx-lang/Vx/pull/5716)). `len() -> i32` is unchanged;
+  `resize` and `extend_from_slice` are still absent.
 - **Reproducer:** `stdlib/std/vec.vx` in Vx: `with_capacity(capacity : i32)`,
   `len() -> i32`, `get(index : i32)`.
 - **Expected:** lengths of 2^31 and more. A Parquet column of a large file can have more
@@ -228,6 +231,10 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   Vinyl keeps `ByteReader` is unchanged.
 - **Rechecked at `d0d9d25d5c98`:** unchanged; `&[u8]` still does not parse, and no commit
   touches `core/slice.vx`.
+- **Rechecked at `a38be4acc5c6`:** `SliceMut<T>` and `Vec::slice_mut` give a checked view that
+  writes to part of a `Vec` ([Vx PR #5656](https://github.com/vx-lang/Vx/pull/5656)), with an `i32`
+  length like `Slice<T>`. `&[u8]` still does not parse, and the reason Vinyl keeps `ByteReader` is
+  unchanged.
 - **Reproducer:** `repros/byte_slice_parameter.vx`. `&[u8]` still fails parsing with
   `Expected type identifier`, on both code generators and with `-O3`.
 - **Why Vinyl keeps `ByteReader`:** a `Slice` borrows its owner. `Scan` owns the footer
@@ -467,31 +474,6 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
 - **Suggested change:** when vxc builds an executable from one module, give every function but
   `main`, the `extern` ones and those a kernel or the runtime calls by name internal linkage.
 
-### F24. An `if` as the extent of a generic tensor fails on the AST code generator
-
-- **Revision:** `92adf25c94fe`, found while writing alpha step A2 (`room` in src/exec/cpu.vx).
-- **Reproducer:** `repros/generic_tensor_if_shape.vx`:
-
-  ```sh
-  scripts/vxc --legacy-codegen --run repros/generic_tensor_if_shape.vx
-  scripts/vxc --run repros/generic_tensor_if_shape.vx
-  ```
-
-- **Expected:** both print `5 0`.
-- **Actual:** the flat code generator prints it. The AST code generator stops with
-  "'arith.index_cast' op requires the same shape for all operands and results" and "MLIR
-  verification failed". It needs all three: a function generic over the element type
-  (`Tensor<T, [?]>`), an extent that is an `if` expression, and the AST code generator. The same
-  `if` with an `i64` element type builds, and so does the generic function with the extent bound
-  to a `let` first.
-- **Workaround:** bind the extent to a `let` before `Tensor<T, [?]>::new`. `scripts/test-vx.sh`
-  runs every test on both code generators, which is how this was found.
-- **Issue:** [Vx#4963](https://github.com/vx-lang/Vx/issues/4963), open, filed 2026-12-09.
-  Searches of the Vx issues before it was filed, for `index_cast`, the verifier's message, "MLIR
-  verification failed", and generic tensors on the AST code generator, found only other shapes
-  ([Vx#4266](https://github.com/vx-lang/Vx/issues/4266), closed, a tensor literal that holds the
-  variable of an `i64` loop).
-
 ### F25. A reference to a field of a `Vec` element cannot be returned
 
 - **Revision:** `a41e74d89a85`, found while writing alpha step A5 (`WorkList::spans`, src/file/work.vx).
@@ -519,28 +501,6 @@ at `d0d9d25d5c98`, F15 at `8b955de6e2e5`, and F2 and F12 at `c1c1398dd8ad`.
   [Vx#5166](https://github.com/vx-lang/Vx/issues/5166) (open, a test of each borrow rule in each
   construct).
 - **Suggested change:** give `&e.field` the provenance of `e` when `e` is a reference.
-
-### F26. A `match` binding named like the `let mut` it is assigned to fails on the AST code generator
-
-- **Revision:** `a41e74d89a85`, found while writing alpha step A5 (`walk_pages`, src/file/pages.vx):
-  `scripts/test-vx.sh` runs every test on both code generators, and the 8 tests that walk pages
-  failed on the AST one.
-- **Reproducer:** `repros/match_binding_named_like_let_mut.vx`:
-
-  ```sh
-  scripts/vxc --legacy-codegen --run repros/match_binding_named_like_let_mut.vx
-  scripts/vxc --run repros/match_binding_named_like_let_mut.vx
-  ```
-
-- **Expected:** both print `7`.
-- **Actual:** the flat code generator prints it. The AST code generator stops with "'llvm.load'
-  op operand #0 must be LLVM pointer type, but got '!llvm.struct<"H", (i32, i32)>'" and "MLIR
-  verification failed". It needs a `let mut d` of a struct type, assigned a `match` whose arm
-  binds `d` too; with the binding named `h` it builds.
-- **Workaround:** give the binding another name, or keep the fields that are needed as numbers:
-  `walk_pages` keeps a data page's `rows` and `encoding` rather than a `DataPageHeader`.
-- **Issue:** [Vx#4827](https://github.com/vx-lang/Vx/issues/4827), open, "legacy codegen: a match
-  binding named like an earlier `let mut` fails MLIR verification".
 
 ### F27. A store through a `&mut` after a field moved out of a local struct leaves the flat path
 
@@ -1380,3 +1340,66 @@ Historical results on Vx `df51035d`, on an Apple Silicon Mac, with the JIT
   [Vx#4477](https://github.com/vx-lang/Vx/issues/4477)): `load_field` gives a field of an enum
   with no payloads the type `i32`, its stored tag, as a local or a parameter of the enum has.
 
+### F24. Fixed: an `if` as the extent of a generic tensor failed on the AST code generator
+
+- **Original revision:** `92adf25c94fe`, found while writing alpha step A2 (`room` in
+  src/exec/cpu.vx); unchanged through `2812101afda5`.
+- **Verified fixed at `a38be4acc5c6`:** the reproducer prints `5 0` on the AST code generator, as on
+  the flat one.
+- **Reproducer:** `repros/generic_tensor_if_shape.vx`:
+
+  ```sh
+  scripts/vxc --legacy-codegen --run repros/generic_tensor_if_shape.vx
+  scripts/vxc --run repros/generic_tensor_if_shape.vx
+  ```
+
+- **Expected:** both print `5 0`.
+- **Original behavior:** the flat code generator printed it. The AST code generator stopped with
+  "'arith.index_cast' op requires the same shape for all operands and results" and "MLIR
+  verification failed". It needed all three: a function generic over the element type
+  (`Tensor<T, [?]>`), an extent that is an `if` expression, and the AST code generator. The same
+  `if` with an `i64` element type built, and so did the generic function with the extent bound
+  to a `let` first.
+- **Former workaround (removed):** bind the extent to a `let` before `Tensor<T, [?]>::new`. `room`
+  in src/exec/cpu.vx now writes the `if` in the shape, and every test passes on all three code
+  generators. `scripts/test-vx.sh` runs every test on both code generators, which is how this
+  was found.
+- **Issue:** [Vx#4963](https://github.com/vx-lang/Vx/issues/4963), filed 2026-12-09 and closed by
+  the fix on 2026-12-22. Searches of the Vx issues before it was filed, for `index_cast`, the
+  verifier's message, "MLIR verification failed", and generic tensors on the AST code generator,
+  found only other shapes ([Vx#4266](https://github.com/vx-lang/Vx/issues/4266), closed, a tensor
+  literal that holds the variable of an `i64` loop).
+- **Fix:** Vx PR [#5641](https://github.com/vx-lang/Vx/pull/5641) (`a69a5bb9e`), "codegen: an if
+  expression can set a generic tensor's extent".
+
+### F26. Fixed: a `match` binding named like the `let mut` it is assigned to failed on the AST code generator
+
+- **Original revision:** `a41e74d89a85`, found while writing alpha step A5 (`walk_pages`,
+  src/file/pages.vx): `scripts/test-vx.sh` runs every test on both code generators, and the 8
+  tests that walk pages failed on the AST one. Unchanged at `2812101afda5`.
+- **Verified fixed at `a38be4acc5c6`:** the reproducer prints `7` on the AST code generator, as on
+  the flat one.
+- **Reproducer:** `repros/match_binding_named_like_let_mut.vx`:
+
+  ```sh
+  scripts/vxc --legacy-codegen --run repros/match_binding_named_like_let_mut.vx
+  scripts/vxc --run repros/match_binding_named_like_let_mut.vx
+  ```
+
+- **Expected:** both print `7`.
+- **Original behavior:** the flat code generator printed it. The AST code generator stopped with
+  "'llvm.load' op operand #0 must be LLVM pointer type, but got '!llvm.struct<"H", (i32, i32)>'"
+  and "MLIR verification failed". It needed a `let mut d` of a struct type, assigned a `match`
+  whose arm binds `d` too; with the binding named `h` it built.
+- **Former workaround (removed):** `walk_pages` keeps a data page's `rows` and `encoding` as
+  numbers rather than a `DataPageHeader`. The code stays, with no comment about F26: a
+  `let mut` header would need a placeholder value, and since `2812101afda5` only
+  src/file/metadata.vx can build one (its fields are `pub get`). Two numbers are the plainer
+  shape either way.
+- **Issue:** [Vx#4827](https://github.com/vx-lang/Vx/issues/4827), "legacy codegen: a match
+  binding named like an earlier `let mut` fails MLIR verification", still open: no Vx commit
+  names it.
+- **Fix:** not identified. The likely change is Vx PR
+  [#5703](https://github.com/vx-lang/Vx/pull/5703) (`1770c5941`), "the legacy code generator
+  finds each local by its ID", which replaced the name-keyed tables of locals; it was not
+  bisected.

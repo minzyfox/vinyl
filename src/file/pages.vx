@@ -426,10 +426,8 @@ pub fn walk_pages(
       return Result<ChunkPages, ParseError>::Err(page_error(ErrorKind::Unsupported, at,
         "a column chunk of 2^31 decompressed bytes or more", column, page));
     }
-    // Every check of the header that needs no body comes before the body is read. A data page's
-    // row count and encoding are kept as numbers, not as a `let mut` header assigned from the
-    // `match` below, whose binding of the same name fails MLIR verification on the AST code
-    // generator (docs/FRICTION.md, F26).
+    // Every check of the header that needs no body comes before the body is read. A data page
+    // keeps its row count and encoding for after the body is read.
     let mut rows: i32 = 0;
     let mut encoding: i32 = ENCODING_PLAIN;
     let mut dict_count: i32 = 0;
@@ -527,7 +525,7 @@ pub fn walk_pages(
     let checked = if compressed {
       // `buffer` is not written while this view is in use.
       let bytes = unsafe {
-        tensor_view_1d(buffer.as_mut_ptr() as *const u8, buffer.len() as i64)
+        tensor_view_1d(buffer.as_ptr(), buffer.len() as i64)
       };
       match check_body(&bytes, 0u64, body_at, body_size, b, t, nullable, column, page) {
         Result<PageSpan, ParseError>::Ok(s) => {
@@ -1271,7 +1269,7 @@ pub fn decode_compressed_chunk(
   if p.compressed {
     // `p.decompressed` is not written while this view is in use.
     let bytes = unsafe {
-      tensor_view_1d(p.decompressed.as_mut_ptr() as *const u8, p.decompressed.len() as i64)
+      tensor_view_1d(p.decompressed.as_ptr(), p.decompressed.len() as i64)
     };
     return Result<Decoded, ParseError>::Ok(decode_spans(&bytes, 0u64, &p.spans, num_values, t, nullable));
   }
