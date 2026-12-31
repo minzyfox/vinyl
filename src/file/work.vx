@@ -9,6 +9,14 @@
 // The pages are walked in the order the drivers decode: planned column 0 (the filter column,
 // when there is one) through every row group, then the next column. So the first error that a
 // malformed file reports is the one a driver would meet first.
+//
+// One check is left to the drivers: the walk checks the runs of a page's dictionary indexes but
+// not each index against its dictionary (`check_index_runs`, #153), as the CPU's decode reads
+// and checks them anyway. So a work list of a file with a bad index can be made, and the error
+// comes when a driver reads that page. To keep the error the one a full walk would give, the
+// first in walk order, a failing walk reports a bad index of an earlier chunk instead
+// (`WorkList::first_error`), and so does `collect` or a batch when its driver fails. A driver
+// that reads indexes must check them; one that does not (the Apple GPU) refuses their pages.
 import core::option;
 import core::result;
 import std::vec;
@@ -45,9 +53,29 @@ pub fn work_list(plan: ScanPlan, file: &MappedFile) -> Result<WorkList, ParseErr
     while g < plan.row_groups.len() {
       let range = plan.row_groups.get_ref(g).chunks.get(c);
       // `file` outlives `r`, which is used only in this iteration.
-      let r = unsafe { file.reader(range.offset, range.len) }?;
-      let p = walk_pages(r, range.num_values, t, plan.columns.get_ref(c).nullable, range.codec, range.uncompressed,
-        column)?;
+      let walked = match unsafe { file.reader(range.offset, range.len) } {
+        Result<ByteReader, ParseError>::Ok(r) => {
+          walk_pages(r, range.num_values, t, plan.columns.get_ref(c).nullable, range.codec, range.uncompressed, column)
+        }
+        Result<ByteReader, ParseError>::Err(e) => {
+          Result<ChunkPages, ParseError>::Err(e)
+        }
+      };
+      let p = match walked {
+        Result<ChunkPages, ParseError>::Ok(p) => {
+          p
+        }
+        Result<ChunkPages, ParseError>::Err(e) => {
+          // The chunks walked before this one, with this column's so far.
+          let _pushed = pages.push(groups);
+          let _flagged = compressed.push(flags);
+          let _kept = decompressed.push(bytes);
+          let walked = WorkList {
+            plan: plan, pages: pages, compressed: compressed, decompressed: decompressed
+          };
+          return Result<WorkList, ParseError>::Err(walked.first_error(file, e));
+        }
+      };
       let _pushed = groups.push(p.spans);
       let _flagged = flags.push(p.compressed);
       let _kept = bytes.push(p.decompressed);
@@ -64,6 +92,47 @@ pub fn work_list(plan: ScanPlan, file: &MappedFile) -> Result<WorkList, ParseErr
 }
 
 impl WorkList {
+  /// Check every dictionary index of the list's pages against its dictionary, in walk order, as
+  /// the page walk leaves it to the drivers: the first bad index, with its column and page.
+  pub fn check_indexes(self: &WorkList, file: &MappedFile) -> Result<u32, ParseError> {
+    let mut c: i32 = 0;
+    while c < self.pages.len() {
+      let mut g: i32 = 0;
+      while g < self.pages.get_ref(c).len() {
+        let spans = self.pages.get_ref(c).get_ref(g);
+        if self.compressed.get_ref(c).get(g) {
+          let d = self.decompressed.get_ref(c).get_ref(g);
+          // `self` keeps `d` valid and unchanged while the view is in use.
+          let view = unsafe { tensor_view_1d(d.as_ptr(), d.len() as i64) };
+          let _checked = check_spans(&view, 0u64, spans)?;
+        } else {
+          let range = self.plan.row_groups.get_ref(g).chunks.get(c);
+          // `file` outlives `r` and the view, which are used only in this iteration.
+          let r = unsafe { file.reader(range.offset, range.len) }?;
+          let view = unsafe { tensor_view_1d(r.as_ptr(), r.remaining() as i64) };
+          let _checked = check_spans(&view, r.file_offset(), spans)?;
+        }
+        g += 1;
+      }
+      c += 1;
+    }
+    return Result<u32, ParseError>::Ok(0u32);
+  }
+
+  /// The error to report when a driver of this list, or the walk that made it, fails with `e`:
+  /// the first bad dictionary index of the list's pages, which a walk that checked every index
+  /// would have met first, or `e` when there is none.
+  pub fn first_error(self: &WorkList, file: &MappedFile, e: ParseError) -> ParseError {
+    match self.check_indexes(file) {
+      Result<u32, ParseError>::Ok(_n) => {
+        return e;
+      }
+      Result<u32, ParseError>::Err(first) => {
+        return first;
+      }
+    }
+  }
+
   /// The plan whose pages this list holds.
   pub fn plan(self: &WorkList) -> &ScanPlan {
     return &self.plan;

@@ -672,7 +672,8 @@ Tracking issue: [#42][42].
 - [#77][77] Add RLE/bit-packed decoding, nullable definition levels, and validity bitmaps.
       The CPU half is A3 ([#71][71]); left: definition levels and validity on the GPU.
 - [#78][78] Add dictionary pages and checked `RLE_DICTIONARY` indices.
-      The CPU half is A4 ([#72][72]); left: dictionary decoding on the GPU.
+      The CPU half is A4 ([#72][72]); left: dictionary decoding on the GPU. The kernels must check
+      each index against the dictionary, which the page walk leaves to the reader ([#153][153]).
 - [#79][79] Add data page V2, including its separate level and compressed-value sections.
 - [#80][80] Extend CPU and Metal execution where supported. Document each engine's limits.
 - [#81][81] Measure performance and generated-code quality for each common decode path.
@@ -684,14 +685,22 @@ Tracking issue: [#42][42].
       from 90 to 28 ms (16 required) and an optional dictionary one from 117 to 55 (44 required);
       placing the validity of pyarrow's default 125,000,000-row file from 585 to 91 ms. Seven
       mutations of the new paths each fail `scripts/test-vx.sh`.
-- [#153][153] Read each dictionary-encoded page's indexes once on the CPU: the page walk
-      decodes them to check them against the dictionary, and the decode decodes them again.
-      Both reads are now faster: a bit-packed index is read as one 8-byte word, a run's largest
-      index is checked once after it, and the walk reads no index when the dictionary has an
-      entry for every value of the bit width. On 10,000,000 required rows, uncompressed, two
-      dictionary columns (`phases`, `full`), the walk went from 31 to 17 ms and the decode from
-      52 to 39 (87 to 60 in all); with 1,024-entry dictionaries the walk takes 5 ms (48 in all).
-      Left: the second read.
+- Done: Read each dictionary-encoded page's indexes once on the CPU ([#153][153]). The page
+      walk read every index to check it against the dictionary, and the decode read them again.
+      First both reads got faster (#164): a bit-packed index is read as one 8-byte word, a run's
+      largest index is checked once after it, and the walk reads no index when the dictionary has
+      an entry for every value of the bit width. Then the walk stopped reading them: it checks
+      the runs (`check_index_runs`), and the reader of the indexes checks each against the
+      dictionary as it reads it (`check_indexes`; `decode_rows` checks every page first). The
+      error is the one a full walk gave: on a walk failure, a bad index on an earlier page or
+      chunk is reported first, and so it is when a driver fails (`WorkList::first_error`). On
+      10,000,000 required rows, uncompressed, two dictionary columns of 1,000 entries with
+      random indexes (`phases`, `full`), the walk went from 45 to 5.5 ms and the scan from 112 to
+      75, as with 1,024-entry dictionaries (74); `lt1` from 92 to 72 and `lt50` from 116 to 97,
+      same checksums and peak memory. Tests: the walk accepts a bad bit-packed index and every
+      reader refuses it at the walk's offset and page (tests/vx/decode.vx), and four mutated
+      copies of dictionary.parquet fail `collect` as decoding chunk by chunk does, also with a
+      later chunk broken (tests/vx/work.vx); seven mutations of the new paths each fail them.
 - Done: Place the validity of a chunk that has nulls a byte at a time, not a bit at a time
       from a byte per row ([#155][155]). `place_bits` packs eight rows into each whole byte (and
       BOOLEAN values with it), `count_nulls` counts a byte's zero bits without a loop, `spread`

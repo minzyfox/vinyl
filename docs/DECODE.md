@@ -132,11 +132,22 @@ rows may have only a dictionary page), as Arrow C++ does for the first case.
 
 The page walk (`pages_of`) reads the dictionary page and records where its values are in every
 later `PageSpan` (`dict_offset`, `dict_values`). For each dictionary-encoded page it reads the
-bit width, then every index, with `read_indices` (src/values/hybrid.vx, the decoder of the
-levels), and checks each against the dictionary's size. So `decode_spans` needs no check: it
-reads the dictionary once for each chunk, the indexes of each page to the front of its rows, and
-looks each up, before `spread` moves them to their rows as for `PLAIN` values. A required chunk
-of indexes may be shorter than its rows' `PLAIN` values; the walk does not refuse it for that.
+bit width, then the runs of indexes, with `check_index_runs` (src/values/hybrid.vx, the decoder
+of the levels): each run's header and bytes, and that they hold the page's present values. It
+does not read each index to check it against the dictionary's size, which cost as much as
+decoding it ([#153](https://github.com/minzyfox/vinyl/issues/153)). The reader of the indexes
+checks them as it reads them: `decode_spans` reads the dictionary once for each chunk, then the
+indexes of each page to the front of its rows with `read_indices`, which refuses an index past
+the dictionary, and looks each up, before `spread` moves them to their rows as for `PLAIN`
+values. `decode_rows`, which reads only some indexes, first checks every one with
+`check_spans`, so a scan refuses a bad index whichever rows it reads.
+
+The error is the one a walk that read every index would give. A bad index reported by the decode
+names its column and page, at its run's value or its byte, or at the page's compressed bytes in a
+compressed chunk. When the walk fails, the earlier pages' indexes are checked first, in the
+chunk and then, in the work list, in the chunks walked before it (`WorkList::first_error`); when
+a driver fails, `collect` and the batches check the whole work list first. A required chunk of
+indexes may be shorter than its rows' `PLAIN` values; the walk does not refuse it for that.
 
 | Condition | Kind | Offset |
 |---|---|---|

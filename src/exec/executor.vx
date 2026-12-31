@@ -38,7 +38,10 @@ pub trait Executor {
   fn cost(self: &Self, plan: &ScanPlan, g0: i32, g1: i32) -> u64;
 
   // Decode and filter the work's row groups from `file`, in file order. Every page of the work
-  // was checked when the work list was made.
+  // was checked when the work list was made, but for each dictionary index against its
+  // dictionary: a driver that reads the indexes checks them (`check_indexes`), and one that does
+  // not refuses their pages. `collect` and the batches report a bad index of the work instead
+  // of the driver's error, as the walk would have met it first (`WorkList::first_error`).
   fn run(self: &mut Self, work: &WorkList, file: &MappedFile) -> Result<Self::Output, ParseError>;
 }
 
@@ -48,7 +51,14 @@ pub fn collect<E: Executor>(s: &mut Scan, e: &mut E) -> Result<E::Output, ParseE
   let p = s.plan(e.engine())?;
   let m = s.file.map()?;
   let w = work_list(p, &m)?;
-  return e.run(&w, &m);
+  match e.run(&w, &m) {
+    Result<E::Output, ParseError>::Ok(out) => {
+      return Result<E::Output, ParseError>::Ok(out);
+    }
+    Result<E::Output, ParseError>::Err(err) => {
+      return Result<E::Output, ParseError>::Err(w.first_error(&m, err));
+    }
+  }
 }
 
 // A scan read in batches of whole row groups, in file order, each within a memory budget
@@ -108,7 +118,14 @@ impl<E: Executor> Batches<E> {
   // The batch of row groups `g0 .. g1`: walk their pages, then run the driver.
   fn batch_of(self: &mut Batches<E>, g0: i32, g1: i32) -> Result<E::Output, ParseError> {
     let w = work_list(self.plan.run_of(g0, g1), &self.file)?;
-    return self.exec.run(&w, &self.file);
+    match self.exec.run(&w, &self.file) {
+      Result<E::Output, ParseError>::Ok(out) => {
+        return Result<E::Output, ParseError>::Ok(out);
+      }
+      Result<E::Output, ParseError>::Err(err) => {
+        return Result<E::Output, ParseError>::Err(w.first_error(&self.file, err));
+      }
+    }
   }
 }
 

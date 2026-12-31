@@ -370,11 +370,70 @@ pub fn read_indices(
   return Result<i64, ParseError>::Ok(n);
 }
 
+/// Check the runs of the stream of `n` dictionary indexes of `width` bits, as `read_indices`
+/// does, but no index against `size`, the dictionary's entries: each run's header and bytes, and
+/// that the runs hold `n` indexes. The page walk calls it, as reading every bit-packed index cost
+/// as much as decoding it; the decode checks each index with `read_indices` as it reads it. When
+/// a run fails here, gives the error that `read_indices` gives, so a bad index before the failure
+/// is still the one reported.
+pub fn check_index_runs(
+  bytes: &Tensor<u8, [?]>,
+  base: u64,
+  at: i64,
+  len: i64,
+  n: i64,
+  width: u32,
+  size: i64
+) -> Result<i64, ParseError> {
+  let mut s = hybrid_stream(at, len, base, width);
+  let mut done: i64 = 0i64;
+  while done < n {
+    let run = match s.next_run(bytes, n - done) {
+      Result<HybridRun, ParseError>::Ok(r) => {
+        r
+      }
+      Result<HybridRun, ParseError>::Err(e) => {
+        return Result<i64, ParseError>::Err(first_index_error(bytes, base, at, len, n, width, size, e));
+      }
+    };
+    done += if run.count < n - done {
+      run.count
+    } else {
+      n - done
+    };
+  }
+  return Result<i64, ParseError>::Ok(n);
+}
+
+// The error of `read_indices` over the stream, which stops at its first bad index or run; `e`
+// when it gives none, which cannot happen when `e` came from the same stream.
+fn first_index_error(
+  bytes: &Tensor<u8, [?]>,
+  base: u64,
+  at: i64,
+  len: i64,
+  n: i64,
+  width: u32,
+  size: i64,
+  e: ParseError
+) -> ParseError {
+  let mut none = Vec<i32>::new();
+  match read_indices(bytes, base, at, len, n, width, size, false, &mut none, 0) {
+    Result<i64, ParseError>::Ok(_n) => {
+      return e;
+    }
+    Result<i64, ParseError>::Err(first) => {
+      return first;
+    }
+  }
+}
+
 /// The indexes at `ranks` among the first `n` of the stream `bytes[at .. at + len)` of `width`
 /// bits: `out[o + j]` becomes the index at rank `ranks[j]`, or 0 when `ranks[j]` is -1 (a null
 /// row). The ranks that are not -1 ascend. Only the runs up to the last rank wanted are read, and
-/// a bit-packed run is read only at the ranks it holds. The page walk checked the stream with
-/// `read_indices`, so an error here is a bug, but it is returned rather than hidden.
+/// a bit-packed run is read only at the ranks it holds. No index is checked against the
+/// dictionary: the caller checks the stream with `read_indices` first. The page walk checked its
+/// runs with `check_index_runs`, so an error here is a bug, but it is returned rather than hidden.
 pub fn pick_indices(
   bytes: &Tensor<u8, [?]>,
   base: u64,

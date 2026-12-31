@@ -161,9 +161,7 @@ fn decode_planned(
   let at = chunk_bytes(work, file, g, c)?;
   // `file` and `work` outlive the view, which is dropped when this function returns.
   let bytes = unsafe { tensor_view_1d(at.ptr, at.len) };
-  return Result<Decoded, ParseError>::Ok(
-    decode_spans(&bytes, at.base, work.spans(g, c), range.num_values, pc.physical_type, pc.nullable)
-  );
+  return decode_spans(&bytes, at.base, work.spans(g, c), range.num_values, pc.physical_type, pc.nullable);
 }
 
 // Only the rows `sel` of planned column `c` in row group `g`, one value for each, in order.
@@ -180,9 +178,7 @@ fn decode_selected(
   let at = chunk_bytes(work, file, g, c)?;
   // `file` and `work` outlive the view, which is dropped when this function returns.
   let bytes = unsafe { tensor_view_1d(at.ptr, at.len) };
-  return Result<Decoded, ParseError>::Ok(
-    decode_rows(&bytes, at.base, work.spans(g, c), pc.physical_type, pc.nullable, sel)
-  );
+  return decode_rows(&bytes, at.base, work.spans(g, c), pc.physical_type, pc.nullable, sel);
 }
 
 // The filter column of row group `g`, planned column `c`, with each row's dictionary index. The
@@ -200,9 +196,7 @@ fn decode_filter(
   let at = chunk_bytes(work, file, g, c)?;
   // `file` and `work` outlive the view, which is dropped when this function returns.
   let bytes = unsafe { tensor_view_1d(at.ptr, at.len) };
-  return Result<Decoded, ParseError>::Ok(
-    decode_indexed(&bytes, at.base, work.spans(g, c), range.num_values, pc.physical_type, pc.nullable, output)
-  );
+  return decode_indexed(&bytes, at.base, work.spans(g, c), range.num_values, pc.physical_type, pc.nullable, output);
 }
 
 // Append to `sel` the rows `from .. to` of a dictionary-encoded page whose index has a 1 in
