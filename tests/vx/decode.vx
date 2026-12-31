@@ -163,6 +163,18 @@ fn decoded(r: Result<Decoded, ParseError>) -> Decoded {
 }
 
 // The values of an optional chunk's decode, or its error, for `fails` and the typed readers.
+// `check_spans`'s result as a decode's, with no values.
+fn checked_or_error(r: Result<u32, ParseError>) -> Result<ColumnValues, ParseError> {
+  match r {
+    Result<u32, ParseError>::Ok(_n) => {
+      return Result<ColumnValues, ParseError>::Ok(ColumnValues::Int32(Vec<i32>::new()));
+    }
+    Result<u32, ParseError>::Err(e) => {
+      return Result<ColumnValues, ParseError>::Err(e);
+    }
+  }
+}
+
 fn values_or_error(r: Result<Decoded, ParseError>) -> Result<ColumnValues, ParseError> {
   match r {
     Result<Decoded, ParseError>::Ok(d) => {
@@ -278,7 +290,7 @@ fn decode_with_indices(v: &Vec<u8>, num_values: i64, t: i32, nullable: bool) -> 
     }
   };
   let bytes = unsafe { tensor_view_1d(r.as_ptr(), r.remaining() as i64) };
-  return decode_indexed(&bytes, CHUNK_BASE, &spans, num_values, t, nullable, false);
+  return decoded(decode_indexed(&bytes, CHUNK_BASE, &spans, num_values, t, nullable, false));
 }
 
 fn decode(v: &Vec<u8>, num_values: i64, t: i32) -> Result<ColumnValues, ParseError> {
@@ -790,7 +802,7 @@ fn selected_rows_agree(v: &Vec<u8>, n: i64, nullable: bool, what: *const i8) -> 
     }
   };
   let bytes = unsafe { tensor_view_1d(r.as_ptr(), r.remaining() as i64) };
-  let whole = decode_spans(&bytes, CHUNK_BASE, &spans, n, TYPE_INT32, nullable);
+  let whole = decoded(decode_spans(&bytes, CHUNK_BASE, &spans, n, TYPE_INT32, nullable));
   let all_valid = whole.valid;
   let all = ints(Result<ColumnValues, ParseError>::Ok(whole.values));
   let mut step: i32 = 1;
@@ -806,7 +818,7 @@ fn selected_rows_agree(v: &Vec<u8>, n: i64, nullable: bool, what: *const i8) -> 
         }
         i += 1;
       }
-      let d = decode_rows(&bytes, CHUNK_BASE, &spans, TYPE_INT32, nullable, &sel);
+      let d = decoded(decode_rows(&bytes, CHUNK_BASE, &spans, TYPE_INT32, nullable, &sel));
       let valid = d.valid;
       let nulls = d.nulls;
       let got = ints(Result<ColumnValues, ParseError>::Ok(d.values));
@@ -926,6 +938,47 @@ fn decodes_dictionary_chunks() -> void {
   let packed_body = push_indexed(&mut packed, 2, 8, &bytes_of(0x02u8, 0x03u8, 0x0Cu8, 0x00u8, 4));
   check(fails(decode(&packed, 2, TYPE_INT32), MALFORMED, packed_body + 2u64, 1,
     "a dictionary index is past the end of its dictionary"), "a bit-packed index of 3 in a dictionary of 3");
+  // The page walk checks the runs of `packed`, not its bit-packed indexes (#153), so it walks;
+  // each reader of its indexes refuses it with the walk's error: `check_spans`, the decode with
+  // indexes, and the decode of only some rows, of a good row or of none.
+  let pr = unsafe { vec_reader(&packed, CHUNK_BASE) };
+  let packed_spans = match pages_of(pr, 2, TYPE_INT32, false, CHUNK_COLUMN) {
+    Result<Vec<PageSpan>, ParseError>::Ok(s) => {
+      s
+    }
+    Result<Vec<PageSpan>, ParseError>::Err(_e) => {
+      panic("the page walk reads the indexes of a bit-packed run");
+    }
+  };
+  let pv = unsafe { tensor_view_1d(pr.as_ptr(), pr.remaining() as i64) };
+  check(fails(checked_or_error(check_spans(&pv, CHUNK_BASE, &packed_spans)), MALFORMED, packed_body + 2u64, 1,
+    "a dictionary index is past the end of its dictionary"), "check_spans of a bit-packed index of 3");
+  check(fails(values_or_error(decode_indexed(&pv, CHUNK_BASE, &packed_spans, 2, TYPE_INT32, false, false)), MALFORMED,
+    packed_body + 2u64, 1, "a dictionary index is past the end of its dictionary"), "decode_indexed of an index of 3");
+  let no_rows = Vec<i32>::new();
+  check(fails(values_or_error(decode_rows(&pv, CHUNK_BASE, &packed_spans, TYPE_INT32, false, &no_rows)), MALFORMED,
+    packed_body + 2u64, 1, "a dictionary index is past the end of its dictionary"), "decode_rows of no row");
+  let mut good_row = Vec<i32>::new();
+  let _row = good_row.push(0);
+  check(fails(values_or_error(decode_rows(&pv, CHUNK_BASE, &packed_spans, TYPE_INT32, false, &good_row)), MALFORMED,
+    packed_body + 2u64, 1, "a dictionary index is past the end of its dictionary"), "decode_rows of a good row");
+  // A bad bit-packed index, then a run cut short in the same stream: the index comes first, as
+  // when the walk read every index.
+  let mut then_cut = Vec<u8>::new();
+  push_dictionary(&mut then_cut, &words3(10u32, 20u32, 30u32));
+  let mut cut_body = bytes_of(0x02u8, 0x03u8, 0x0Cu8, 0x00u8, 4);
+  // An RLE run of 2, its value missing.
+  let _cut = cut_body.push(0x04u8);
+  let then_cut_body = push_indexed(&mut then_cut, 10, 8, &cut_body);
+  check(fails(decode(&then_cut, 10, TYPE_INT32), MALFORMED, then_cut_body + 2u64, 1,
+    "a dictionary index is past the end of its dictionary"), "a bad index before a cut run");
+  // A bad bit-packed index on page 1, then a cut stream on page 2: page 1's index comes first.
+  let mut two_pages = Vec<u8>::new();
+  push_dictionary(&mut two_pages, &words3(10u32, 20u32, 30u32));
+  let first_body = push_indexed(&mut two_pages, 2, 8, &bytes_of(0x02u8, 0x03u8, 0x0Cu8, 0x00u8, 4));
+  let _second = push_indexed(&mut two_pages, 2, 8, &bytes_of(0x02u8, 0x04u8, 0u8, 0u8, 2));
+  check(fails(decode(&two_pages, 4, TYPE_INT32), MALFORMED, first_body + 2u64, 1,
+    "a dictionary index is past the end of its dictionary"), "a bad index on the page before a cut one");
   let mut wide = Vec<u8>::new();
   push_dictionary(&mut wide, &words3(10u32, 20u32, 30u32));
   let wide_body = push_indexed(&mut wide, 1, 8, &bytes_of(0x21u8, 0x02u8, 0x00u8, 0u8, 3));
@@ -1123,6 +1176,13 @@ fn decodes_snappy_chunks() -> void {
   let index_at = CHUNK_BASE + (past.len() - snappy_literals(&bytes_of(2u8, 3u8, 0x13u8, 0u8, 3)).len()) as u64;
   check(fails(values_or_error(snappy_decode(&past, 3, TYPE_INT32, false, 100u64)), MALFORMED, index_at, 1,
     "a dictionary index is past the end of its dictionary"), "an index past the dictionary in a Snappy page");
+  // Then a Snappy page whose stream is cut short, which fails the walk: the bad index, in the
+  // decompressed bytes of the page before, is still the error, at that page's compressed bytes.
+  let mut past_then_cut = snappy_dictionary_chunk(0x13u8);
+  let cut = bytes_of(0x02u8, 0x04u8, 0u8, 0u8, 2);
+  let _cut_at = push_compressed(&mut past_then_cut, 2, 8, cut.len(), &snappy_literals(&cut));
+  check(fails(values_or_error(snappy_decode(&past_then_cut, 5, TYPE_INT32, false, 100u64)), MALFORMED, index_at, 1,
+    "a dictionary index is past the end of its dictionary"), "a Snappy bad index before a cut page");
 
   // The refusals.
   // A header that claims more than 22 bytes for each compressed byte, before any allocation.

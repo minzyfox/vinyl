@@ -223,7 +223,7 @@ fn walks_fixture(files: &Files, path: *const i8) -> i32 {
         }
       };
       let view = unsafe { tensor_view_1d(pv, range.len as i64) };
-      let mapped = decode_spans(&view, range.offset, got, range.num_values, pc.physical_type, pc.nullable);
+      let mapped = decoded_of(decode_spans(&view, range.offset, got, range.num_values, pc.physical_type, pc.nullable));
       let read = decoded_of(decode_column_chunk(unsafe {
         vec_reader(&bytes, range.offset)
       },
@@ -329,8 +329,110 @@ fn plans(files: &Files, path: *const i8) -> bool {
   }
 }
 
+fn whole_file(files: &Files, path: *const i8) -> Vec<u8> {
+  let mut f = open_local(files, &text(path)).unwrap();
+  let n = f.size();
+  return f.read_range(0u64, n).unwrap();
+}
+
+fn write_whole(files: &Files, path: *const i8, bytes: &Vec<u8>) -> void {
+  let mut out = File::open(files, &text(path), OpenMode::Write()).unwrap();
+  let written = out.write(bytes).unwrap();
+  check(written == bytes.len() as u64, "a mutated copy was not written whole");
+}
+
+// The file offset of the first index byte of the first dictionary-encoded page of `spans`
+// whose stream starts with a one-byte header of a bit-packed run of indexes 1 to 8 bits wide;
+// 0 when there is none. Its bit width is the byte before the stream.
+fn first_packed_byte(bytes: &Vec<u8>, spans: &Vec<PageSpan>) -> u64 {
+  let mut p: i32 = 0;
+  while p < spans.len() {
+    let s = spans.get_ref(p);
+    if is_indexed(s) && s.byte_len >= 2u64 {
+      let header = bytes.get(s.body_offset as i32);
+      let width = bytes.get((s.body_offset - 1u64) as i32);
+      if header < 128u8 && (header & 1u8) == 1u8 && width >= 1u8 && width <= 8u8 {
+        return s.body_offset + 1u64;
+      }
+    }
+    p += 1;
+  }
+  return 0u64;
+}
+
+// True when `path` makes a work list, so its every failure comes from a driver.
+fn walks(files: &Files, path: *const i8) -> bool {
+  let s = open(files, path);
+  let m = map_of(&s);
+  return work_list(plan_of(&s), &m).is_ok();
+}
+
+// A copy of dictionary.parquet with a bit-packed index past its dictionary (#153). The page
+// walk no longer reads such an index, so the copy makes a work list, and `collect` still fails
+// with the error that decoding chunk by chunk meets first. With the last planned chunk's first
+// page header broken as well, the walk itself fails, at that later chunk, and the error is still
+// the bad index. Each planned chunk is tried, as an index of all 1 bits is past the dictionary
+// only when the dictionary has fewer entries than its bit width allows. Returns the chunks
+// whose copy had a bad index.
+fn bad_index_copies(files: &Files) -> i32 {
+  let path = "fixtures/generated/dictionary.parquet";
+  let tmp = "tests/vx/work.tmp";
+  let original = whole_file(files, path);
+  let s = open(files, path);
+  let m = map_of(&s);
+  let w = match work_list(plan_of(&s), &m) {
+    Result<WorkList, ParseError>::Ok(w) => {
+      w
+    }
+    Result<WorkList, ParseError>::Err(_e) => {
+      panic("dictionary.parquet does not walk");
+    }
+  };
+  let plan = w.plan();
+  let last_c = plan.columns.len() - 1;
+  let last_g = plan.row_groups.len() - 1;
+  let last_chunk = plan.row_groups.get_ref(last_g).chunks.get(last_c).offset;
+  let mut found: i32 = 0;
+  let mut c: i32 = 0;
+  while c < plan.columns.len() {
+    let mut g: i32 = 0;
+    while g < plan.row_groups.len() {
+      let at = first_packed_byte(&original, w.spans(g, c));
+      if at > 0u64 && (c < last_c || g < last_g) {
+        let mut copy = whole_file(files, path);
+        copy[at as i32] = 0xFFu8;
+        write_whole(files, tmp, &copy);
+        let bad_index = match chunk_by_chunk_error(files, tmp) {
+          Option<ParseError>::Some(e) => {
+            same_text(e.reason, "a dictionary index is past the end of its dictionary")
+          }
+          Option<ParseError>::None() => {
+            false
+          }
+        };
+        if bad_index {
+          check(walks(files, tmp), "the page walk reads the indexes of a bit-packed run");
+          check(same_first_error(files, tmp), "a bad index decodes");
+          copy[last_chunk as i32] = 0xFFu8;
+          write_whole(files, tmp, &copy);
+          check(!walks(files, tmp), "a broken page header walks");
+          check(same_first_error(files, tmp), "a bad index before a broken chunk decodes");
+          found += 1;
+        }
+      }
+      g += 1;
+    }
+    c += 1;
+  }
+  let _removed = remove_file(files, &text(tmp));
+  return found;
+}
+
 fn main(root: Root) -> i32 {
   let files = &root.files;
+  let bad = bad_index_copies(files);
+  println!("work: {} copies of dictionary.parquet with a bad bit-packed index", bad);
+  check(bad > 0, "no copy of dictionary.parquet has a bad index, so the deferred check is not tested");
   check(walks_fixture(files, "fixtures/generated/empty.parquet") == 0, "empty has pages");
   check(walks_fixture(files, "fixtures/generated/single.parquet") > 0, "single has no pages");
   check(walks_fixture(files, "fixtures/generated/edges.parquet") > 0, "edges has no pages");
